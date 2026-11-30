@@ -5,6 +5,8 @@ public/distros/
 public/toolchains/
 .output/
 .vinxi/
+.cloudflare/
+.wrangler/
 .env
 .env.*
 !.env.example

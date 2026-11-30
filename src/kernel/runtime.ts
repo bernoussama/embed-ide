@@ -1,15 +1,12 @@
-import {
-  checkSupport,
-  createKernel,
-  opfsBlocker,
-  webCpuBlocker,
-  webSerialBlocker,
-  type DiskSpec,
-  type KernelHandle,
-  type Mount,
-  type SupportReport,
-} from "unkernel/web";
+import type { DiskSpec, KernelHandle, Mount, SupportReport } from "unkernel/web";
 import type { WorkspaceBackend } from "../fs/workspace.ts";
+import { resolveMachineSettings, type MachineSettings } from "./machine-settings.ts";
+
+let unkernelPromise: Promise<typeof import("unkernel/web")> | null = null;
+
+function loadUnkernel(): Promise<typeof import("unkernel/web")> {
+  return (unkernelPromise ??= import("unkernel/web"));
+}
 
 export type RuntimeStatus = "idle" | "booting" | "ready" | "error";
 
@@ -28,11 +25,14 @@ export interface KernelRuntimeState {
   stageLabel: string;
   cpus: number;
   memoryMiB: number;
+  jit: boolean;
+  worker: boolean;
   transport: string;
   errorMessage?: string;
 }
 
 export async function detectBrowserCapabilities(): Promise<BrowserCapabilities> {
+  const { checkSupport, opfsBlocker, webCpuBlocker, webSerialBlocker } = await loadUnkernel();
   const support = await checkSupport();
   const smpBlocker = webCpuBlocker({ worker: true });
   const opfsBlockedReason = opfsBlocker();
@@ -59,6 +59,8 @@ export class EmbeddedKernelRuntime {
     stageLabel: "Not booted",
     cpus: 1,
     memoryMiB: 0,
+    jit: true,
+    worker: true,
     transport: "none",
   };
   readonly #listeners = new Set<(state: KernelRuntimeState) => void>();
@@ -95,7 +97,11 @@ export class EmbeddedKernelRuntime {
     }
   }
 
-  async boot(initialWorkspace: WorkspaceBackend, caps: BrowserCapabilities): Promise<KernelHandle> {
+  async boot(
+    initialWorkspace: WorkspaceBackend,
+    caps: BrowserCapabilities,
+    settings?: Partial<MachineSettings> | null,
+  ): Promise<KernelHandle> {
     if (this.#vm) return this.#vm;
     if (!caps.support.ok) {
       const msg = `Browser missing required WebAssembly features: ${caps.support.problems.join(", ")}`;
@@ -103,15 +109,30 @@ export class EmbeddedKernelRuntime {
       throw new Error(msg);
     }
 
-    const desiredCpus =
-      caps.smpBlocker === undefined
-        ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2))
-        : 1;
+    const hwConcurrency =
+      typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
+    const deviceMemoryGb =
+      typeof navigator !== "undefined"
+        ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+        : undefined;
+
+    const resolved = resolveMachineSettings(settings, {
+      hardwareConcurrency: hwConcurrency,
+      deviceMemoryGb,
+      smpBlocked: caps.smpBlocker !== undefined,
+    });
+
+    const memoryFallbackMiB =
+      resolved.memoryMiB > 512
+        ? [2048, 1024, 512, 256].filter((m) => m < resolved.memoryMiB)
+        : undefined;
 
     this.#setState({
       status: "booting",
       stageLabel: "Starting Linux kernel worker...",
-      cpus: desiredCpus,
+      cpus: resolved.cpus,
+      jit: resolved.jit,
+      worker: resolved.worker,
       errorMessage: undefined,
     });
 
@@ -129,13 +150,16 @@ export class EmbeddedKernelRuntime {
     };
 
     try {
+      const { createKernel } = await loadUnkernel();
       const vm = await createKernel({
-        worker: true,
-        cpus: desiredCpus,
+        worker: resolved.worker,
+        cpus: resolved.cpus,
+        jit: resolved.jit,
         distro: "/distros/debian.erofs",
         disks: [dataDiskSpec, toolchainDiskSpec],
         serial: true,
-        memoryMiB: 2048,
+        memoryMiB: resolved.memoryMiB,
+        ...(memoryFallbackMiB && memoryFallbackMiB.length > 0 ? { memoryFallbackMiB } : {}),
         mounts: {
           "/workspace": initialWorkspace.fs,
         },
@@ -171,8 +195,10 @@ export class EmbeddedKernelRuntime {
       this.#setState({
         status: "ready",
         stageLabel: "Ready",
-        cpus: stats.cpus ?? desiredCpus,
+        cpus: stats.cpus ?? resolved.cpus,
         memoryMiB: vm.memoryMiB,
+        jit: resolved.jit,
+        worker: resolved.worker,
         transport: vm.transport,
       });
 
@@ -218,7 +244,15 @@ export class EmbeddedKernelRuntime {
          fi
          sudo mount -t erofs -o ro "$FOUND" /opt/toolchains
        fi
-       test -x /opt/toolchains/bin/arduino-cli`,
+       test -x /opt/toolchains/bin/arduino-cli
+       mkdir -p /tmp/arduino-data
+       for f in /opt/toolchains/arduino15/*; do
+         [ -e "$f" ] || continue
+         ln -sfn "$f" "/tmp/arduino-data/$(basename "$f")"
+       done
+       if [ ! -e /tmp/arduino-data/library_index.json ]; then
+         printf '{"libraries":[]}\n' > /tmp/arduino-data/library_index.json
+       fi`,
     ]);
     if (res.exitCode !== 0) {
       throw new Error(`Failed to mount /opt/toolchains:\n${res.stdout}\n${res.stderr}`);
@@ -242,5 +276,14 @@ export class EmbeddedKernelRuntime {
     this.#vm = null;
     this.#workspaceMount = null;
     this.#setState({ status: "idle", stageLabel: "Stopped" });
+  }
+
+  async reboot(
+    workspace: WorkspaceBackend,
+    caps: BrowserCapabilities,
+    settings: Partial<MachineSettings> | null,
+  ): Promise<KernelHandle> {
+    await this.shutdown();
+    return this.boot(workspace, caps, settings);
   }
 }

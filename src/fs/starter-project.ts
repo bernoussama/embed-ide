@@ -1,71 +1,43 @@
 import { MemoryFs } from "unkernel/web";
+import { STARTER_BLINK_AVR, STARTER_BLINK_ESP32, STARTER_README } from "./starter-files.ts";
 import { normalizeWorkspacePath, type WorkspaceBackend, type WorkspaceEntry } from "./workspace.ts";
 
-export const STARTER_BLINK_AVR = `#include <Arduino.h>
+export { STARTER_BLINK_AVR, STARTER_BLINK_ESP32, STARTER_README };
 
-void setup() {
-  Serial.begin(115200);
-  pinMode(LED_BUILTIN, OUTPUT);
+function populateMemoryFs(files: ReadonlyMap<string, string>): MemoryFs {
+  const fs = new MemoryFs();
+  for (const [rawPath, content] of files.entries()) {
+    const normalized = normalizeWorkspacePath(rawPath);
+    const parent = normalized.slice(0, normalized.lastIndexOf("/"));
+    if (parent) {
+      fs.mkdirp(parent);
+    }
+    fs.writeFile(normalized, content);
+  }
+  return fs;
 }
 
-void loop() {
-  digitalWrite(LED_BUILTIN, HIGH);
-  Serial.println("AVR blink: HIGH");
-  delay(500);
-  digitalWrite(LED_BUILTIN, LOW);
-  Serial.println("AVR blink: LOW");
-  delay(500);
-}
-`;
-
-export const STARTER_BLINK_ESP32 = `#include <Arduino.h>
-
-#ifndef LED_BUILTIN
-#define LED_BUILTIN 2
-#endif
-
-void setup() {
-  Serial.begin(115200);
-  pinMode(LED_BUILTIN, OUTPUT);
-  Serial.println("ESP32 Blink ready");
-}
-
-void loop() {
-  digitalWrite(LED_BUILTIN, HIGH);
-  Serial.println("ESP32 blink: HIGH");
-  delay(500);
-  digitalWrite(LED_BUILTIN, LOW);
-  Serial.println("ESP32 blink: LOW");
-  delay(500);
-}
-`;
-
-export const STARTER_README = `# embed-ide Starter Workspace
-
-Built-in sketches ready to compile and flash over Web Serial:
-
-- \`blink-avr/blink-avr.ino\` — Arduino Uno / Nano (\`arduino:avr:uno\`)
-- \`blink-esp32/blink-esp32.ino\` — ESP32 Dev Module / S3 / C3 (\`esp32:esp32:esp32\`)
-
-Click **Open Folder** in the top bar anytime to mount a local project directory from your machine.
-`;
-
-export class StarterWorkspaceBackend implements WorkspaceBackend {
-  readonly id = "starter:blink";
-  readonly label = "Starter Sketches (In-Memory)";
+export class MemoryWorkspaceBackend implements WorkspaceBackend {
+  readonly id: string;
+  readonly label: string;
   readonly isLocal = false;
   readonly fs: MemoryFs;
 
-  constructor() {
-    this.fs = new MemoryFs({
-      "README.md": STARTER_README,
-      "blink-avr": {
-        "blink-avr.ino": STARTER_BLINK_AVR,
-      },
-      "blink-esp32": {
-        "blink-esp32.ino": STARTER_BLINK_ESP32,
-      },
-    });
+  constructor(opts: { id: string; label: string; files?: ReadonlyMap<string, string> }) {
+    this.id = opts.id;
+    this.label = opts.label;
+    this.fs =
+      opts.files && opts.files.size > 0
+        ? populateMemoryFs(opts.files)
+        : new MemoryFs({
+            "README.md": STARTER_README,
+            "blink-avr": {
+              "blink-avr.ino": STARTER_BLINK_AVR,
+            },
+            "blink-esp32": {
+              "blink-esp32.ino": STARTER_BLINK_ESP32,
+            },
+          });
   }
 
   async listTree(): Promise<WorkspaceEntry[]> {
@@ -118,6 +90,16 @@ export class StarterWorkspaceBackend implements WorkspaceBackend {
   watch(onChange: (paths: string[]) => void): () => void {
     return this.fs.onChange((change) => {
       onChange([change.path]);
+    });
+  }
+}
+
+export class StarterWorkspaceBackend extends MemoryWorkspaceBackend {
+  constructor(initialFiles?: ReadonlyMap<string, string>) {
+    super({
+      id: "starter:blink",
+      label: "Starter Sketches (In-Memory)",
+      files: initialFiles,
     });
   }
 }

@@ -1,42 +1,7 @@
-import * as monaco from "monaco-editor";
-import EditorWorker from "monaco-editor/editor/editor.worker?worker";
-import JsonWorker from "monaco-editor/language/json/json.worker?worker";
-import { useEffect, useRef } from "react";
+import { lazy, Suspense } from "react";
+import { CheckIcon, CloseIcon, DownloadIcon, fileExtensionBadge, PlayIcon } from "./icons.tsx";
 
-let monacoEnvInitialized = false;
-
-function ensureMonacoEnvironment(): void {
-  if (monacoEnvInitialized || typeof self === "undefined") return;
-  monacoEnvInitialized = true;
-  (self as unknown as { MonacoEnvironment?: monaco.Environment }).MonacoEnvironment = {
-    getWorker(_workerId: string, label: string) {
-      if (label === "json") {
-        return new JsonWorker();
-      }
-      return new EditorWorker();
-    },
-  };
-}
-
-function detectLanguage(filePath: string): string {
-  const lower = filePath.toLowerCase();
-  if (
-    lower.endsWith(".ino") ||
-    lower.endsWith(".cpp") ||
-    lower.endsWith(".cc") ||
-    lower.endsWith(".cxx") ||
-    lower.endsWith(".c") ||
-    lower.endsWith(".h") ||
-    lower.endsWith(".hpp")
-  ) {
-    return "cpp";
-  }
-  if (lower.endsWith(".json")) return "json";
-  if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "yaml";
-  if (lower.endsWith(".md")) return "markdown";
-  if (lower.endsWith(".sh")) return "shell";
-  return "plaintext";
-}
+const MonacoCanvas = lazy(() => import("./MonacoCanvas.tsx"));
 
 export interface EditorTab {
   path: string;
@@ -49,162 +14,183 @@ export interface EditorTab {
 interface MonacoEditorPaneProps {
   tabs: readonly EditorTab[];
   activePath: string | null;
+  workspaceLabel: string;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onChangeContent: (path: string, value: string) => void;
   onSaveFile: (path: string) => void;
   onResolveConflict: (path: string, action: "reload" | "keep") => void;
+  onCursorChange?: (pos: { line: number; column: number }) => void;
+  canBuild?: boolean;
+  canFlash?: boolean;
+  busyAction?: "build" | "flash" | null;
+  onBuild?: () => void;
+  onBuildAndFlash?: () => void;
+  onDownloadFile?: (tab: EditorTab) => void;
+}
+
+function InstantCodeFallback({ tab }: { tab: EditorTab | null }) {
+  if (!tab) return null;
+  const lines = tab.content.split(/\r?\n/);
+  return (
+    <div
+      aria-busy="true"
+      className="h-full w-full overflow-auto bg-[#1f1f1f] pt-[10px] font-mono text-[13px] leading-[20px] text-[#cccccc] select-text"
+    >
+      <div className="min-w-fit">
+        {lines.map((line, index) => (
+          <div key={index} className="flex">
+            <span className="w-[58px] shrink-0 pr-[18px] text-right text-[#6e7681] select-none">
+              {index + 1}
+            </span>
+            <span className="pr-4 whitespace-pre">{line || " "}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function MonacoEditorPane({
   tabs,
   activePath,
+  workspaceLabel,
   onSelectTab,
   onCloseTab,
   onChangeContent,
   onSaveFile,
   onResolveConflict,
+  onCursorChange,
+  canBuild = false,
+  canFlash = false,
+  busyAction = null,
+  onBuild,
+  onBuildAndFlash,
+  onDownloadFile,
 }: MonacoEditorPaneProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
-  const suppressingChangeRef = useRef(false);
-  const activePathRef = useRef<string | null>(activePath);
-  const callbacksRef = useRef({ onChangeContent, onSaveFile });
-
-  activePathRef.current = activePath;
-  callbacksRef.current = { onChangeContent, onSaveFile };
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    ensureMonacoEnvironment();
-
-    const editor = monaco.editor.create(el, {
-      theme: "vs-dark",
-      automaticLayout: true,
-      minimap: { enabled: false },
-      fontSize: 13,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-      tabSize: 2,
-      scrollBeyondLastLine: false,
-      padding: { top: 10 },
-    });
-
-    editorRef.current = editor;
-
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      const path = activePathRef.current;
-      if (path) {
-        callbacksRef.current.onSaveFile(path);
-      }
-    });
-
-    const disposable = editor.onDidChangeModelContent(() => {
-      if (suppressingChangeRef.current) return;
-      const model = editor.getModel();
-      const path = activePathRef.current;
-      if (model && path) {
-        callbacksRef.current.onChangeContent(path, model.getValue());
-      }
-    });
-
-    return () => {
-      disposable.dispose();
-      editor.dispose();
-      editorRef.current = null;
-      for (const model of modelsRef.current.values()) {
-        model.dispose();
-      }
-      modelsRef.current.clear();
-    };
-  }, []);
-
-  useEffect(() => {
-    const models = modelsRef.current;
-    const openPaths = new Set(tabs.map((t) => t.path));
-    for (const [path, model] of models.entries()) {
-      if (!openPaths.has(path)) {
-        model.dispose();
-        models.delete(path);
-      }
-    }
-
-    for (const tab of tabs) {
-      let model = models.get(tab.path);
-      if (!model) {
-        const uri = monaco.Uri.parse(`inmemory://workspace${tab.path}`);
-        model = monaco.editor.getModel(uri) ?? monaco.editor.createModel(tab.content, detectLanguage(tab.path), uri);
-        models.set(tab.path, model);
-      } else if (model.getValue() !== tab.content) {
-        suppressingChangeRef.current = true;
-        model.setValue(tab.content);
-        suppressingChangeRef.current = false;
-      }
-    }
-
-    const editor = editorRef.current;
-    if (!editor) return;
-    if (activePath) {
-      const targetModel = models.get(activePath) ?? null;
-      if (editor.getModel() !== targetModel) {
-        editor.setModel(targetModel);
-      }
-    } else {
-      editor.setModel(null);
-    }
-  }, [tabs, activePath]);
-
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
+  const breadcrumbSegments = activeTab
+    ? activeTab.path.split("/").filter(Boolean)
+    : [];
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-zinc-950">
-      <div className="flex h-9 items-center gap-0.5 overflow-x-auto border-b border-zinc-800 bg-zinc-900/70 px-2">
-        {tabs.length === 0 ? (
-          <span className="px-2 text-xs text-zinc-500">Select a file from the explorer</span>
-        ) : (
-          tabs.map((tab) => {
-            const isActive = tab.path === activePath;
-            const isDirty = tab.content !== tab.savedContent;
-            return (
-              <div
-                key={tab.path}
-                className={`group flex h-7 shrink-0 items-center gap-1.5 rounded px-2.5 text-xs transition ${
-                  isActive
-                    ? "bg-zinc-800 text-zinc-100"
-                    : "text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectTab(tab.path)}
-                  className="flex items-center gap-1.5"
+    <div className="flex h-full min-h-0 flex-col bg-[#1f1f1f]">
+      {/* 35px VS Code Dark Modern Editor Tab Strip */}
+      <div className="flex h-[35px] shrink-0 items-stretch justify-between border-b border-[#2b2b2b] bg-[#181818]">
+        <div className="flex min-w-0 items-stretch overflow-x-auto">
+          {tabs.length === 0 ? (
+            <span className="flex items-center px-3 text-xs text-[#8b949e]">
+              Select a file from the explorer
+            </span>
+          ) : (
+            tabs.map((tab) => {
+              const isActive = tab.path === activePath;
+              const isDirty = tab.content !== tab.savedContent;
+              const badge = fileExtensionBadge(tab.name);
+              return (
+                <div
+                  key={tab.path}
+                  className={`group flex h-[35px] shrink-0 items-center gap-1.5 border-r border-[#2b2b2b] border-t-2 px-3 text-[12.5px] transition ${
+                    isActive
+                      ? "border-t-[#0078d4] bg-[#1f1f1f] text-white"
+                      : "border-t-transparent bg-[#181818] text-[#969696] hover:bg-[#1d1d1d] hover:text-[#cccccc]"
+                  }`}
                 >
-                  <span>{tab.name}</span>
-                  {isDirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" title="Unsaved edits" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onCloseTab(tab.path)}
-                  className="rounded px-0.5 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-200"
-                  aria-label={`Close ${tab.name}`}
-                >
-                  ×
-                </button>
-              </div>
-            );
-          })
-        )}
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab(tab.path)}
+                    className="flex items-center gap-1.5"
+                  >
+                    <span
+                      className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold leading-none ${badge.className}`}
+                    >
+                      {badge.label}
+                    </span>
+                    <span>{tab.name}</span>
+                    {isDirty && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-amber-400"
+                        title="Unsaved edits"
+                      />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCloseTab(tab.path)}
+                    className={`rounded p-0.5 text-[#8b949e] hover:bg-[#333333] hover:text-white ${
+                      isActive ? "opacity-90" : "opacity-0 group-hover:opacity-100"
+                    }`}
+                    aria-label={`Close ${tab.name}`}
+                  >
+                    <CloseIcon size={12} />
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
 
-        {activeTab && activeTab.content !== activeTab.savedContent && (
-          <button
-            type="button"
-            onClick={() => onSaveFile(activeTab.path)}
-            className="ml-auto shrink-0 rounded bg-emerald-600/20 px-2 py-0.5 text-xs font-medium text-emerald-300 hover:bg-emerald-600/30"
-          >
-            Save (Ctrl/⌘S)
-          </button>
-        )}
+        {/* Editor Title Actions (top-right VS Code style) */}
+        <div className="flex shrink-0 items-center gap-1 px-2">
+          {activeTab && onDownloadFile && (
+            <button
+              type="button"
+              onClick={() => onDownloadFile(activeTab)}
+              className="inline-flex h-6 items-center gap-1 rounded px-2 text-[11.5px] text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
+              title="Download active file to computer"
+            >
+              <DownloadIcon size={13} />
+              <span className="hidden sm:inline">Download</span>
+            </button>
+          )}
+          {activeTab && activeTab.content !== activeTab.savedContent && (
+            <button
+              type="button"
+              onClick={() => onSaveFile(activeTab.path)}
+              className="rounded border border-[#3c3c3c] bg-[#2a2d2e] px-2 py-0.5 text-[11.5px] font-medium text-[#cccccc] hover:bg-[#373a3d] hover:text-white"
+              title="Save active file (Ctrl/⌘S)"
+            >
+              Save
+            </button>
+          )}
+          {onBuild && (
+            <button
+              type="button"
+              disabled={!canBuild || busyAction !== null}
+              onClick={onBuild}
+              className="inline-flex h-6 items-center gap-1 rounded px-2 text-[11.5px] font-medium text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white disabled:opacity-40"
+              title="Verify / Build Sketch (Ctrl/⌘+Shift+B)"
+            >
+              <CheckIcon size={13} className="text-[#4ec9b0]" />
+              <span>{busyAction === "build" ? "Building..." : "Verify"}</span>
+            </button>
+          )}
+          {onBuildAndFlash && (
+            <button
+              type="button"
+              disabled={!canFlash || busyAction !== null}
+              onClick={onBuildAndFlash}
+              className="inline-flex h-6 items-center gap-1 rounded bg-[#0078d4] px-2.5 text-[11.5px] font-medium text-white hover:bg-[#1c8ae6] disabled:opacity-40"
+              title="Compile and flash board over Web Serial"
+            >
+              <PlayIcon size={11} />
+              <span>{busyAction === "flash" ? "Flashing..." : "Build & Flash"}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 22px Breadcrumbs Bar */}
+      <div className="flex h-[22px] shrink-0 items-center gap-1.5 border-b border-[#242424] bg-[#1f1f1f] px-3 text-[11.5px] text-[#8b949e]">
+        <span className="truncate">{workspaceLabel}</span>
+        {breadcrumbSegments.map((seg, idx) => (
+          <span key={`${seg}-${idx}`} className="flex items-center gap-1.5">
+            <span className="opacity-50">›</span>
+            <span className={idx === breadcrumbSegments.length - 1 ? "text-[#cccccc]" : ""}>
+              {seg}
+            </span>
+          </span>
+        ))}
       </div>
 
       {activeTab?.externalConflict && (
@@ -223,7 +209,7 @@ export function MonacoEditorPane({
             <button
               type="button"
               onClick={() => onResolveConflict(activeTab.path, "keep")}
-              className="rounded bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700"
+              className="rounded bg-[#2a2d2e] px-2 py-0.5 text-[#cccccc] hover:bg-[#373a3d]"
             >
               Keep mine
             </button>
@@ -231,11 +217,20 @@ export function MonacoEditorPane({
         </div>
       )}
 
-      <div className="relative min-h-0 flex-1">
-        <div ref={containerRef} className={`h-full w-full ${activeTab ? "" : "hidden"}`} />
+      <div className="relative min-h-0 flex-1 bg-[#1f1f1f]">
+        <Suspense fallback={<InstantCodeFallback tab={activeTab} />}>
+          <MonacoCanvas
+            tabs={tabs}
+            activePath={activePath}
+            hasActiveTab={activeTab !== null}
+            onChangeContent={onChangeContent}
+            onSaveFile={onSaveFile}
+            onCursorChange={onCursorChange}
+          />
+        </Suspense>
         {!activeTab && (
-          <div className="flex h-full items-center justify-center text-sm text-zinc-500">
-            Open a file in the explorer to begin editing firmware.
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-sm text-[#8b949e]">
+            <span>Open a file in the Explorer or press ⌘P to open a sketch file.</span>
           </div>
         )}
       </div>

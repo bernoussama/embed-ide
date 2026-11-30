@@ -7,11 +7,10 @@ export interface WorkspaceEntry {
   children?: WorkspaceEntry[];
 }
 
-export interface WorkspaceBackend {
+export interface EditableWorkspace {
   readonly id: string;
   readonly label: string;
   readonly isLocal: boolean;
-  readonly fs: Fs;
   listTree(): Promise<WorkspaceEntry[]>;
   readFileText(path: string): Promise<string>;
   writeFileText(path: string, content: string): Promise<void>;
@@ -20,6 +19,10 @@ export interface WorkspaceBackend {
   deletePath(path: string): Promise<void>;
   watch?(onChange: (paths: string[]) => void): () => void;
   dispose?(): void;
+}
+
+export interface WorkspaceBackend extends EditableWorkspace {
+  readonly fs: Fs;
 }
 
 export function normalizeWorkspacePath(raw: string): string {

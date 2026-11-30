@@ -1,8 +1,99 @@
 @import "tailwindcss";
 
+:root {
+  --vs-chrome: #181818;
+  --vs-editor: #1f1f1f;
+  --vs-surface: #222222;
+  --vs-input: #252526;
+  --vs-hover: #2a2d2e;
+  --vs-selection: #04395e;
+  --vs-border: #2b2b2b;
+  --vs-accent: #0078d4;
+  --vs-accent-hover: #1c8ae6;
+  --vs-text: #cccccc;
+  --vs-text-bright: #ffffff;
+  --vs-text-muted: #8b949e;
+  color-scheme: dark;
+}
+
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
+  background-color: var(--vs-chrome);
+  color: var(--vs-text);
 }
+
+/* Subtle VS Code Dark Modern scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(121, 121, 121, 0.45) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(121, 121, 121, 0.35);
+  border-radius: 4px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(151, 151, 151, 0.55);
+}
+
+/* Machine settings discrete range slider */
+.vs-machine-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 2px;
+  border-radius: 0;
+  background: linear-gradient(
+    to right,
+    #ffffff 0%,
+    #ffffff var(--fill-pct, 0%),
+    #3c3c3c var(--fill-pct, 0%),
+    #3c3c3c 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.vs-machine-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.vs-machine-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 20px;
+  border-radius: 1px;
+  border: 0;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.vs-machine-slider::-moz-range-thumb {
+  width: 12px;
+  height: 20px;
+  border-radius: 1px;
+  border: 0;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.vs-machine-slider:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--vs-accent);
+  outline-offset: 2px;
+}
+

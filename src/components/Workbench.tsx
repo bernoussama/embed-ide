@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Pty } from "unkernel/web";
-import { LocalDirectoryFs } from "../fs/local-directory-fs.ts";
+import type { KernelHandle, Pty } from "unkernel/web";
+import {
+  downloadTextFile,
+  readImportedFolderFiles,
+  readImportedSingleFiles,
+} from "../fs/imported-files.ts";
 import {
   ensureDirectoryPermission,
   loadProjectBoardFqbn,
@@ -9,9 +13,15 @@ import {
   saveRecentDirectory,
   type SavedWorkspaceRecord,
 } from "../fs/recent-handles.ts";
-import { StarterWorkspaceBackend } from "../fs/starter-project.ts";
-import type { WorkspaceBackend, WorkspaceEntry } from "../fs/workspace.ts";
-import { DevicePortManager, type ConnectedBoardInfo } from "../hardware/device-port-manager.ts";
+import { PreviewStarterWorkspace } from "../fs/starter-files.ts";
+import type { EditableWorkspace, WorkspaceBackend, WorkspaceEntry } from "../fs/workspace.ts";
+import type { ConnectedBoardInfo, DevicePortManager } from "../hardware/device-port-manager.ts";
+import {
+  formatMemoryMiB,
+  loadMachineSettings,
+  saveMachineSettings,
+  type MachineSettings,
+} from "../kernel/machine-settings.ts";
 import {
   detectBrowserCapabilities,
   EmbeddedKernelRuntime,
@@ -20,14 +30,36 @@ import {
 } from "../kernel/runtime.ts";
 import {
   ArduinoCliAdapter,
-  BOARD_PRESETS,
   formatSketchYaml,
+  parseArduinoMemoryUsage,
+  parseCompilerProblems,
   resolveBoardFqbn,
   type BoardResolution,
+  type CompilerProblem,
 } from "../toolchain/arduino-cli.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
-import { FileTreePane } from "./FileTreePane.tsx";
+import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
+import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
+import {
+  ChipIcon,
+  CloseIcon,
+  detectLanguageLabel,
+  ErrorCircleIcon,
+  fileExtensionBadge,
+  FilesIcon,
+  FolderOpenIcon,
+  PanelBottomIcon,
+  PlugIcon,
+  RemoteIcon,
+  SearchIcon,
+  SidebarLeftIcon,
+  SidebarRightIcon,
+  TerminalIcon,
+  UploadIcon,
+  WarningIcon,
+} from "./icons.tsx";
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
+import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
 
 function findFirstFile(entries: readonly WorkspaceEntry[], preferredExt: string): string | null {
   for (const entry of entries) {
@@ -40,6 +72,21 @@ function findFirstFile(entries: readonly WorkspaceEntry[], preferredExt: string)
     }
   }
   return null;
+}
+
+function flattenFiles(entries: readonly WorkspaceEntry[]): string[] {
+  const out: string[] = [];
+  const walk = (list: readonly WorkspaceEntry[]) => {
+    for (const entry of list) {
+      if (entry.type === "file") {
+        out.push(entry.path);
+      } else if (entry.type === "dir" && entry.children) {
+        walk(entry.children);
+      }
+    }
+  };
+  walk(entries);
+  return out;
 }
 
 function collectSketchDirectories(entries: readonly WorkspaceEntry[]): string[] {
@@ -75,24 +122,36 @@ function stripTerminalAnsi(text: string): string {
   return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
 }
 
+function isWorkspaceBackend(ws: EditableWorkspace): ws is WorkspaceBackend {
+  return "fs" in ws;
+}
+
 export function Workbench() {
   const runtimeRef = useRef<EmbeddedKernelRuntime | null>(null);
   const toolchainRef = useRef(new ArduinoCliAdapter());
   const portManagerRef = useRef<DevicePortManager | null>(null);
+  const portManagerPromiseRef = useRef<Promise<DevicePortManager> | null>(null);
+  const portManagerUnsubsRef = useRef<Array<() => void>>([]);
   const shellPtyRef = useRef<Pty | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!runtimeRef.current) {
     runtimeRef.current = new EmbeddedKernelRuntime();
   }
-  if (!portManagerRef.current) {
-    portManagerRef.current = new DevicePortManager({
-      onLog: (msg) => setBuildLogs((prev) => `${prev}${msg}\n`),
-    });
-  }
 
   const [caps, setCaps] = useState<BrowserCapabilities | null>(null);
   const [runtimeState, setRuntimeState] = useState<KernelRuntimeState>(runtimeRef.current.state);
-  const [workspace, setWorkspace] = useState<WorkspaceBackend>(() => new StarterWorkspaceBackend());
+  const [machineSettings, setMachineSettings] = useState<Partial<MachineSettings> | null>(() =>
+    loadMachineSettings(),
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [rebootingVm, setRebootingVm] = useState(false);
+  const [workspace, setWorkspace] = useState<EditableWorkspace>(() => new PreviewStarterWorkspace());
+  const workspaceRef = useRef<EditableWorkspace>(workspace);
+  workspaceRef.current = workspace;
+  const prevWorkspaceRef = useRef<EditableWorkspace | null>(null);
+
   const [recentRecord, setRecentRecord] = useState<SavedWorkspaceRecord | null>(null);
   const [tree, setTree] = useState<WorkspaceEntry[]>([]);
   const [tabs, setTabs] = useState<EditorTab[]>([]);
@@ -100,30 +159,62 @@ export function Workbench() {
 
   const [boardInfo, setBoardInfo] = useState<ConnectedBoardInfo | null>(null);
   const [boardResolution, setBoardResolution] = useState<BoardResolution>({
-    fqbn: BOARD_PRESETS[0]!.fqbn,
+    fqbn: "arduino:avr:uno",
     source: "default",
   });
   const [monitorActive, setMonitorActive] = useState(false);
   const [baudRate, setBaudRate] = useState(115200);
 
+  const [showPrimarySidebar, setShowPrimarySidebar] = useState(true);
+  const [sidebarMode, setSidebarMode] = useState<"explorer" | "search">("explorer");
+  const [showRightInspector, setShowRightInspector] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+  const [showBottomPanel, setShowBottomPanel] = useState(true);
   const [bottomTab, setBottomTab] = useState<BottomTab>("build");
+
   const [buildLogs, setBuildLogs] = useState("");
+  const [lastBuildLog, setLastBuildLog] = useState("");
+  const [lastBuildSummary, setLastBuildSummary] = useState<{
+    ok: boolean;
+    durationMs: number;
+  } | null>(null);
   const [serialLogs, setSerialLogs] = useState("");
   const [shellLogs, setShellLogs] = useState("");
   const [busyAction, setBusyAction] = useState<"build" | "flash" | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState("");
 
   const tabsRef = useRef<EditorTab[]>(tabs);
   tabsRef.current = tabs;
 
   const sketchDir = useMemo(() => inferSketchDirectory(activePath, tree), [activePath, tree]);
+  const allFilePaths = useMemo(() => flattenFiles(tree), [tree]);
+  const quickMatches = useMemo(() => {
+    const q = quickQuery.trim().toLowerCase();
+    if (!q) return allFilePaths;
+    return allFilePaths.filter((p) => p.toLowerCase().includes(q));
+  }, [allFilePaths, quickQuery]);
+
+  const memoryUsage = useMemo(() => parseArduinoMemoryUsage(lastBuildLog), [lastBuildLog]);
+  const problems = useMemo(() => parseCompilerProblems(lastBuildLog), [lastBuildLog]);
+  const errorCount = useMemo(
+    () => problems.filter((p) => p.severity === "error").length,
+    [problems],
+  );
+  const warningCount = useMemo(
+    () => problems.filter((p) => p.severity === "warning").length,
+    [problems],
+  );
 
   const appendBuildLog = useCallback((text: string) => {
     setBuildLogs((prev) => `${prev}${text}`);
   }, []);
 
   const refreshTreeAndOpenTabs = useCallback(
-    async (ws: WorkspaceBackend, changedPaths?: string[]) => {
+    async (ws: EditableWorkspace, changedPaths?: string[]) => {
       const nextTree = await ws.listTree();
       setTree(nextTree);
 
@@ -159,7 +250,7 @@ export function Workbench() {
   );
 
   const openFile = useCallback(
-    async (filePath: string, wsOverride?: WorkspaceBackend) => {
+    async (filePath: string, wsOverride?: EditableWorkspace) => {
       const ws = wsOverride ?? workspace;
       const existing = tabsRef.current.find((t) => t.path === filePath);
       if (existing) {
@@ -183,25 +274,73 @@ export function Workbench() {
     [workspace],
   );
 
+  const closeTab = useCallback(
+    (filePath: string) => {
+      setTabs((prev) => {
+        const remaining = prev.filter((t) => t.path !== filePath);
+        if (activePath === filePath) {
+          setActivePath(remaining[remaining.length - 1]?.path ?? null);
+        }
+        return remaining;
+      });
+    },
+    [activePath],
+  );
+
+  const ensurePortManager = useCallback(async (): Promise<DevicePortManager> => {
+    if (portManagerRef.current) return portManagerRef.current;
+    if (!portManagerPromiseRef.current) {
+      portManagerPromiseRef.current = (async () => {
+        const { DevicePortManager: PortManagerCtor } = await import(
+          "../hardware/device-port-manager.ts"
+        );
+        const pm = new PortManagerCtor({
+          onLog: (msg) => setBuildLogs((prev) => `${prev}${msg}\n`),
+        });
+        portManagerRef.current = pm;
+        portManagerUnsubsRef.current.push(
+          pm.onBoardChange(setBoardInfo),
+          pm.onMonitorStateChange(setMonitorActive),
+          pm.onMonitorData((chunk) => {
+            setSerialLogs((prev) => `${prev}${chunk}`);
+          }),
+        );
+        return pm;
+      })();
+    }
+    return portManagerPromiseRef.current;
+  }, []);
+
   // Sync workspace tree, initial open file, and filesystem watcher when workspace changes.
   useEffect(() => {
     let cancelled = false;
     let unwatch: (() => void) | undefined;
+    const prevWs = prevWorkspaceRef.current;
+    prevWorkspaceRef.current = workspace;
+    const isPreviewUpgrade =
+      prevWs instanceof PreviewStarterWorkspace &&
+      isWorkspaceBackend(workspace) &&
+      workspace.id === prevWs.id;
 
     void (async () => {
       const entries = await workspace.listTree();
       if (cancelled) return;
       setTree(entries);
-      setTabs([]);
-      setActivePath(null);
 
-      const initialFile =
-        findFirstFile(entries, ".ino") ?? findFirstFile(entries, ".cpp") ?? findFirstFile(entries, ".md");
-      if (initialFile) {
-        await openFile(initialFile, workspace);
+      if (!isPreviewUpgrade) {
+        setTabs([]);
+        setActivePath(null);
+
+        const initialFile =
+          findFirstFile(entries, ".ino") ??
+          findFirstFile(entries, ".cpp") ??
+          findFirstFile(entries, ".md");
+        if (initialFile) {
+          await openFile(initialFile, workspace);
+        }
       }
 
-      if (runtimeRef.current?.vm) {
+      if (runtimeRef.current?.vm && isWorkspaceBackend(workspace) && !isPreviewUpgrade) {
         await runtimeRef.current.mountWorkspace(workspace);
       }
 
@@ -222,7 +361,8 @@ export function Workbench() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const yamlCandidates = sketchDir === "/" ? ["/sketch.yaml"] : [`${sketchDir}/sketch.yaml`, "/sketch.yaml"];
+      const yamlCandidates =
+        sketchDir === "/" ? ["/sketch.yaml"] : [`${sketchDir}/sketch.yaml`, "/sketch.yaml"];
       let sketchYamlText: string | null = null;
       for (const candidate of yamlCandidates) {
         try {
@@ -234,8 +374,9 @@ export function Workbench() {
       }
       const projectPrefKey = `${workspace.id}:${sketchDir}`;
       const savedFqbn = await loadProjectBoardFqbn(projectPrefKey).catch(() => null);
-      const inferredDefault =
-        sketchDir.toLowerCase().includes("esp32") ? "esp32:esp32:esp32" : "arduino:avr:uno";
+      const inferredDefault = sketchDir.toLowerCase().includes("esp32")
+        ? "esp32:esp32:esp32"
+        : "arduino:avr:uno";
 
       if (!cancelled) {
         setBoardResolution(
@@ -253,78 +394,189 @@ export function Workbench() {
     };
   }, [workspace, sketchDir, boardInfo, tree]);
 
-  // Boot unkernel once on mount.
-  useEffect(() => {
-    const runtime = runtimeRef.current!;
-    const portManager = portManagerRef.current!;
-
-    const unsubState = runtime.onStateChange(setRuntimeState);
-    const unsubBoard = portManager.onBoardChange(setBoardInfo);
-    const unsubMonState = portManager.onMonitorStateChange(setMonitorActive);
-    const unsubMonData = portManager.onMonitorData((chunk) => {
-      setSerialLogs((prev) => `${prev}${chunk}`);
-    });
-
-    let active = true;
+  const attachShellPty = useCallback(async (vm: KernelHandle) => {
+    shellPtyRef.current = null;
+    const pty = await vm.spawn(
+      "bash",
+      ["-lc", "cd /workspace && export PATH=/opt/toolchains/bin:$PATH && exec bash -i"],
+      { cols: 100, rows: 24 },
+    );
+    shellPtyRef.current = pty;
+    const dec = new TextDecoder();
     void (async () => {
-      const [detected, recent] = await Promise.all([
-        detectBrowserCapabilities(),
-        loadRecentDirectory().catch(() => null),
-      ]);
-      if (!active) return;
-      setCaps(detected);
-      setRecentRecord(recent);
-
-      if (!detected.support.ok) return;
-
+      const reader = pty.output.getReader();
       try {
-        const vm = await runtime.boot(workspace, detected);
-        if (!active) return;
-        portManager.bindKernel(vm);
-
-        const pty = await vm.spawn(
-          "bash",
-          ["-lc", "cd /workspace && export PATH=/opt/toolchains/bin:$PATH && exec bash -i"],
-          { cols: 100, rows: 24 },
-        );
-        shellPtyRef.current = pty;
-        const dec = new TextDecoder();
-        void (async () => {
-          const reader = pty.output.getReader();
-          try {
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              const chunk = stripTerminalAnsi(dec.decode(value, { stream: true }));
-              if (chunk) setShellLogs((prev) => `${prev}${chunk}`);
-            }
-          } catch {
-            // PTY closed on shutdown.
-          } finally {
-            reader.releaseLock();
-          }
-        })();
-      } catch (err) {
-        appendBuildLog(`\n[boot error] ${err instanceof Error ? err.message : String(err)}\n`);
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const chunk = stripTerminalAnsi(dec.decode(value, { stream: true }));
+          if (chunk) setShellLogs((prev) => `${prev}${chunk}`);
+        }
+      } catch {
+        // PTY closed on shutdown.
+      } finally {
+        reader.releaseLock();
       }
     })();
+  }, []);
+
+  // Boot unkernel once after first paint.
+  useEffect(() => {
+    const runtime = runtimeRef.current!;
+    const unsubState = runtime.onStateChange(setRuntimeState);
+
+    let active = true;
+    const rafId = requestAnimationFrame(() => {
+      void (async () => {
+        const [portManager, detected, recent] = await Promise.all([
+          ensurePortManager(),
+          detectBrowserCapabilities(),
+          loadRecentDirectory().catch(() => null),
+        ]);
+        if (!active) return;
+        setCaps(detected);
+        setRecentRecord(recent);
+
+        if (!detected.support.ok) return;
+
+        let bootWorkspace: WorkspaceBackend;
+        const currentWs = workspaceRef.current;
+        if (isWorkspaceBackend(currentWs)) {
+          bootWorkspace = currentWs;
+        } else {
+          const { StarterWorkspaceBackend } = await import("../fs/starter-project.ts");
+          if (!active) return;
+          const snapshot =
+            currentWs instanceof PreviewStarterWorkspace ? currentWs.snapshotFiles() : undefined;
+          const realStarter = new StarterWorkspaceBackend(snapshot);
+          if (!isWorkspaceBackend(workspaceRef.current)) {
+            setWorkspace(realStarter);
+            bootWorkspace = realStarter;
+          } else {
+            bootWorkspace = workspaceRef.current;
+          }
+        }
+
+        try {
+          const vm = await runtime.boot(bootWorkspace, detected, loadMachineSettings());
+          if (!active) return;
+          portManager.bindKernel(vm);
+          await attachShellPty(vm);
+        } catch (err) {
+          appendBuildLog(`\n[boot error] ${err instanceof Error ? err.message : String(err)}\n`);
+        }
+      })();
+    });
 
     return () => {
       active = false;
+      cancelAnimationFrame(rafId);
       unsubState();
-      unsubBoard();
-      unsubMonState();
-      unsubMonData();
-      portManager.unbindKernel();
+      for (const unsub of portManagerUnsubsRef.current) {
+        unsub();
+      }
+      portManagerUnsubsRef.current = [];
+      portManagerRef.current?.unbindKernel();
     };
     // Boot once on mount with initial workspace.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleOpenLocalFolder = async () => {
-    if (!window.showDirectoryPicker) return;
+  const handleApplyMachineSettings = async (next: MachineSettings) => {
+    saveMachineSettings(next);
+    setMachineSettings(next);
+    setSettingsOpen(false);
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+
+    setRebootingVm(true);
     try {
-      const handle = await window.showDirectoryPicker({ mode: "readwrite" });
+      const detected = caps ?? (await detectBrowserCapabilities());
+      if (!caps) setCaps(detected);
+      if (!detected.support.ok) return;
+
+      let ws: WorkspaceBackend;
+      const currentWs = workspaceRef.current;
+      if (isWorkspaceBackend(currentWs)) {
+        ws = currentWs;
+      } else {
+        const { StarterWorkspaceBackend } = await import("../fs/starter-project.ts");
+        const snapshot =
+          currentWs instanceof PreviewStarterWorkspace ? currentWs.snapshotFiles() : undefined;
+        ws = new StarterWorkspaceBackend(snapshot);
+        setWorkspace(ws);
+      }
+
+      const pm = await ensurePortManager();
+      pm.unbindKernel();
+      shellPtyRef.current = null;
+      setShellLogs((prev) =>
+        `${prev}\n[embed-ide] Rebooting unkernel (${next.cpus} CPUs, ${formatMemoryMiB(next.memoryMiB)}, JIT ${next.jit ? "on" : "off"}, worker ${next.worker ? "on" : "off"})...\n`,
+      );
+
+      const vm = await runtime.reboot(ws, detected, next);
+      pm.bindKernel(vm);
+      await attachShellPty(vm);
+      setStatusNotice(
+        `Rebooted unkernel: ${runtime.state.cpus} vCPU · ${formatMemoryMiB(runtime.state.memoryMiB)}`,
+      );
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRebootingVm(false);
+    }
+  };
+
+  const handleImportFolderFiles = async (fileList: FileList) => {
+    try {
+      const { rootName, files, skippedCount } = await readImportedFolderFiles(fileList);
+      if (files.size === 0) {
+        setStatusNotice("Selected folder contained no readable files.");
+        return;
+      }
+      const { MemoryWorkspaceBackend } = await import("../fs/starter-project.ts");
+      const imported = new MemoryWorkspaceBackend({
+        id: `imported:${Date.now()}`,
+        label: rootName,
+        files,
+      });
+      setWorkspace(imported);
+      setStatusNotice(
+        `Opened folder "${rootName}" (${files.size} files${skippedCount > 0 ? `, ${skippedCount} skipped` : ""}). Use Download to save edits back to disk.`,
+      );
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleImportFiles = async (files: FileList | readonly File[]) => {
+    try {
+      const imported = await readImportedSingleFiles(files, sketchDir);
+      if (imported.size === 0) return;
+      for (const [filePath, text] of imported.entries()) {
+        await workspace.writeFileText(filePath, text);
+      }
+      const paths = [...imported.keys()];
+      await refreshTreeAndOpenTabs(workspace, paths);
+      if (paths[0]) {
+        await openFile(paths[0]);
+      }
+      setStatusNotice(`Imported ${paths.length} file${paths.length === 1 ? "" : "s"} into ${sketchDir}`);
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleOpenLocalFolder = async () => {
+    if (typeof window === "undefined" || typeof window.showDirectoryPicker !== "function") {
+      folderInputRef.current?.click();
+      return;
+    }
+    try {
+      const [handle, { LocalDirectoryFs }] = await Promise.all([
+        window.showDirectoryPicker({ mode: "readwrite" }),
+        import("../fs/local-directory-fs.ts"),
+      ]);
       await saveRecentDirectory(handle);
       setRecentRecord({
         id: "last-workspace",
@@ -342,7 +594,10 @@ export function Workbench() {
 
   const handleReconnectRecent = async () => {
     if (!recentRecord) return;
-    const granted = await ensureDirectoryPermission(recentRecord.handle, "readwrite");
+    const [granted, { LocalDirectoryFs }] = await Promise.all([
+      ensureDirectoryPermission(recentRecord.handle, "readwrite"),
+      import("../fs/local-directory-fs.ts"),
+    ]);
     if (!granted) {
       setStatusNotice(`Permission denied for folder "${recentRecord.name}".`);
       return;
@@ -362,13 +617,18 @@ export function Workbench() {
     );
   };
 
-  const handleSaveAllDirty = async () => {
+  const handleSaveAllDirty = useCallback(async () => {
     for (const tab of tabsRef.current) {
       if (tab.content !== tab.savedContent) {
-        await handleSaveFile(tab.path);
+        await workspace.writeFileText(tab.path, tab.content);
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.path === tab.path ? { ...t, savedContent: t.content, externalConflict: false } : t,
+          ),
+        );
       }
     }
-  };
+  }, [workspace]);
 
   const handleResolveConflict = async (filePath: string, action: "reload" | "keep") => {
     if (action === "keep") {
@@ -402,7 +662,7 @@ export function Workbench() {
   };
 
   const handleConnectBoard = async () => {
-    const pm = portManagerRef.current!;
+    const pm = await ensurePortManager();
     if (boardInfo) {
       await pm.disconnectPort();
       return;
@@ -416,22 +676,32 @@ export function Workbench() {
     }
   };
 
-  const handleBuild = async (): Promise<boolean> => {
+  const handleBuild = useCallback(async (): Promise<boolean> => {
     const vm = runtimeRef.current?.vm;
     if (!vm) return false;
     setBusyAction("build");
+    setShowBottomPanel(true);
     setBottomTab("build");
+    setLastBuildLog("");
+    setLastBuildSummary(null);
     await handleSaveAllDirty();
-    appendBuildLog(
-      `\n=== Building ${sketchDir} (${boardResolution.fqbn}) ===\n`,
-    );
+    appendBuildLog(`\n=== Building ${sketchDir} (${boardResolution.fqbn}) ===\n`);
+    let latestOutput = "";
     try {
       const outcome = await toolchainRef.current.compile(vm, {
         projectKey: workspace.id,
         sketchPath: sketchDir,
         fqbn: boardResolution.fqbn,
         cpus: runtimeState.cpus,
-        onLog: appendBuildLog,
+        onLog: (chunk) => {
+          latestOutput += chunk;
+          setLastBuildLog(latestOutput);
+          appendBuildLog(chunk);
+        },
+      });
+      setLastBuildSummary({
+        ok: outcome.exitCode === 0,
+        durationMs: outcome.durationMs,
       });
       appendBuildLog(
         `\n[embed-ide] Build ${outcome.exitCode === 0 ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
@@ -440,12 +710,12 @@ export function Workbench() {
     } finally {
       setBusyAction(null);
     }
-  };
+  }, [appendBuildLog, boardResolution.fqbn, handleSaveAllDirty, runtimeState.cpus, sketchDir, workspace.id]);
 
   const handleBuildAndFlash = async () => {
     const vm = runtimeRef.current?.vm;
-    const pm = portManagerRef.current!;
     if (!vm) return;
+    const pm = await ensurePortManager();
 
     if (!pm.board) {
       try {
@@ -461,6 +731,7 @@ export function Workbench() {
     if (!compiled) return;
 
     setBusyAction("flash");
+    setShowBottomPanel(true);
     setBottomTab("build");
     appendBuildLog(`\n=== Flashing ${boardResolution.fqbn} over /dev/ttyACM0 ===\n`);
     try {
@@ -482,7 +753,8 @@ export function Workbench() {
   };
 
   const handleToggleMonitor = async () => {
-    const pm = portManagerRef.current!;
+    const pm = await ensurePortManager();
+    setShowBottomPanel(true);
     setBottomTab("serial");
     if (pm.isMonitorActive) {
       await pm.stopMonitor();
@@ -493,151 +765,230 @@ export function Workbench() {
 
   const handleChangeBaudRate = async (nextBaud: number) => {
     setBaudRate(nextBaud);
-    const pm = portManagerRef.current!;
-    if (pm.isMonitorActive) {
+    const pm = portManagerRef.current;
+    if (pm?.isMonitorActive) {
       await pm.startMonitor(nextBaud);
     }
   };
 
+  const handleSearchWorkspace = useCallback(
+    async (query: string): Promise<WorkspaceSearchHit[]> => {
+      const needle = query.toLowerCase();
+      const hits: WorkspaceSearchHit[] = [];
+      for (const filePath of allFilePaths) {
+        try {
+          const text = await workspace.readFileText(filePath);
+          const lines = text.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i += 1) {
+            if (lines[i]!.toLowerCase().includes(needle)) {
+              hits.push({ path: filePath, line: i + 1, text: lines[i]! });
+              if (hits.length >= 50) return hits;
+            }
+          }
+        } catch {
+          // Skip binary or unreadable files.
+        }
+      }
+      return hits;
+    },
+    [allFilePaths, workspace],
+  );
+
+  const handleSelectProblem = useCallback(
+    (problem: CompilerProblem) => {
+      if (allFilePaths.includes(problem.file)) {
+        void openFile(problem.file);
+      } else {
+        setStatusNotice(`Outside workspace: ${problem.file}:${problem.line}`);
+      }
+    },
+    [allFilePaths, openFile],
+  );
+
   const isVmReady = runtimeState.status === "ready";
   const isBusy = busyAction !== null;
 
+  // Global VS Code keyboard shortcuts.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (e.key === "Escape" && quickOpen) {
+        e.preventDefault();
+        setQuickOpen(false);
+        return;
+      }
+      if (!mod) return;
+      const lower = e.key.toLowerCase();
+      if (lower === "b" && e.altKey) {
+        e.preventDefault();
+        setShowRightInspector((v) => !v);
+      } else if (lower === "b" && e.shiftKey) {
+        e.preventDefault();
+        if (isVmReady && !isBusy) void handleBuild();
+      } else if (lower === "b" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setShowPrimarySidebar((v) => !v);
+      } else if (lower === "j" && !e.shiftKey) {
+        e.preventDefault();
+        setShowBottomPanel((v) => !v);
+      } else if (lower === "p" && !e.shiftKey) {
+        e.preventDefault();
+        setQuickQuery("");
+        setQuickOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleBuild, isBusy, isVmReady, quickOpen]);
+
+  const activeFileName = activePath ? activePath.split("/").pop() ?? activePath : "No file";
+
   return (
-    <div className="flex h-screen flex-col bg-zinc-950 text-zinc-100">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/90 px-3">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-sm font-bold tracking-tight text-emerald-400">
-            embed-ide
+    <div className="flex h-screen flex-col overflow-hidden bg-[#181818] text-[#cccccc]">
+      {/* 35px VS Code Dark Modern Title Bar */}
+      <header className="grid h-[35px] shrink-0 grid-cols-[1fr_minmax(220px,440px)_1fr] items-center gap-2 border-b border-[#2b2b2b] bg-[#181818] px-2.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="flex items-center gap-1.5 pr-1 text-xs font-semibold text-white">
+            <ChipIcon size={15} className="text-[#3794ff]" />
+            <span>embed-ide</span>
           </span>
 
           <button
             type="button"
-            disabled={!caps?.hasDirectoryPicker}
             onClick={() => void handleOpenLocalFolder()}
-            className="rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100 hover:bg-zinc-700 disabled:opacity-40"
+            className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
             title={
               caps?.hasDirectoryPicker
-                ? "Mount a local project folder"
-                : "Requires desktop Chromium File System Access API"
+                ? "Mount a local project folder (live disk sync)"
+                : "Import a project folder from your computer"
             }
           >
-            Open Folder
+            <FolderOpenIcon size={13} />
+            <span>Open Folder</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
+            title="Import one or more files from your computer into the workspace"
+          >
+            <UploadIcon size={13} />
+            <span className="hidden sm:inline">Open File</span>
           </button>
 
           {recentRecord && !workspace.isLocal && (
             <button
               type="button"
               onClick={() => void handleReconnectRecent()}
-              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-200 hover:bg-emerald-500/20"
+              className="h-6 truncate rounded border border-[#0078d4]/40 bg-[#0078d4]/15 px-2 text-xs text-[#6cb6ff] hover:bg-[#0078d4]/25"
             >
               Reconnect {recentRecord.name}
             </button>
           )}
 
-          {workspace.isLocal && (
+          {(workspace.isLocal || workspace.id.startsWith("imported:")) && (
             <button
               type="button"
-              onClick={() => setWorkspace(new StarterWorkspaceBackend())}
-              className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+              onClick={() => {
+                void (async () => {
+                  const { StarterWorkspaceBackend } = await import("../fs/starter-project.ts");
+                  setWorkspace(new StarterWorkspaceBackend());
+                })();
+              }}
+              className="h-6 rounded border border-[#3c3c3c] bg-[#222222] px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e]"
             >
               Starter
             </button>
           )}
-
-          <span className="hidden rounded bg-zinc-800/80 px-2 py-0.5 font-mono text-[11px] text-zinc-400 md:inline">
-            sketch: {sketchDir}
-          </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1">
-            <select
-              value={boardResolution.fqbn}
-              onChange={(e) => void handleChangeBoard(e.target.value)}
-              className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
-            >
-              {BOARD_PRESETS.map((preset) => (
-                <option key={preset.fqbn} value={preset.fqbn}>
-                  {preset.name} ({preset.fqbn})
-                </option>
-              ))}
-            </select>
-            <span
-              className="hidden rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400 lg:inline"
-              title="Board selection source"
-            >
-              {boardResolution.source}
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleSaveSketchYaml()}
-              className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
-              title="Write sketch.yaml into the active sketch directory"
-            >
-              Save sketch.yaml
-            </button>
-          </div>
+        {/* Centered Command Center */}
+        <button
+          type="button"
+          onClick={() => {
+            setQuickQuery("");
+            setQuickOpen(true);
+          }}
+          className="flex h-6 w-full items-center justify-center gap-2 rounded-md border border-[#3c3c3c] bg-[#222222] px-3 text-xs text-[#8b949e] hover:border-[#0078d4] hover:bg-[#272727] hover:text-[#cccccc]"
+          title="Quick Open File (Ctrl/⌘+P)"
+        >
+          <SearchIcon size={12} />
+          <span className="truncate">
+            {workspace.label} — <strong className="font-medium text-[#cccccc]">{activeFileName}</strong>
+          </span>
+          <kbd className="rounded border border-[#3c3c3c] px-1 font-mono text-[10px] text-[#8b949e]">
+            ⌘P
+          </kbd>
+        </button>
 
+        {/* Right VM Telemetry + Layout Toggles */}
+        <div className="flex items-center justify-end gap-1">
           <button
             type="button"
-            disabled={!caps?.canFlashHardware}
-            onClick={() => void handleConnectBoard()}
-            className={`rounded border px-2.5 py-1 text-xs font-medium transition disabled:opacity-40 ${
-              boardInfo
-                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-                : "border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
-            }`}
-            title={
-              caps?.serialBlockedReason
-                ? `Web Serial unavailable: ${caps.serialBlockedReason}`
-                : "Connect board over Web Serial"
-            }
-          >
-            {boardInfo ? `Board: ${boardInfo.label}` : "Connect Board"}
-          </button>
-
-          <button
-            type="button"
-            disabled={!isVmReady || isBusy}
-            onClick={() => void handleBuild()}
-            className="rounded bg-zinc-800 px-3 py-1 text-xs font-semibold text-zinc-100 hover:bg-zinc-700 disabled:opacity-40"
-          >
-            {busyAction === "build" ? "Building..." : "Build"}
-          </button>
-
-          <button
-            type="button"
-            disabled={!isVmReady || isBusy || !caps?.canFlashHardware}
-            onClick={() => void handleBuildAndFlash()}
-            className="rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
-          >
-            {busyAction === "flash" ? "Flashing..." : "Build & Flash"}
-          </button>
-
-          <div
-            className="flex items-center gap-1.5 rounded border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-300"
-            title={runtimeState.errorMessage ?? runtimeState.stageLabel}
+            onClick={() => setSettingsOpen(true)}
+            className="flex h-6 items-center gap-1.5 rounded border border-[#2b2b2b] bg-[#222526] px-2 text-[11px] text-[#cccccc] transition hover:border-[#0078d4] hover:bg-[#2a2d2e] hover:text-white"
+            title="Configure unkernel VM settings (CPUs, Memory, JIT)"
           >
             <span
-              className={`h-2 w-2 rounded-full ${
+              className={`h-2 w-2 shrink-0 rounded-full ${
                 runtimeState.status === "ready"
-                  ? "bg-emerald-400"
+                  ? "bg-[#3fb950]"
                   : runtimeState.status === "error"
                     ? "bg-rose-500"
                     : "animate-pulse bg-amber-400"
               }`}
             />
-            <span>
+            <span className="truncate">
               {runtimeState.status === "ready"
-                ? `Linux ${runtimeState.cpus}x · ${runtimeState.memoryMiB}M`
+                ? `Debian ${runtimeState.cpus}x · ${formatMemoryMiB(runtimeState.memoryMiB)}`
                 : runtimeState.stageLabel}
             </span>
-          </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowPrimarySidebar((v) => !v)}
+            className={`grid h-6 w-6 place-items-center rounded transition ${
+              showPrimarySidebar
+                ? "bg-[#2a2d2e] text-white"
+                : "text-[#8b949e] hover:bg-[#2a2d2e] hover:text-white"
+            }`}
+            title="Toggle Primary Sidebar (Ctrl/⌘+B)"
+          >
+            <SidebarLeftIcon size={15} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowBottomPanel((v) => !v)}
+            className={`grid h-6 w-6 place-items-center rounded transition ${
+              showBottomPanel
+                ? "bg-[#2a2d2e] text-white"
+                : "text-[#8b949e] hover:bg-[#2a2d2e] hover:text-white"
+            }`}
+            title="Toggle Bottom Panel (Ctrl/⌘+J)"
+          >
+            <PanelBottomIcon size={15} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowRightInspector((v) => !v)}
+            className={`grid h-6 w-6 place-items-center rounded transition ${
+              showRightInspector
+                ? "bg-[#2a2d2e] text-white"
+                : "text-[#8b949e] hover:bg-[#2a2d2e] hover:text-white"
+            }`}
+            title="Toggle Hardware Inspector (Ctrl/⌘+Alt+B)"
+          >
+            <SidebarRightIcon size={15} />
+          </button>
         </div>
       </header>
 
-      {caps && (!caps.support.ok || caps.serialBlockedReason || !caps.hasDirectoryPicker) && (
-        <div className="border-b border-amber-500/30 bg-amber-950/40 px-4 py-1.5 text-xs text-amber-200">
+      {caps && (!caps.support.ok || caps.serialBlockedReason) && (
+        <div className="shrink-0 border-b border-amber-500/25 bg-[#2b2416] px-3 py-1 text-[11.5px] text-amber-200">
           {!caps.support.ok ? (
             <span>
               Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
@@ -645,87 +996,452 @@ export function Workbench() {
             </span>
           ) : (
             <span>
-              Edit &amp; compile active.{" "}
-              {caps.serialBlockedReason ? `Web Serial disabled (${caps.serialBlockedReason}). ` : ""}
-              {!caps.hasDirectoryPicker
-                ? "Local folder picker unavailable (using starter project). "
-                : ""}
-              Use desktop Chromium for full folder mounting &amp; USB flashing.
+              Edit &amp; compile active. Web Serial disabled ({caps.serialBlockedReason}). Use
+              desktop Chromium over HTTPS or localhost for USB flashing.
             </span>
           )}
         </div>
       )}
 
       {statusNotice && (
-        <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-4 py-1 text-xs text-zinc-300">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#2b2b2b] bg-[#222222] px-3 py-1 text-xs text-[#cccccc]">
           <span>{statusNotice}</span>
           <button
             type="button"
             onClick={() => setStatusNotice(null)}
-            className="text-zinc-400 hover:text-zinc-100"
+            className="text-[#8b949e] hover:text-white"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[240px_1fr]">
-        <FileTreePane
-          workspaceLabel={workspace.label}
-          isLocal={workspace.isLocal}
-          entries={tree}
-          activePath={activePath}
-          onSelectFile={(p) => void openFile(p)}
-          onCreateFile={async (newPath) => {
-            await workspace.createFile(newPath, "");
-            await refreshTreeAndOpenTabs(workspace, [newPath]);
-            await openFile(newPath);
-          }}
-          onRefresh={() => void refreshTreeAndOpenTabs(workspace)}
-        />
+      {/* Middle Dual-Sidebar Workbench */}
+      <div className="flex min-h-0 flex-1">
+        {/* 48px VS Code Activity Bar */}
+        <nav
+          aria-label="Activity Bar"
+          className="flex w-[48px] shrink-0 flex-col items-center justify-between border-r border-[#2b2b2b] bg-[#181818] py-1"
+        >
+          <div className="flex w-full flex-col">
+            <button
+              type="button"
+              onClick={() => {
+                if (showPrimarySidebar && sidebarMode === "explorer") {
+                  setShowPrimarySidebar(false);
+                } else {
+                  setSidebarMode("explorer");
+                  setShowPrimarySidebar(true);
+                }
+              }}
+              className={`relative grid h-[46px] w-[48px] place-items-center transition ${
+                showPrimarySidebar && sidebarMode === "explorer"
+                  ? "text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2px] before:bg-[#0078d4]"
+                  : "text-[#7d8590] hover:text-white"
+              }`}
+              title="Explorer"
+            >
+              <FilesIcon size={20} />
+            </button>
 
-        <MonacoEditorPane
-          tabs={tabs}
-          activePath={activePath}
-          onSelectTab={setActivePath}
-          onCloseTab={(filePath) => {
-            setTabs((prev) => {
-              const remaining = prev.filter((t) => t.path !== filePath);
-              if (activePath === filePath) {
-                setActivePath(remaining[remaining.length - 1]?.path ?? null);
+            <button
+              type="button"
+              onClick={() => {
+                if (showPrimarySidebar && sidebarMode === "search") {
+                  setShowPrimarySidebar(false);
+                } else {
+                  setSidebarMode("search");
+                  setShowPrimarySidebar(true);
+                }
+              }}
+              className={`relative grid h-[46px] w-[48px] place-items-center transition ${
+                showPrimarySidebar && sidebarMode === "search"
+                  ? "text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2px] before:bg-[#0078d4]"
+                  : "text-[#7d8590] hover:text-white"
+              }`}
+              title="Search Workspace"
+            >
+              <SearchIcon size={19} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowRightInspector((v) => !v)}
+              className={`relative grid h-[46px] w-[48px] place-items-center transition ${
+                showRightInspector ? "text-white" : "text-[#7d8590] hover:text-white"
+              }`}
+              title="Toggle Hardware Inspector (Right Sidebar)"
+            >
+              <ChipIcon size={20} />
+              {boardInfo && (
+                <span className="absolute right-1.5 bottom-1.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-[#0078d4] px-1 text-[9px] font-bold text-white">
+                  1
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowBottomPanel(true);
+                setBottomTab("serial");
+              }}
+              className={`relative grid h-[46px] w-[48px] place-items-center transition ${
+                showBottomPanel && bottomTab === "serial"
+                  ? "text-white"
+                  : "text-[#7d8590] hover:text-white"
+              }`}
+              title="Open Serial Monitor"
+            >
+              <PlugIcon size={20} />
+              {monitorActive && (
+                <span className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[#3fb950]" />
+              )}
+            </button>
+          </div>
+
+          <div className="flex w-full flex-col">
+            <button
+              type="button"
+              onClick={() => {
+                setShowBottomPanel(true);
+                setBottomTab("shell");
+              }}
+              className={`grid h-[46px] w-[48px] place-items-center transition ${
+                showBottomPanel && bottomTab === "shell"
+                  ? "text-white"
+                  : "text-[#7d8590] hover:text-white"
+              }`}
+              title="Open Linux Shell"
+            >
+              <TerminalIcon size={20} />
+            </button>
+          </div>
+        </nav>
+
+        {/* Left Primary Sidebar */}
+        {showPrimarySidebar && (
+          <FileTreePane
+            mode={sidebarMode}
+            workspaceLabel={workspace.label}
+            isLocal={workspace.isLocal}
+            entries={tree}
+            openTabs={tabs}
+            activePath={activePath}
+            hasDirectoryPicker={Boolean(caps?.hasDirectoryPicker)}
+            onOpenFolder={() => void handleOpenLocalFolder()}
+            onImportFilesClick={() => fileInputRef.current?.click()}
+            onDropFiles={(files) => void handleImportFiles(files)}
+            onSelectFile={(p) => void openFile(p)}
+            onCloseTab={closeTab}
+            onCreateFile={async (newPath) => {
+              await workspace.createFile(newPath, "");
+              await refreshTreeAndOpenTabs(workspace, [newPath]);
+              await openFile(newPath);
+            }}
+            onRefresh={() => void refreshTreeAndOpenTabs(workspace)}
+            onSearchWorkspace={handleSearchWorkspace}
+          />
+        )}
+
+        {/* Center Editor + Resizable Bottom Drawer */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1">
+            <MonacoEditorPane
+              tabs={tabs}
+              activePath={activePath}
+              workspaceLabel={workspace.label}
+              onSelectTab={setActivePath}
+              onCloseTab={closeTab}
+              onChangeContent={(filePath, value) => {
+                setTabs((prev) =>
+                  prev.map((t) => (t.path === filePath ? { ...t, content: value } : t)),
+                );
+              }}
+              onSaveFile={(filePath) => void handleSaveFile(filePath)}
+              onResolveConflict={(filePath, action) => void handleResolveConflict(filePath, action)}
+              onCursorChange={setCursorPos}
+              canBuild={isVmReady}
+              canFlash={isVmReady && Boolean(caps?.canFlashHardware)}
+              busyAction={busyAction}
+              onBuild={() => void handleBuild()}
+              onBuildAndFlash={() => void handleBuildAndFlash()}
+              onDownloadFile={
+                !workspace.isLocal
+                  ? (tab) => downloadTextFile(tab.name, tab.content)
+                  : undefined
               }
-              return remaining;
-            });
-          }}
-          onChangeContent={(filePath, value) => {
-            setTabs((prev) =>
-              prev.map((t) => (t.path === filePath ? { ...t, content: value } : t)),
-            );
-          }}
-          onSaveFile={(filePath) => void handleSaveFile(filePath)}
-          onResolveConflict={(filePath, action) => void handleResolveConflict(filePath, action)}
-        />
+            />
+          </div>
+
+          {showBottomPanel && (
+            <BottomDrawer
+              activeTab={bottomTab}
+              onSelectTab={setBottomTab}
+              onClosePanel={() => setShowBottomPanel(false)}
+              buildLogs={buildLogs}
+              onClearBuildLogs={() => {
+                setBuildLogs("");
+                setLastBuildLog("");
+              }}
+              serialLogs={serialLogs}
+              serialMonitorActive={monitorActive}
+              serialBaudRate={baudRate}
+              boardConnected={boardInfo !== null}
+              onChangeBaudRate={(b) => void handleChangeBaudRate(b)}
+              onToggleMonitor={() => void handleToggleMonitor()}
+              onSendSerial={(text) =>
+                ensurePortManager().then((pm) => pm.sendMonitorInput(text))
+              }
+              onClearSerialLogs={() => setSerialLogs("")}
+              shellLogs={shellLogs}
+              shellReady={shellPtyRef.current !== null && isVmReady}
+              onSendShellCommand={(cmd) => {
+                shellPtyRef.current?.write(`${cmd}\n`);
+              }}
+              onClearShellLogs={() => setShellLogs("")}
+              problems={problems}
+              onSelectProblem={handleSelectProblem}
+            />
+          )}
+        </div>
+
+        {/* Right Secondary Sidebar: Hardware Inspector */}
+        {showRightInspector && (
+          <HardwareInspectorPane
+            onClose={() => setShowRightInspector(false)}
+            sketchDir={sketchDir}
+            boardResolution={boardResolution}
+            onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
+            onSaveSketchYaml={() => void handleSaveSketchYaml()}
+            caps={caps}
+            boardInfo={boardInfo}
+            onConnectBoard={() => void handleConnectBoard()}
+            onOpenSerialMonitor={() => {
+              setShowBottomPanel(true);
+              setBottomTab("serial");
+            }}
+            isVmReady={isVmReady}
+            busyAction={busyAction}
+            onBuild={() => void handleBuild()}
+            onBuildAndFlash={() => void handleBuildAndFlash()}
+            memoryUsage={memoryUsage}
+            lastBuildSummary={lastBuildSummary}
+            runtimeState={runtimeState}
+            onOpenShell={() => {
+              setShowBottomPanel(true);
+              setBottomTab("shell");
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
       </div>
 
-      <BottomDrawer
-        activeTab={bottomTab}
-        onSelectTab={setBottomTab}
-        buildLogs={buildLogs}
-        onClearBuildLogs={() => setBuildLogs("")}
-        serialLogs={serialLogs}
-        serialMonitorActive={monitorActive}
-        serialBaudRate={baudRate}
-        boardConnected={boardInfo !== null}
-        onChangeBaudRate={(b) => void handleChangeBaudRate(b)}
-        onToggleMonitor={() => void handleToggleMonitor()}
-        onSendSerial={(text) => portManagerRef.current!.sendMonitorInput(text)}
-        onClearSerialLogs={() => setSerialLogs("")}
-        shellLogs={shellLogs}
-        shellReady={shellPtyRef.current !== null && isVmReady}
-        onSendShellCommand={(cmd) => {
-          shellPtyRef.current?.write(`${cmd}\n`);
+      {/* 22px VS Code Status Bar */}
+      <footer className="flex h-[22px] shrink-0 items-center justify-between border-t border-[#2b2b2b] bg-[#181818] pr-2 text-[11px] text-[#cccccc]">
+        <div className="flex h-full items-center">
+          <button
+            type="button"
+            onClick={() => {
+              setShowBottomPanel(true);
+              setBottomTab("shell");
+            }}
+            className="flex h-full items-center gap-1.5 bg-[#0078d4] px-2.5 font-medium text-white hover:bg-[#1c8ae6]"
+            title={runtimeState.errorMessage ?? runtimeState.stageLabel}
+          >
+            <RemoteIcon size={12} />
+            <span>
+              {runtimeState.status === "ready"
+                ? `unkernel arm64 (${runtimeState.cpus}x)`
+                : runtimeState.stageLabel}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarMode("explorer");
+              setShowPrimarySidebar(true);
+            }}
+            className="flex h-full items-center px-2 hover:bg-[#2a2d2e]"
+            title="Active sketch directory"
+          >
+            ⑂ {sketchDir}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowBottomPanel(true);
+              setBottomTab("problems");
+            }}
+            className="flex h-full items-center gap-2 px-2 hover:bg-[#2a2d2e]"
+            title="Show Compiler Problems"
+          >
+            <span className="inline-flex items-center gap-1">
+              <ErrorCircleIcon size={12} className={errorCount > 0 ? "text-rose-400" : ""} />
+              <span>{errorCount}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <WarningIcon size={12} className={warningCount > 0 ? "text-amber-400" : ""} />
+              <span>{warningCount}</span>
+            </span>
+          </button>
+
+          {lastBuildSummary && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowBottomPanel(true);
+                setBottomTab("build");
+              }}
+              className={`hidden h-full items-center px-2 hover:bg-[#2a2d2e] sm:flex ${
+                lastBuildSummary.ok ? "text-[#4ec9b0]" : "text-rose-400"
+              }`}
+            >
+              {lastBuildSummary.ok ? "✓ Built" : "✗ Failed"}{" "}
+              {(lastBuildSummary.durationMs / 1000).toFixed(1)}s
+            </button>
+          )}
+        </div>
+
+        <div className="flex h-full items-center">
+          <button
+            type="button"
+            onClick={() => setShowRightInspector((v) => !v)}
+            className="flex h-full items-center px-2 hover:bg-[#2a2d2e]"
+            title="Toggle Hardware Inspector"
+          >
+            {"{ }"} {boardResolution.fqbn}
+          </button>
+
+          <button
+            type="button"
+            disabled={!caps?.canFlashHardware}
+            onClick={() => void handleConnectBoard()}
+            className="hidden h-full items-center px-2 hover:bg-[#2a2d2e] disabled:opacity-40 md:flex"
+            title="Connect or disconnect Web Serial board"
+          >
+            {boardInfo ? `USB: /dev/ttyACM${boardInfo.slot}` : "USB: Connect"}
+          </button>
+
+          <span className="hidden px-2 md:inline">
+            Ln {cursorPos.line}, Col {cursorPos.column}
+          </span>
+          <span className="hidden px-2 lg:inline">Spaces: 2</span>
+          <span className="hidden px-2 lg:inline">UTF-8</span>
+          <span className="px-2">{detectLanguageLabel(activePath)}</span>
+        </div>
+      </footer>
+
+      {/* Quick Open Overlay (Ctrl/⌘+P) */}
+      {quickOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 pt-14"
+          onClick={() => setQuickOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg overflow-hidden rounded-md border border-[#3c3c3c] bg-[#202020] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 border-b border-[#2b2b2b] px-3 py-2">
+              <SearchIcon size={14} className="text-[#8b949e]" />
+              <input
+                autoFocus
+                type="text"
+                value={quickQuery}
+                onChange={(e) => setQuickQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && quickMatches[0]) {
+                    void openFile(quickMatches[0]);
+                    setQuickOpen(false);
+                  } else if (e.key === "Escape") {
+                    setQuickOpen(false);
+                  }
+                }}
+                placeholder="Go to file by name..."
+                className="flex-1 bg-transparent text-xs text-white outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setQuickOpen(false)}
+                className="rounded p-0.5 text-[#8b949e] hover:text-white"
+              >
+                <CloseIcon size={13} />
+              </button>
+            </div>
+            <div className="max-h-72 overflow-y-auto py-1">
+              {quickMatches.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-[#8b949e]">No matching files</div>
+              ) : (
+                quickMatches.map((p) => {
+                  const name = p.split("/").pop() ?? p;
+                  const badge = fileExtensionBadge(name);
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => {
+                        void openFile(p);
+                        setQuickOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-[#04395e] hover:text-white"
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <span
+                          className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold leading-none ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span className="truncate font-medium">{name}</span>
+                      </span>
+                      <span className="truncate font-mono text-[11px] text-[#8b949e]">{p}</span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hidden inputs for universal local folder & file import across all browsers */}
+      <input
+        ref={(el) => {
+          folderInputRef.current = el;
+          if (el) el.setAttribute("webkitdirectory", "");
         }}
-        onClearShellLogs={() => setShellLogs("")}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleImportFolderFiles(e.target.files);
+          }
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleImportFiles(e.target.files);
+          }
+          e.target.value = "";
+        }}
+      />
+
+      <UnkernelSettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        currentSettings={machineSettings}
+        runtimeState={runtimeState}
+        caps={caps}
+        busy={isBusy || rebootingVm}
+        onApplyAndReboot={(next) => void handleApplyMachineSettings(next)}
       />
     </div>
   );

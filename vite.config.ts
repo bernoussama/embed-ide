@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -159,14 +160,31 @@ function embedIdeAssetsPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), embedIdeAssetsPlugin()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    embedIdeAssetsPlugin(),
+    ...(process.env.VITEST ? [] : [cloudflare()]),
+  ],
   optimizeDeps: {
     exclude: ["unkernel"],
+    include: [
+      "monaco-editor/editor/editor.api.js",
+      "monaco-editor/features/codicon/register.js",
+      "monaco-editor/features/find/register.js",
+      "monaco-editor/languages/definitions/cpp/register.js",
+      "monaco-editor/languages/definitions/yaml/register.js",
+      "monaco-editor/languages/definitions/markdown/register.js",
+      "monaco-editor/languages/definitions/shell/register.js",
+      "monaco-editor/languages/definitions/ini/register.js",
+      "monaco-editor/languages/features/json/register.js",
+    ],
   },
   worker: {
     format: "es",
   },
   build: {
     target: "esnext",
+    copyPublicDir: false,
   },
 });

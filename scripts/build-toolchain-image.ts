@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createKernel, fetchDistro, MemoryFs } from "unkernel/node";
 
@@ -205,6 +205,7 @@ async function pruneStage(stageDir: string): Promise<void> {
   await rm(path.join(stageDir, "arduino15/tmp"), { recursive: true, force: true });
   await rm(path.join(stageDir, "arduino15/library_index.json"), { force: true });
   await rm(path.join(stageDir, "arduino15/library_index.json.sig"), { force: true });
+  await writeFile(path.join(stageDir, "arduino15/library_index.json"), '{"libraries":[]}\n', "utf8");
   await rm(path.join(stageDir, "python/lib/python3.13/test"), { recursive: true, force: true });
 
   for (const tool of PRUNED_ESP32_TOOLS) {
@@ -288,14 +289,31 @@ async function verifyOfflineCompile(distroPublicPath: string, erofsPath: string)
     console.log(mountRes.stdout.trim());
 
     const env =
-      "PATH=/opt/toolchains/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin ARDUINO_DIRECTORIES_DATA=/opt/toolchains/arduino15 ARDUINO_DIRECTORIES_USER=/tmp/arduino-user ARDUINO_DIRECTORIES_DOWNLOADS=/tmp/arduino-dl";
+      "PATH=/opt/toolchains/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data ARDUINO_DIRECTORIES_USER=/tmp/arduino-user ARDUINO_DIRECTORIES_DOWNLOADS=/tmp/arduino-dl ARDUINO_UPDATER_ENABLE_NOTIFICATION=false ARDUINO_METRICS_ENABLED=false";
+
+    const dataShim = `mkdir -p /tmp/arduino-data /tmp/arduino-user /tmp/arduino-dl
+       for f in /opt/toolchains/arduino15/*; do
+         [ -e "$f" ] || continue
+         ln -sfn "$f" "/tmp/arduino-data/$(basename "$f")"
+       done
+       if [ ! -e /tmp/arduino-data/library_index.json ]; then
+         printf '{"libraries":[]}\\n' > /tmp/arduino-data/library_index.json
+       fi`;
+
+    const assertCleanOutput = (label: string, res: { stdout: string; stderr: string }) => {
+      const combined = `${res.stdout}\n${res.stderr}`;
+      if (combined.includes("Downloading index") || combined.includes("Error initializing instance")) {
+        throw new Error(`${label} emitted offline index/init errors:\n${res.stdout}\n${res.stderr}`);
+      }
+    };
 
     // AVR compile offline using seeded core cache
     const avrStart = performance.now();
     const avrRes = await vm.exec("bash", [
       "-lc",
       `set -eu
-       mkdir -p /var/cache/embed-ide/avr /tmp/arduino-user /tmp/arduino-dl
+       ${dataShim}
+       mkdir -p /var/cache/embed-ide/avr
        cp -r /opt/toolchains/core-cache/arduino_avr_uno/core /var/cache/embed-ide/avr/core
        find /var/cache/embed-ide/avr/core -exec touch {} +
        ${env} /opt/toolchains/bin/arduino-cli compile -j 4 --fqbn arduino:avr:uno --build-path /var/cache/embed-ide/avr /workspace/blink-avr
@@ -305,6 +323,7 @@ async function verifyOfflineCompile(distroPublicPath: string, erofsPath: string)
     if (avrRes.exitCode !== 0) {
       throw new Error(`Offline AVR compile failed:\n${avrRes.stdout}\n${avrRes.stderr}`);
     }
+    assertCleanOutput("Offline AVR compile", avrRes);
     console.log(`[build:toolchain] Offline AVR compile PASS in ${avrMs} ms:\n${avrRes.stdout.trim()}`);
 
     // ESP32 compile offline using seeded core cache
@@ -312,7 +331,8 @@ async function verifyOfflineCompile(distroPublicPath: string, erofsPath: string)
     const espRes = await vm.exec("bash", [
       "-lc",
       `set -eu
-       mkdir -p /var/cache/embed-ide/esp32 /tmp/arduino-user /tmp/arduino-dl
+       ${dataShim}
+       mkdir -p /var/cache/embed-ide/esp32
        cp -r /opt/toolchains/core-cache/esp32_esp32_esp32/core /var/cache/embed-ide/esp32/core
        find /var/cache/embed-ide/esp32/core -exec touch {} +
        ${env} /opt/toolchains/bin/arduino-cli compile -v -j 4 --fqbn esp32:esp32:esp32 --build-path /var/cache/embed-ide/esp32 /workspace/custom-esp32
@@ -322,6 +342,7 @@ async function verifyOfflineCompile(distroPublicPath: string, erofsPath: string)
     if (espRes.exitCode !== 0) {
       throw new Error(`Offline ESP32 compile failed:\n${espRes.stdout}\n${espRes.stderr}`);
     }
+    assertCleanOutput("Offline ESP32 compile", espRes);
     const reusedCore =
       espRes.stdout.includes("Using previously compiled file:") && espRes.stdout.includes("core/core.a");
     console.log(
