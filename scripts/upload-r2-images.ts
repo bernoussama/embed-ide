@@ -274,11 +274,19 @@ async function main() {
     }
   } finally {
     console.log("[deploy:images] Deleting temporary UPLOAD_TOKEN secret...");
-    await runCf(["workers", "secrets", "delete", "UPLOAD_TOKEN", "--worker", WORKER_NAME]).catch(
-      (err) => {
-        console.warn(`[deploy:images] Warning removing UPLOAD_TOKEN: ${err instanceof Error ? err.message : String(err)}`);
-      },
-    );
+    await runCf([
+      "workers",
+      "secrets",
+      "delete",
+      "UPLOAD_TOKEN",
+      "--worker",
+      WORKER_NAME,
+      "--force",
+    ]).catch((err) => {
+      console.warn(
+        `[deploy:images] Warning removing UPLOAD_TOKEN: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
   }
 }
 
