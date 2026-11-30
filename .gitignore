@@ -1,8 +1,13 @@
 node_modules/
 dist/
+tmp/
+public/distros/
+public/toolchains/
 .output/
 .vinxi/
 .env
 .env.*
 !.env.example
 .DS_Store
+*.img
+*.erofs

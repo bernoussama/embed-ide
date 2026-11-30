@@ -1,0 +1,186 @@
+import { describe, expect, it } from "vitest";
+import { FsError } from "unkernel/web";
+import { LocalDirectoryFs } from "./local-directory-fs.ts";
+
+class InMemoryFileHandle {
+  readonly kind = "file" as const;
+  name: string;
+  #bytes: Uint8Array;
+  #lastModified: number;
+
+  constructor(name: string, content: string | Uint8Array = "") {
+    this.name = name;
+    this.#bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+    this.#lastModified = Date.now();
+  }
+
+  async getFile(): Promise<File> {
+    const copy = new Uint8Array(this.#bytes.byteLength);
+    copy.set(this.#bytes);
+    return new File([copy], this.name, { lastModified: this.#lastModified });
+  }
+
+  async createWritable(options?: { keepExistingData?: boolean }): Promise<FileSystemWritableFileStream> {
+    let buffer = options?.keepExistingData ? this.#bytes.slice() : new Uint8Array(0);
+    const commit = (next: Uint8Array) => {
+      this.#bytes = next;
+      this.#lastModified = Date.now();
+    };
+    return {
+      write: async (data: BufferSource | string) => {
+        if (typeof data === "string") {
+          buffer = new TextEncoder().encode(data);
+        } else if (data instanceof ArrayBuffer) {
+          buffer = new Uint8Array(data.slice(0));
+        } else {
+          buffer = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+        }
+      },
+      truncate: async (size: number) => {
+        const next = new Uint8Array(size);
+        next.set(buffer.subarray(0, Math.min(buffer.length, size)));
+        buffer = next;
+      },
+      close: async () => {
+        commit(buffer);
+      },
+      abort: async () => {},
+      seek: async () => {},
+      locked: false,
+      getWriter: () => {
+        throw new Error("not implemented");
+      },
+    } as unknown as FileSystemWritableFileStream;
+  }
+
+  async isSameEntry(other: FileSystemHandle): Promise<boolean> {
+    return (other as unknown) === this;
+  }
+}
+
+class InMemoryDirHandle {
+  readonly kind = "directory" as const;
+  name: string;
+  readonly children = new Map<string, InMemoryFileHandle | InMemoryDirHandle>();
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  async getFileHandle(name: string, options?: { create?: boolean }): Promise<FileSystemFileHandle> {
+    const existing = this.children.get(name);
+    if (existing) {
+      if (existing.kind !== "file") {
+        throw new DOMException("Type mismatch", "TypeMismatchError");
+      }
+      return existing as unknown as FileSystemFileHandle;
+    }
+    if (!options?.create) {
+      throw new DOMException("Not found", "NotFoundError");
+    }
+    const created = new InMemoryFileHandle(name);
+    this.children.set(name, created);
+    return created as unknown as FileSystemFileHandle;
+  }
+
+  async getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<FileSystemDirectoryHandle> {
+    const existing = this.children.get(name);
+    if (existing) {
+      if (existing.kind !== "directory") {
+        throw new DOMException("Type mismatch", "TypeMismatchError");
+      }
+      return existing as unknown as FileSystemDirectoryHandle;
+    }
+    if (!options?.create) {
+      throw new DOMException("Not found", "NotFoundError");
+    }
+    const created = new InMemoryDirHandle(name);
+    this.children.set(name, created);
+    return created as unknown as FileSystemDirectoryHandle;
+  }
+
+  async removeEntry(name: string, options?: { recursive?: boolean }): Promise<void> {
+    const existing = this.children.get(name);
+    if (!existing) throw new DOMException("Not found", "NotFoundError");
+    if (existing.kind === "directory" && existing.children.size > 0 && !options?.recursive) {
+      throw new DOMException("Directory not empty", "InvalidModificationError");
+    }
+    this.children.delete(name);
+  }
+
+  async *entries(): AsyncIterableIterator<[string, FileSystemHandle]> {
+    for (const [k, v] of this.children.entries()) {
+      yield [k, v as unknown as FileSystemHandle];
+    }
+  }
+}
+
+function makeFixtureRoot(): InMemoryDirHandle {
+  const root = new InMemoryDirHandle("my-firmware");
+  const git = new InMemoryDirHandle(".git");
+  git.children.set("HEAD", new InMemoryFileHandle("HEAD", "ref: refs/heads/main\n"));
+  root.children.set(".git", git);
+
+  const src = new InMemoryDirHandle("src");
+  src.children.set("main.ino", new InMemoryFileHandle("main.ino", "void setup() {}\nvoid loop() {}\n"));
+  root.children.set("src", src);
+  root.children.set("README.md", new InMemoryFileHandle("README.md", "# Firmware\n"));
+  return root;
+}
+
+describe("LocalDirectoryFs", () => {
+  it("hides .git from readdir and listTree while exposing project files", async () => {
+    const fs = new LocalDirectoryFs(makeFixtureRoot() as unknown as FileSystemDirectoryHandle);
+
+    const rootEntries = await fs.readdir("/");
+    expect(rootEntries.map((e) => e.name)).toEqual(["src", "README.md"]);
+
+    const tree = await fs.listTree();
+    expect(tree.map((e) => e.path)).toEqual(["/src", "/README.md"]);
+    expect(tree[0]?.children?.map((c) => c.path)).toEqual(["/src/main.ino"]);
+  });
+
+  it("blocks reads and writes inside .git without modifying host git metadata", async () => {
+    const root = makeFixtureRoot();
+    const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
+
+    await expect(fs.getattr("/.git/HEAD")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.open("/.git/HEAD", { read: true, write: false, truncate: false, append: false })).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(fs.create("/.git/hack", 0o644)).rejects.toMatchObject({ code: "EACCES" });
+    await expect(fs.mkdir("/.git/sub", 0o755)).rejects.toMatchObject({ code: "EACCES" });
+    await expect(fs.remove("/.git/HEAD", false)).rejects.toMatchObject({ code: "EACCES" });
+    await expect(fs.writeFileText("/.git/HEAD", "corrupted")).rejects.toMatchObject({ code: "EACCES" });
+
+    const gitDir = root.children.get(".git") as InMemoryDirHandle;
+    const headFile = await (gitDir.children.get("HEAD") as InMemoryFileHandle).getFile();
+    expect(await headFile.text()).toBe("ref: refs/heads/main\n");
+  });
+
+  it("supports Fs create, open, write, fsync, truncate, rename, and remove", async () => {
+    const root = makeFixtureRoot();
+    const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
+
+    const created = await fs.create("/src/helper.h", 0o644);
+    const bytes = new TextEncoder().encode("#pragma once\n");
+    expect(created.write?.(0, bytes)).toBe(bytes.length);
+    await created.close?.();
+
+    expect(await fs.readFileText("/src/helper.h")).toBe("#pragma once\n");
+
+    await fs.setattr("/src/helper.h", { size: 7 });
+    expect(await fs.readFileText("/src/helper.h")).toBe("#pragma");
+
+    await fs.mkdir("/include", 0o755);
+    await fs.rename("/src/helper.h", "/include/helper.h");
+    expect(await fs.readFileText("/include/helper.h")).toBe("#pragma");
+
+    await expect(fs.getattr("/src/helper.h")).rejects.toBeInstanceOf(FsError);
+    await expect(fs.remove("/include", true)).rejects.toMatchObject({ code: "ENOTEMPTY" });
+
+    await fs.remove("/include/helper.h", false);
+    await fs.remove("/include", true);
+    expect((await fs.readdir("/")).map((e) => e.name)).toEqual(["src", "README.md"]);
+  });
+});

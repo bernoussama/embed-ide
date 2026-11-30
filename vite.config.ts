@@ -1,0 +1,172 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig, type Plugin } from "vite";
+
+const ISOLATION_HEADERS: Record<string, string> = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
+function setIsolationHeaders(res: ServerResponse): void {
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+}
+
+function handleRangeAsset(
+  publicDir: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  next: () => void,
+): void {
+  const urlPath = (req.url ?? "/").split("?")[0] ?? "/";
+  if (!urlPath.startsWith("/distros/") && !urlPath.startsWith("/toolchains/")) {
+    next();
+    return;
+  }
+
+  let decoded = urlPath;
+  try {
+    decoded = decodeURIComponent(urlPath);
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", ...ISOLATION_HEADERS });
+    res.end("Bad URL encoding\n");
+    return;
+  }
+
+  const relative = path.posix.normalize(decoded).replace(/^\/+/, "");
+  if (relative.startsWith("..")) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", ...ISOLATION_HEADERS });
+    res.end("Forbidden\n");
+    return;
+  }
+
+  const filePath = path.join(publicDir, relative);
+  if (!existsSync(filePath)) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", ...ISOLATION_HEADERS });
+    res.end(`Missing asset: ${decoded}\n`);
+    return;
+  }
+
+  const st = statSync(filePath);
+  if (!st.isFile()) {
+    next();
+    return;
+  }
+
+  const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  const baseHeaders: Record<string, string> = {
+    ...ISOLATION_HEADERS,
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-cache",
+    "Content-Type": "application/octet-stream",
+    ETag: etag,
+  };
+
+  const method = (req.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    res.writeHead(405, baseHeaders);
+    res.end();
+    return;
+  }
+
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, baseHeaders);
+    res.end();
+    return;
+  }
+
+  const rangeHeader = req.headers.range;
+  if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
+    const spec = rangeHeader.slice("bytes=".length).split(",")[0]?.trim() ?? "";
+    const match = /^(\d*)-(\d*)$/.exec(spec);
+    if (!match || (match[1] === "" && match[2] === "")) {
+      res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${st.size}` });
+      res.end();
+      return;
+    }
+
+    let start: number;
+    let end: number;
+    if (match[1] === "") {
+      const suffixLen = Number(match[2]);
+      if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+        res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${st.size}` });
+        res.end();
+        return;
+      }
+      start = Math.max(0, st.size - suffixLen);
+      end = st.size - 1;
+    } else {
+      start = Number(match[1]);
+      end = match[2] === "" ? st.size - 1 : Math.min(Number(match[2]), st.size - 1);
+    }
+
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= st.size) {
+      res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${st.size}` });
+      res.end();
+      return;
+    }
+
+    res.writeHead(206, {
+      ...baseHeaders,
+      "Content-Range": `bytes ${start}-${end}/${st.size}`,
+      "Content-Length": String(end - start + 1),
+    });
+    if (method === "HEAD") {
+      res.end();
+      return;
+    }
+    const stream = createReadStream(filePath, { start, end });
+    stream.on("error", () => res.destroy());
+    stream.pipe(res);
+    return;
+  }
+
+  res.writeHead(200, {
+    ...baseHeaders,
+    "Content-Length": String(st.size),
+  });
+  if (method === "HEAD") {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(filePath);
+  stream.on("error", () => res.destroy());
+  stream.pipe(res);
+}
+
+function embedIdeAssetsPlugin(): Plugin {
+  const publicDir = path.resolve(import.meta.dirname, "public");
+  const attach = (middlewares: { use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void }) => {
+    middlewares.use((req, res, next) => {
+      setIsolationHeaders(res);
+      handleRangeAsset(publicDir, req, res, next);
+    });
+  };
+  return {
+    name: "embed-ide-isolation-and-range",
+    configureServer(server) {
+      attach(server.middlewares);
+    },
+    configurePreviewServer(server) {
+      attach(server.middlewares);
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [react(), tailwindcss(), embedIdeAssetsPlugin()],
+  optimizeDeps: {
+    exclude: ["unkernel"],
+  },
+  worker: {
+    format: "es",
+  },
+  build: {
+    target: "esnext",
+  },
+});
