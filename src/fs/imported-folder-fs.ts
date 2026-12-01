@@ -182,6 +182,11 @@ class WritableOverlayFile implements FsFile {
   }
 }
 
+export type ImportedFsMutation =
+  | { type: "put-file"; path: string; data: File | Uint8Array; mtimeMs: number }
+  | { type: "put-dir"; path: string }
+  | { type: "delete"; paths: string[] };
+
 export class ImportedFolderFs implements Fs, WorkspaceBackend {
   readonly id: string;
   readonly label: string;
@@ -191,12 +196,20 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
   readonly #dirs = new Set<string>(["/"]);
   readonly #children = new Map<string, Set<string>>([["/", new Set()]]);
   readonly #listeners = new Set<(paths: string[]) => void>();
+  readonly #onMutation?: (mutation: ImportedFsMutation) => void;
   readonly #decoder = new TextDecoder();
   readonly #encoder = new TextEncoder();
 
-  constructor(opts: { id: string; label: string; files: ReadonlyMap<string, File> }) {
+  constructor(opts: {
+    id: string;
+    label: string;
+    files: ReadonlyMap<string, File>;
+    dirs?: Iterable<string>;
+    onMutation?: (mutation: ImportedFsMutation) => void;
+  }) {
     this.id = opts.id;
     this.label = opts.label;
+    this.#onMutation = opts.onMutation;
 
     for (const [rawPath, file] of opts.files.entries()) {
       const p = normalizeWorkspacePath(rawPath);
@@ -206,6 +219,15 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
       this.#files.set(p, file);
       this.#children.get(parentOf(p))?.add(parts[parts.length - 1]!);
     }
+
+    if (opts.dirs) {
+      for (const rawDir of opts.dirs) {
+        const p = normalizeWorkspacePath(rawDir);
+        const parts = splitPath(p);
+        if (parts.length === 0 || hasProtectedGitSegment(parts)) continue;
+        this.#ensureDirHierarchy(parts);
+      }
+    }
   }
 
   #notify(paths: string[]): void {
@@ -214,7 +236,12 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
     }
   }
 
-  #ensureDirHierarchy(dirParts: readonly string[]): void {
+  #emitMutation(mutation: ImportedFsMutation): void {
+    this.#onMutation?.(mutation);
+  }
+
+  #ensureDirHierarchy(dirParts: readonly string[]): string[] {
+    const created: string[] = [];
     let cur = "/";
     for (const part of dirParts) {
       const next = cur === "/" ? `/${part}` : `${cur}/${part}`;
@@ -222,9 +249,11 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
       if (!this.#dirs.has(next)) {
         this.#dirs.add(next);
         this.#children.set(next, new Set());
+        created.push(next);
       }
       cur = next;
     }
+    return created;
   }
 
   async getattr(rawPath: string): Promise<FsAttr> {
@@ -311,6 +340,12 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
     if (flags.truncate) {
       initial = { data: new Uint8Array(0), mtimeMs: Date.now() };
       this.#files.set(p, initial);
+      this.#emitMutation({
+        type: "put-file",
+        path: p,
+        data: initial.data,
+        mtimeMs: initial.mtimeMs,
+      });
     } else if (isOverlayEntry(entry)) {
       initial = { data: entry.data.slice(), mtimeMs: entry.mtimeMs };
     } else {
@@ -322,6 +357,12 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
 
     return new WritableOverlayFile(initial, flags.append, flags.truncate, (nextEntry) => {
       this.#files.set(p, nextEntry);
+      this.#emitMutation({
+        type: "put-file",
+        path: p,
+        data: nextEntry.data,
+        mtimeMs: nextEntry.mtimeMs,
+      });
       this.#notify([p]);
     });
   }
@@ -343,10 +384,22 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
     const initial: OverlayEntry = { data: new Uint8Array(0), mtimeMs: Date.now() };
     this.#files.set(p, initial);
     this.#children.get(parent)?.add(parts[parts.length - 1]!);
+    this.#emitMutation({
+      type: "put-file",
+      path: p,
+      data: initial.data,
+      mtimeMs: initial.mtimeMs,
+    });
     this.#notify([p]);
 
     return new WritableOverlayFile(initial, false, true, (nextEntry) => {
       this.#files.set(p, nextEntry);
+      this.#emitMutation({
+        type: "put-file",
+        path: p,
+        data: nextEntry.data,
+        mtimeMs: nextEntry.mtimeMs,
+      });
       this.#notify([p]);
     });
   }
@@ -367,6 +420,7 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
     this.#dirs.add(p);
     this.#children.set(p, new Set());
     this.#children.get(parent)?.add(parts[parts.length - 1]!);
+    this.#emitMutation({ type: "put-dir", path: p });
     this.#notify([p]);
   }
 
@@ -385,6 +439,7 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
       this.#dirs.delete(p);
       this.#children.delete(p);
       this.#children.get(parentOf(p))?.delete(parts[parts.length - 1]!);
+      this.#emitMutation({ type: "delete", paths: [p] });
       this.#notify([p]);
       return;
     }
@@ -393,6 +448,7 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
       if (dir) throw new FsError("ENOTDIR", rawPath);
       this.#files.delete(p);
       this.#children.get(parentOf(p))?.delete(parts[parts.length - 1]!);
+      this.#emitMutation({ type: "delete", paths: [p] });
       this.#notify([p]);
       return;
     }
@@ -448,25 +504,48 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
       const moved = this.#files.get(fromPath)!;
       this.#files.delete(fromPath);
       this.#files.set(toPath, moved);
+      this.#emitMutation({ type: "delete", paths: [fromPath] });
+      this.#emitMutation({
+        type: "put-file",
+        path: toPath,
+        data: isOverlayEntry(moved) ? moved.data : moved,
+        mtimeMs: isOverlayEntry(moved) ? moved.mtimeMs : moved.lastModified,
+      });
     } else {
       const prefix = `${fromPath}/`;
       const dirsToMove = [...this.#dirs].filter((d) => d === fromPath || d.startsWith(prefix));
       const movedChildSets = new Map<string, Set<string>>();
+      const deletedPaths: string[] = [];
       for (const d of dirsToMove) {
         this.#dirs.delete(d);
+        deletedPaths.push(d);
         const childSet = this.#children.get(d) ?? new Set<string>();
         this.#children.delete(d);
         movedChildSets.set(`${toPath}${d.slice(fromPath.length)}`, childSet);
       }
+
+      const filesToMove = [...this.#files.entries()].filter(([f]) => f.startsWith(prefix));
+      for (const [oldFile] of filesToMove) {
+        deletedPaths.push(oldFile);
+      }
+      this.#emitMutation({ type: "delete", paths: deletedPaths });
+
       for (const [nextDir, childSet] of movedChildSets.entries()) {
         this.#dirs.add(nextDir);
         this.#children.set(nextDir, childSet);
+        this.#emitMutation({ type: "put-dir", path: nextDir });
       }
 
-      const filesToMove = [...this.#files.entries()].filter(([f]) => f.startsWith(prefix));
       for (const [oldFile, entry] of filesToMove) {
         this.#files.delete(oldFile);
-        this.#files.set(`${toPath}${oldFile.slice(fromPath.length)}`, entry);
+        const newFile = `${toPath}${oldFile.slice(fromPath.length)}`;
+        this.#files.set(newFile, entry);
+        this.#emitMutation({
+          type: "put-file",
+          path: newFile,
+          data: isOverlayEntry(entry) ? entry.data : entry,
+          mtimeMs: isOverlayEntry(entry) ? entry.mtimeMs : entry.lastModified,
+        });
       }
     }
 
@@ -500,9 +579,16 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
             next.set(slice);
           }
         }
-        this.#files.set(p, {
+        const updated: OverlayEntry = {
           data: next,
           mtimeMs: attr.mtimeMs ?? Date.now(),
+        };
+        this.#files.set(p, updated);
+        this.#emitMutation({
+          type: "put-file",
+          path: p,
+          data: updated.data,
+          mtimeMs: updated.mtimeMs,
         });
         this.#notify([p]);
         return;
@@ -511,6 +597,12 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
 
     if (attr.mtimeMs !== undefined && isOverlayEntry(entry)) {
       entry.mtimeMs = attr.mtimeMs;
+      this.#emitMutation({
+        type: "put-file",
+        path: p,
+        data: entry.data,
+        mtimeMs: entry.mtimeMs,
+      });
       this.#notify([p]);
     }
   }
@@ -574,11 +666,18 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
       throw new FsError("EACCES", ".git is protected");
     }
     this.#ensureDirHierarchy(parts.slice(0, -1));
-    this.#files.set(p, {
+    const entry: OverlayEntry = {
       data: this.#encoder.encode(content),
       mtimeMs: Date.now(),
-    });
+    };
+    this.#files.set(p, entry);
     this.#children.get(parentOf(p))?.add(parts[parts.length - 1]!);
+    this.#emitMutation({
+      type: "put-file",
+      path: p,
+      data: entry.data,
+      mtimeMs: entry.mtimeMs,
+    });
     this.#notify([p]);
   }
 
@@ -592,11 +691,18 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
     if (this.#dirs.has(p) || this.#files.has(p)) {
       throw new FsError("EEXIST", rawPath);
     }
-    this.#files.set(p, {
+    const entry: OverlayEntry = {
       data: this.#encoder.encode(content),
       mtimeMs: Date.now(),
-    });
+    };
+    this.#files.set(p, entry);
     this.#children.get(parentOf(p))?.add(parts[parts.length - 1]!);
+    this.#emitMutation({
+      type: "put-file",
+      path: p,
+      data: entry.data,
+      mtimeMs: entry.mtimeMs,
+    });
     this.#notify([p]);
   }
 
@@ -606,7 +712,10 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
     if (parts.length === 0 || hasProtectedGitSegment(parts)) {
       throw new FsError("EACCES", ".git is protected");
     }
-    this.#ensureDirHierarchy(parts);
+    const created = this.#ensureDirHierarchy(parts);
+    for (const dirPath of created) {
+      this.#emitMutation({ type: "put-dir", path: dirPath });
+    }
     this.#notify([p]);
   }
 
@@ -618,24 +727,29 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
     }
     if (this.#dirs.has(p)) {
       const prefix = `${p}/`;
+      const deletedPaths: string[] = [];
       for (const d of [...this.#dirs]) {
         if (d === p || d.startsWith(prefix)) {
           this.#dirs.delete(d);
           this.#children.delete(d);
+          deletedPaths.push(d);
         }
       }
       for (const f of [...this.#files.keys()]) {
         if (f.startsWith(prefix)) {
           this.#files.delete(f);
+          deletedPaths.push(f);
         }
       }
       this.#children.get(parentOf(p))?.delete(parts[parts.length - 1]!);
+      this.#emitMutation({ type: "delete", paths: deletedPaths });
       this.#notify([p]);
       return;
     }
     if (this.#files.has(p)) {
       this.#files.delete(p);
       this.#children.get(parentOf(p))?.delete(parts[parts.length - 1]!);
+      this.#emitMutation({ type: "delete", paths: [p] });
       this.#notify([p]);
       return;
     }

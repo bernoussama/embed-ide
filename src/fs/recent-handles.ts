@@ -71,6 +71,18 @@ export async function loadRecentDirectory(): Promise<SavedWorkspaceRecord | null
   }
 }
 
+export async function queryDirectoryPermission(
+  handle: FileSystemDirectoryHandle,
+  mode: "read" | "readwrite" = "readwrite",
+): Promise<PermissionState | "unsupported"> {
+  try {
+    if (typeof handle.queryPermission !== "function") return "unsupported";
+    return await handle.queryPermission({ mode });
+  } catch {
+    return "unsupported";
+  }
+}
+
 export async function ensureDirectoryPermission(
   handle: FileSystemDirectoryHandle,
   mode: "read" | "readwrite" = "readwrite",

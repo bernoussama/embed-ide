@@ -5,15 +5,31 @@ import {
   indexImportedFolderFiles,
   readImportedSingleFiles,
 } from "../fs/imported-files.ts";
+import type { ImportedFsMutation } from "../fs/imported-folder-fs.ts";
 import {
   ensureDirectoryPermission,
   loadProjectBoardFqbn,
   loadRecentDirectory,
+  queryDirectoryPermission,
   saveProjectBoardFqbn,
   saveRecentDirectory,
   type SavedWorkspaceRecord,
 } from "../fs/recent-handles.ts";
 import { PreviewStarterWorkspace } from "../fs/starter-files.ts";
+import {
+  clearPersistedImportedWorkspace,
+  deletePersistedWorkspacePaths,
+  loadOpenTabsSnapshot,
+  loadPersistedImportedWorkspace,
+  loadWorkspaceSessionHint,
+  MAX_RESTORED_TABS,
+  putPersistedWorkspaceDir,
+  putPersistedWorkspaceFile,
+  saveOpenTabsSnapshot,
+  savePersistedImportedWorkspace,
+  saveWorkspaceSessionHint,
+  type WorkspaceSessionHint,
+} from "../fs/workspace-persistence.ts";
 import {
   MAX_IMPORTED_FILES,
   type EditableWorkspace,
@@ -169,6 +185,41 @@ function isWorkspaceBackend(ws: EditableWorkspace): ws is WorkspaceBackend {
   return "fs" in ws;
 }
 
+class RestoringWorkspacePlaceholder implements EditableWorkspace {
+  readonly id: string;
+  readonly label: string;
+  readonly isLocal = false;
+
+  constructor(id: string, label: string) {
+    this.id = id;
+    this.label = label;
+  }
+
+  async listTree(): Promise<WorkspaceEntry[]> {
+    return [];
+  }
+
+  async readFileText(): Promise<string> {
+    throw new Error("Workspace is restoring...");
+  }
+
+  async writeFileText(): Promise<void> {
+    throw new Error("Workspace is restoring...");
+  }
+
+  async createFile(): Promise<void> {
+    throw new Error("Workspace is restoring...");
+  }
+
+  async createDir(): Promise<void> {
+    throw new Error("Workspace is restoring...");
+  }
+
+  async deletePath(): Promise<void> {
+    throw new Error("Workspace is restoring...");
+  }
+}
+
 export function Workbench() {
   const runtimeRef = useRef<EmbeddedKernelRuntime | null>(null);
   const toolchainRef = useRef(new ArduinoCliAdapter());
@@ -178,6 +229,12 @@ export function Workbench() {
   const shellPtyRef = useRef<Pty | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const persistGenRef = useRef(0);
+  const tabsHydratedForWorkspaceRef = useRef<string | null>(null);
+  const initialHintRef = useRef<WorkspaceSessionHint | null | undefined>(undefined);
+  if (initialHintRef.current === undefined) {
+    initialHintRef.current = loadWorkspaceSessionHint();
+  }
 
   if (!runtimeRef.current) {
     runtimeRef.current = new EmbeddedKernelRuntime();
@@ -190,7 +247,14 @@ export function Workbench() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rebootingVm, setRebootingVm] = useState(false);
-  const [workspace, setWorkspace] = useState<EditableWorkspace>(() => new PreviewStarterWorkspace());
+  const [needsLocalReconnect, setNeedsLocalReconnect] = useState(false);
+  const [workspace, setWorkspace] = useState<EditableWorkspace>(() => {
+    const hint = initialHintRef.current;
+    if (hint?.kind === "imported") {
+      return new RestoringWorkspacePlaceholder(hint.id, hint.label);
+    }
+    return new PreviewStarterWorkspace();
+  });
   const workspaceRef = useRef<EditableWorkspace>(workspace);
   workspaceRef.current = workspace;
   const prevWorkspaceRef = useRef<EditableWorkspace | null>(null);
@@ -358,8 +422,12 @@ export function Workbench() {
     return portManagerPromiseRef.current;
   }, []);
 
-  // Sync workspace tree, initial open file, and filesystem watcher when workspace changes.
+  // Sync workspace tree, initial/restored tabs, and filesystem watcher when workspace changes.
   useEffect(() => {
+    if (workspace instanceof RestoringWorkspacePlaceholder) {
+      return;
+    }
+
     let cancelled = false;
     let unwatch: (() => void) | undefined;
     const prevWs = prevWorkspaceRef.current;
@@ -368,6 +436,12 @@ export function Workbench() {
       prevWs instanceof PreviewStarterWorkspace &&
       isWorkspaceBackend(workspace) &&
       workspace.id === prevWs.id;
+
+    if (isPreviewUpgrade) {
+      tabsHydratedForWorkspaceRef.current = workspace.id;
+    } else {
+      tabsHydratedForWorkspaceRef.current = null;
+    }
 
     void (async () => {
       if (!isPreviewUpgrade) {
@@ -381,15 +455,57 @@ export function Workbench() {
       setTree(entries);
 
       if (!isPreviewUpgrade) {
-        const initialFile =
-          findFirstFile(entries, ".ino") ??
-          findFirstFile(entries, ".rs") ??
-          findFirstFile(entries, ".cpp") ??
-          findFirstFile(entries, ".c") ??
-          findFirstFile(entries, ".md");
-        if (initialFile) {
-          await openFile(initialFile, workspace);
+        const savedTabs = loadOpenTabsSnapshot();
+        const validPaths = new Set(flattenFiles(entries));
+        const candidatePaths =
+          savedTabs && savedTabs.workspaceId === workspace.id
+            ? savedTabs.paths.filter((p) => validPaths.has(p)).slice(0, MAX_RESTORED_TABS)
+            : [];
+
+        const restoredTabs: EditorTab[] = [];
+        if (candidatePaths.length > 0) {
+          const loaded = await Promise.all(
+            candidatePaths.map(async (filePath): Promise<EditorTab | null> => {
+              try {
+                const content = await workspace.readFileText(filePath);
+                return {
+                  path: filePath,
+                  name: filePath.split("/").pop() ?? filePath,
+                  content,
+                  savedContent: content,
+                  externalConflict: false,
+                };
+              } catch {
+                return null;
+              }
+            }),
+          );
+          if (cancelled) return;
+          for (const tab of loaded) {
+            if (tab) restoredTabs.push(tab);
+          }
         }
+
+        if (restoredTabs.length > 0) {
+          setTabs(restoredTabs);
+          const preferredActive =
+            savedTabs?.activePath && restoredTabs.some((t) => t.path === savedTabs.activePath)
+              ? savedTabs.activePath
+              : restoredTabs[restoredTabs.length - 1]!.path;
+          setActivePath(preferredActive);
+        } else {
+          const initialFile =
+            findFirstFile(entries, ".ino") ??
+            findFirstFile(entries, ".rs") ??
+            findFirstFile(entries, ".cpp") ??
+            findFirstFile(entries, ".c") ??
+            findFirstFile(entries, ".md");
+          if (initialFile) {
+            await openFile(initialFile, workspace);
+            if (cancelled) return;
+          }
+        }
+        tabsHydratedForWorkspaceRef.current = workspace.id;
       }
 
       if (runtimeRef.current?.vm && isWorkspaceBackend(workspace) && !isPreviewUpgrade) {
@@ -409,8 +525,20 @@ export function Workbench() {
     };
   }, [workspace, openFile, refreshTreeAndOpenTabs]);
 
+  // Persist open editor tabs for the active workspace across refreshes.
+  useEffect(() => {
+    if (workspace instanceof RestoringWorkspacePlaceholder) return;
+    if (tabsHydratedForWorkspaceRef.current !== workspace.id) return;
+    saveOpenTabsSnapshot({
+      workspaceId: workspace.id,
+      paths: tabs.map((t) => t.path),
+      activePath,
+    });
+  }, [workspace, tabs, activePath]);
+
   // Resolve board FQBN from sketch.yaml -> IndexedDB preference -> USB VID/PID -> default.
   useEffect(() => {
+    if (workspace instanceof RestoringWorkspacePlaceholder) return;
     let cancelled = false;
     void (async () => {
       const yamlCandidates =
@@ -472,7 +600,22 @@ export function Workbench() {
     })();
   }, []);
 
-  // Boot unkernel once after first paint.
+  const makeMutationHandler = useCallback((gen: number) => {
+    return (mutation: ImportedFsMutation) => {
+      if (persistGenRef.current !== gen) return;
+      if (mutation.type === "put-file") {
+        void putPersistedWorkspaceFile(mutation.path, mutation.data, mutation.mtimeMs).catch(
+          () => undefined,
+        );
+      } else if (mutation.type === "put-dir") {
+        void putPersistedWorkspaceDir(mutation.path).catch(() => undefined);
+      } else {
+        void deletePersistedWorkspacePaths(mutation.paths).catch(() => undefined);
+      }
+    };
+  }, []);
+
+  // Restore last opened workspace + boot unkernel once after first paint.
   useEffect(() => {
     const runtime = runtimeRef.current!;
     const unsubState = runtime.onStateChange(setRuntimeState);
@@ -480,34 +623,91 @@ export function Workbench() {
     let active = true;
     const rafId = requestAnimationFrame(() => {
       void (async () => {
-        const [portManager, detected, recent] = await Promise.all([
+        const hint = initialHintRef.current;
+        const [portManager, detected, recent, persisted] = await Promise.all([
           ensurePortManager(),
           detectBrowserCapabilities(),
           loadRecentDirectory().catch(() => null),
+          hint?.kind === "imported"
+            ? loadPersistedImportedWorkspace().catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (!active) return;
         setCaps(detected);
         setRecentRecord(recent);
 
-        if (!detected.support.ok) return;
-
-        let bootWorkspace: WorkspaceBackend;
+        let bootWorkspace: WorkspaceBackend | null = null;
         const currentWs = workspaceRef.current;
         if (isWorkspaceBackend(currentWs)) {
           bootWorkspace = currentWs;
-        } else {
+        } else if (
+          hint?.kind === "imported" &&
+          persisted &&
+          (persisted.files.size > 0 || persisted.dirs.length > 0)
+        ) {
+          persistGenRef.current += 1;
+          const gen = persistGenRef.current;
+          const { ImportedFolderFs } = await import("../fs/imported-folder-fs.ts");
+          if (!active) return;
+          if (!isWorkspaceBackend(workspaceRef.current)) {
+            const restored = new ImportedFolderFs({
+              id: persisted.id,
+              label: persisted.label,
+              files: persisted.files,
+              dirs: persisted.dirs,
+              onMutation: makeMutationHandler(gen),
+            });
+            setWorkspace(restored);
+            bootWorkspace = restored;
+            if (persisted.omittedLargeCount > 0) {
+              setStatusNotice(
+                `Restored "${persisted.label}" (${persisted.files.size} files; ${persisted.omittedLargeCount} oversized files omitted from browser cache).`,
+              );
+            }
+          } else {
+            bootWorkspace = workspaceRef.current;
+          }
+        } else if (hint?.kind === "local" && recent) {
+          const perm = await queryDirectoryPermission(recent.handle, "readwrite");
+          if (!active) return;
+          if (perm === "granted") {
+            const { LocalDirectoryFs } = await import("../fs/local-directory-fs.ts");
+            if (!active) return;
+            if (!isWorkspaceBackend(workspaceRef.current)) {
+              const localWs = new LocalDirectoryFs(recent.handle);
+              setWorkspace(localWs);
+              bootWorkspace = localWs;
+            } else {
+              bootWorkspace = workspaceRef.current;
+            }
+          } else {
+            setNeedsLocalReconnect(true);
+          }
+        } else if (hint?.kind === "imported") {
+          saveWorkspaceSessionHint({ kind: "starter" });
+        }
+
+        if (!bootWorkspace && detected.support.ok) {
           const { StarterWorkspaceBackend } = await import("../fs/starter-project.ts");
           if (!active) return;
-          const snapshot =
-            currentWs instanceof PreviewStarterWorkspace ? currentWs.snapshotFiles() : undefined;
-          const realStarter = new StarterWorkspaceBackend(snapshot);
           if (!isWorkspaceBackend(workspaceRef.current)) {
+            const snapshot =
+              currentWs instanceof PreviewStarterWorkspace ? currentWs.snapshotFiles() : undefined;
+            const realStarter = new StarterWorkspaceBackend(snapshot);
             setWorkspace(realStarter);
             bootWorkspace = realStarter;
           } else {
             bootWorkspace = workspaceRef.current;
           }
+        } else if (
+          !bootWorkspace &&
+          !detected.support.ok &&
+          workspaceRef.current instanceof RestoringWorkspacePlaceholder
+        ) {
+          setWorkspace(new PreviewStarterWorkspace());
         }
+
+        if (!detected.support.ok || !bootWorkspace) return;
 
         try {
           const vm = await runtime.boot(bootWorkspace, detected, loadMachineSettings());
@@ -596,19 +796,33 @@ export function Workbench() {
         return;
       }
       const { ImportedFolderFs } = await import("../fs/imported-folder-fs.ts");
+      persistGenRef.current += 1;
+      const gen = persistGenRef.current;
+      const id = `imported:${Date.now()}`;
+
+      saveWorkspaceSessionHint({ kind: "imported", id, label: rootName });
+      setNeedsLocalReconnect(false);
+
       const imported = new ImportedFolderFs({
-        id: `imported:${Date.now()}`,
+        id,
         label: rootName,
         files,
+        onMutation: makeMutationHandler(gen),
       });
       setWorkspace(imported);
+
+      void savePersistedImportedWorkspace(
+        { id, label: rootName, files },
+        () => persistGenRef.current !== gen,
+      ).catch(() => undefined);
+
       const details: string[] = [`${files.size} files`];
       if (skippedCount > 0) details.push(`${skippedCount} ignored`);
       if (truncatedCount > 0) {
         details.push(`${truncatedCount} omitted beyond ${MAX_IMPORTED_FILES.toLocaleString()} limit`);
       }
       setStatusNotice(
-        `Opened folder "${rootName}" (${details.join(", ")}). Use Download to save edits back to disk.`,
+        `Opened folder "${rootName}" (${details.join(", ")}). Saved in browser across refreshes; use Download to export edits.`,
       );
     } catch (err) {
       setStatusNotice(err instanceof Error ? err.message : String(err));
@@ -643,6 +857,10 @@ export function Workbench() {
         window.showDirectoryPicker({ mode: "readwrite" }),
         import("../fs/local-directory-fs.ts"),
       ]);
+      persistGenRef.current += 1;
+      saveWorkspaceSessionHint({ kind: "local", name: handle.name });
+      setNeedsLocalReconnect(false);
+      void clearPersistedImportedWorkspace().catch(() => undefined);
       await saveRecentDirectory(handle);
       setRecentRecord({
         id: "last-workspace",
@@ -668,8 +886,21 @@ export function Workbench() {
       setStatusNotice(`Permission denied for folder "${recentRecord.name}".`);
       return;
     }
+    persistGenRef.current += 1;
+    saveWorkspaceSessionHint({ kind: "local", name: recentRecord.name });
+    setNeedsLocalReconnect(false);
+    void clearPersistedImportedWorkspace().catch(() => undefined);
     setWorkspace(new LocalDirectoryFs(recentRecord.handle));
     setStatusNotice(null);
+  };
+
+  const handleSwitchToStarter = async () => {
+    persistGenRef.current += 1;
+    saveWorkspaceSessionHint({ kind: "starter" });
+    setNeedsLocalReconnect(false);
+    void clearPersistedImportedWorkspace().catch(() => undefined);
+    const { StarterWorkspaceBackend } = await import("../fs/starter-project.ts");
+    setWorkspace(new StarterWorkspaceBackend());
   };
 
   const handleSaveFile = async (filePath: string) => {
@@ -947,7 +1178,7 @@ export function Workbench() {
             <span className="hidden sm:inline">Open File</span>
           </button>
 
-          {recentRecord && !workspace.isLocal && (
+          {recentRecord && !workspace.isLocal && !needsLocalReconnect && (
             <button
               type="button"
               onClick={() => void handleReconnectRecent()}
@@ -960,12 +1191,7 @@ export function Workbench() {
           {(workspace.isLocal || workspace.id.startsWith("imported:")) && (
             <button
               type="button"
-              onClick={() => {
-                void (async () => {
-                  const { StarterWorkspaceBackend } = await import("../fs/starter-project.ts");
-                  setWorkspace(new StarterWorkspaceBackend());
-                })();
-              }}
+              onClick={() => void handleSwitchToStarter()}
               className="h-6 rounded border border-[#3c3c3c] bg-[#222222] px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e]"
             >
               Starter
@@ -1056,6 +1282,31 @@ export function Workbench() {
           </button>
         </div>
       </header>
+
+      {needsLocalReconnect && recentRecord && !workspace.isLocal && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#0078d4]/30 bg-[#0d2844] px-3 py-1.5 text-xs text-[#d0e7ff]">
+          <span>
+            Local folder <strong className="font-semibold text-white">{recentRecord.name}</strong>{" "}
+            needs permission to remount after refresh.
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleReconnectRecent()}
+              className="rounded bg-[#0078d4] px-2.5 py-0.5 font-medium text-white hover:bg-[#1c8ae6]"
+            >
+              Reconnect {recentRecord.name}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSwitchToStarter()}
+              className="rounded border border-[#3c3c3c] bg-[#222222] px-2 py-0.5 text-[#cccccc] hover:bg-[#2a2d2e]"
+            >
+              Use Starter
+            </button>
+          </div>
+        </div>
+      )}
 
       {caps && (!caps.support.ok || caps.serialBlockedReason) && (
         <div className="shrink-0 border-b border-amber-500/25 bg-[#2b2416] px-3 py-1 text-[11.5px] text-amber-200">

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FsError } from "unkernel/web";
 import { indexImportedFolderFiles } from "./imported-files.ts";
-import { ImportedFolderFs } from "./imported-folder-fs.ts";
+import { ImportedFolderFs, type ImportedFsMutation } from "./imported-folder-fs.ts";
 import { MAX_EDITOR_FILE_BYTES } from "./workspace.ts";
 
 function makeLazyFile(
@@ -150,5 +150,52 @@ describe("ImportedFolderFs", () => {
 
     unwatch();
     expect(watched.length).toBeGreaterThan(0);
+  });
+
+  it("restores empty dirs and emits onMutation records for files, dirs, renames, and deletes", async () => {
+    const mutations: ImportedFsMutation[] = [];
+    const fs = new ImportedFolderFs({
+      id: "imported:persist",
+      label: "persist",
+      files: new Map([["/Cargo.toml", makeLazyFile("Cargo.toml", "[package]\nname = \"fw\"\n")]]),
+      dirs: ["/empty-dir", "/nested/empty", "/.git/ignored"],
+      onMutation: (m) => mutations.push(m),
+    });
+
+    const tree = await fs.listTree();
+    expect(tree.map((e) => e.path)).toEqual(["/empty-dir", "/nested", "/Cargo.toml"]);
+
+    await fs.createDir("/src/drivers");
+    await fs.writeFileText("/src/drivers/i2c.rs", "pub fn init() {}\n");
+    await fs.createFile("/src/lib.rs", "pub mod drivers;\n");
+
+    const fh = await fs.open("/Cargo.toml", {
+      read: true,
+      write: true,
+      truncate: false,
+      append: true,
+    });
+    fh.write?.(0, new TextEncoder().encode("version = \"0.1.0\"\n"));
+    await fh.close?.();
+
+    await fs.setattr("/src/lib.rs", { size: 7 });
+    await fs.rename("/src/drivers", "/src/hal");
+    await fs.rename("/src/lib.rs", "/src/mod.rs");
+    await fs.deletePath("/src/hal");
+
+    expect(mutations).toEqual([
+      { type: "put-dir", path: "/src" },
+      { type: "put-dir", path: "/src/drivers" },
+      expect.objectContaining({ type: "put-file", path: "/src/drivers/i2c.rs" }),
+      expect.objectContaining({ type: "put-file", path: "/src/lib.rs" }),
+      expect.objectContaining({ type: "put-file", path: "/Cargo.toml" }),
+      expect.objectContaining({ type: "put-file", path: "/src/lib.rs" }),
+      { type: "delete", paths: ["/src/drivers", "/src/drivers/i2c.rs"] },
+      { type: "put-dir", path: "/src/hal" },
+      expect.objectContaining({ type: "put-file", path: "/src/hal/i2c.rs" }),
+      { type: "delete", paths: ["/src/lib.rs"] },
+      expect.objectContaining({ type: "put-file", path: "/src/mod.rs" }),
+      { type: "delete", paths: ["/src/hal", "/src/hal/i2c.rs"] },
+    ]);
   });
 });
