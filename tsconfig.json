@@ -14,5 +14,5 @@
     "isolatedModules": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "scripts", "worker", "vite.config.ts", "cloudflare.config.ts"]
+  "include": ["src", "scripts", "vite.config.ts", "cloudflare.config.ts"]
 }

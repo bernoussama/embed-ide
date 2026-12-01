@@ -8,6 +8,24 @@ function loadUnkernel(): Promise<typeof import("unkernel/web")> {
   return (unkernelPromise ??= import("unkernel/web"));
 }
 
+export const DEFAULT_PROD_IMAGES_BASE_URL = "https://embed-ide-images.bernoussama.com";
+
+export function resolveImageAssetUrl(
+  assetPath: string,
+  options?: { baseUrl?: string; isProd?: boolean },
+): string {
+  const normalizedPath = assetPath.startsWith("/") ? assetPath : `/${assetPath}`;
+  const configured = options?.baseUrl?.trim();
+  if (configured) {
+    const base = configured.replace(/\/+$/, "");
+    return `${base}${normalizedPath}`;
+  }
+  if (options?.isProd) {
+    return `${DEFAULT_PROD_IMAGES_BASE_URL}${normalizedPath}`;
+  }
+  return normalizedPath;
+}
+
 export type RuntimeStatus = "idle" | "booting" | "ready" | "error";
 
 export interface BrowserCapabilities {
@@ -136,6 +154,11 @@ export class EmbeddedKernelRuntime {
       errorMessage: undefined,
     });
 
+    const imageUrlOptions = {
+      baseUrl: import.meta.env.VITE_IMAGES_BASE_URL,
+      isProd: import.meta.env.PROD,
+    };
+
     const dataDiskSpec: DiskSpec = {
       kind: "data",
       template: "bundled",
@@ -144,7 +167,7 @@ export class EmbeddedKernelRuntime {
 
     const toolchainDiskSpec: DiskSpec = {
       kind: "http",
-      url: "/toolchains/arduino-avr-esp32.erofs",
+      url: resolveImageAssetUrl("/toolchains/arduino-avr-esp32.erofs", imageUrlOptions),
       readOnly: true,
       prefetch: false,
     };
@@ -155,7 +178,7 @@ export class EmbeddedKernelRuntime {
         worker: resolved.worker,
         cpus: resolved.cpus,
         jit: resolved.jit,
-        distro: "/distros/debian.erofs",
+        distro: resolveImageAssetUrl("/distros/debian.erofs", imageUrlOptions),
         disks: [dataDiskSpec, toolchainDiskSpec],
         serial: true,
         memoryMiB: resolved.memoryMiB,

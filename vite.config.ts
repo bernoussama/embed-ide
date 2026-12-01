@@ -11,6 +11,17 @@ const ISOLATION_HEADERS: Record<string, string> = {
   "Cross-Origin-Embedder-Policy": "require-corp",
 };
 
+const CLOUDFLARE_STATIC_HEADERS = [
+  "/*",
+  "  Cross-Origin-Opener-Policy: same-origin",
+  "  Cross-Origin-Embedder-Policy: require-corp",
+  "  Cross-Origin-Resource-Policy: same-origin",
+  "",
+  "/assets/*",
+  "  Cache-Control: public, max-age=31536000, immutable",
+  "",
+].join("\n");
+
 function setIsolationHeaders(res: ServerResponse): void {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
@@ -155,6 +166,15 @@ function embedIdeAssetsPlugin(): Plugin {
     },
     configurePreviewServer(server) {
       attach(server.middlewares);
+    },
+    generateBundle() {
+      if (!this.environment || this.environment.name === "client") {
+        this.emitFile({
+          type: "asset",
+          fileName: "_headers",
+          source: CLOUDFLARE_STATIC_HEADERS,
+        });
+      }
     },
   };
 }
