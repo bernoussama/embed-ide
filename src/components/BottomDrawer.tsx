@@ -14,6 +14,7 @@ interface BottomDrawerProps {
   serialMonitorActive: boolean;
   serialBaudRate: number;
   boardConnected: boolean;
+  boardPortPath?: string | null;
   onChangeBaudRate: (baud: number) => void;
   onToggleMonitor: () => void;
   onSendSerial: (text: string) => Promise<void>;
@@ -38,6 +39,7 @@ export function BottomDrawer({
   serialMonitorActive,
   serialBaudRate,
   boardConnected,
+  boardPortPath,
   onChangeBaudRate,
   onToggleMonitor,
   onSendSerial,
@@ -103,6 +105,9 @@ export function BottomDrawer({
   };
 
   const effectiveHeight = maximized ? 420 : height;
+  const baudOptions = BAUD_OPTIONS.includes(serialBaudRate)
+    ? BAUD_OPTIONS
+    : [...BAUD_OPTIONS, serialBaudRate].sort((a, b) => a - b);
 
   return (
     <section
@@ -164,7 +169,7 @@ export function BottomDrawer({
                 onChange={(e) => onChangeBaudRate(Number(e.target.value))}
                 className="h-6 rounded border border-[#3c3c3c] bg-[#252526] px-2 text-xs text-[#cccccc] outline-none focus:border-[#0078d4]"
               >
-                {BAUD_OPTIONS.map((baud) => (
+                {baudOptions.map((baud) => (
                   <option key={baud} value={baud}>
                     {baud} baud
                   </option>
@@ -234,8 +239,8 @@ export function BottomDrawer({
           <pre className="min-h-0 flex-1 overflow-auto px-3.5 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[#9cdcfe] select-text">
             {serialLogs ||
               (boardConnected
-                ? "Board attached on /dev/ttyACM0. Click Start Monitor to stream serial output."
-                : "Connect an Arduino or ESP32 board over USB Web Serial to use the Serial Monitor.")}
+                ? `Board attached on ${boardPortPath ?? "/dev/ttyACM0"}. Click Start Monitor to stream serial output.`
+                : "Connect an Arduino or ESP32 board over Web Serial or Direct USB to use the Serial Monitor.")}
             <div ref={serialEndRef} />
           </pre>
           <form
@@ -247,7 +252,7 @@ export function BottomDrawer({
               disabled={!boardConnected}
               value={serialInput}
               onChange={(e) => setSerialInput(e.target.value)}
-              placeholder="Send line to /dev/ttyACM0..."
+              placeholder={`Send line to ${boardPortPath ?? "/dev/ttyACM0"}...`}
               className="h-6 flex-1 rounded border border-[#3c3c3c] bg-[#252526] px-2.5 font-mono text-xs text-white outline-none focus:border-[#0078d4] disabled:opacity-40"
             />
             <button

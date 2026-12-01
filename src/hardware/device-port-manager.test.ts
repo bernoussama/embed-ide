@@ -1,21 +1,62 @@
 import { describe, expect, it, vi } from "vitest";
-import { FakeSerialBackend, SerialHost, type KernelHandle, type Subprocess, type WebSerialPort } from "unkernel/web";
-import { DevicePortManager } from "./device-port-manager.ts";
+import {
+  FakeSerialBackend,
+  FakeUsbBackend,
+  SerialHost,
+  type KernelHandle,
+  type Subprocess,
+  type Usb,
+  type UsbBackend,
+  type UsbPortState,
+  type WebSerialPort,
+  type WebUsbDevice,
+} from "unkernel/web";
+import {
+  BUILTIN_USB_SERIAL_DRIVERS,
+  DevicePortManager,
+  identifyUsbBridge,
+} from "./device-port-manager.ts";
 
-function createMockKernelForSerial() {
+function createMockKernelForSerial(options?: {
+  usbAttach?: (backend: UsbBackend) => Promise<number>;
+  usbDetach?: (slot: number) => Promise<void>;
+  onExec?: (file: string, args: string[], opts?: { input?: string }) => {
+    stdout: string;
+    stderr: string;
+    exitCode: number;
+    signal: null;
+  };
+}) {
   const serialHost = new SerialHost({
     ports: 4,
     send: () => {},
   });
 
   const events: string[] = [];
+  const spawnCommands: Array<{ file: string; args: string[] }> = [];
   let activeMonitorEndResolve: ((res: { type: "exit"; code: number }) => void) | null = null;
   let activeStdoutController: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const usbListeners = new Set<(state: UsbPortState) => void>();
+  const usbAttach = options?.usbAttach ?? vi.fn(async () => 0);
+  const usbDetach = options?.usbDetach ?? vi.fn(async () => {});
+
+  const usbMock: Partial<Usb> = {
+    ports: 4,
+    probed: true,
+    attach: usbAttach,
+    detach: usbDetach,
+    onChange: (listener) => {
+      usbListeners.add(listener);
+      return () => usbListeners.delete(listener);
+    },
+  };
 
   const vm = {
     serial: serialHost,
-    spawn: vi.fn(async (_file: string, _args: string[]) => {
+    usb: usbMock as Usb,
+    spawn: vi.fn(async (file: string, args: string[]) => {
       events.push("monitor:spawn");
+      spawnCommands.push({ file, args });
       const stdout = new ReadableStream<Uint8Array>({
         start(ctrl) {
           activeStdoutController = ctrl;
@@ -46,10 +87,50 @@ function createMockKernelForSerial() {
       };
       return proc as Subprocess;
     }),
-    exec: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0, signal: null })),
+    exec: vi.fn(async (file: string, args: string[], execOpts?: { input?: string }) => {
+      if (options?.onExec) {
+        return options.onExec(file, args, execOpts);
+      }
+      return { stdout: "", stderr: "", exitCode: 0, signal: null };
+    }),
   };
 
-  return { vm: vm as unknown as KernelHandle, serialHost, events };
+  return {
+    vm: vm as unknown as KernelHandle,
+    serialHost,
+    events,
+    spawnCommands,
+    usbAttach,
+    usbDetach,
+    emitUsbChange: (state: UsbPortState) => {
+      for (const listener of usbListeners) listener(state);
+    },
+  };
+}
+
+function makeFakeWebUsbDevice(vendorId = 0x1a86, productId = 0x7523, productName = "USB Serial"): WebUsbDevice {
+  const target = new EventTarget();
+  return Object.assign(target, {
+    vendorId,
+    productId,
+    productName,
+    opened: false,
+    configuration: null,
+    open: async () => {},
+    close: async () => {},
+    reset: async () => {},
+    selectConfiguration: async () => {},
+    claimInterface: async () => {},
+    releaseInterface: async () => {},
+    selectAlternateInterface: async () => {},
+    clearHalt: async () => {},
+    controlTransferIn: async () => ({ status: "ok", data: null }),
+    controlTransferOut: async () => ({ status: "ok", bytesWritten: 0 }),
+    transferIn: async () => ({ status: "ok", data: null }),
+    transferOut: async () => ({ status: "ok", bytesWritten: 0 }),
+    isochronousTransferIn: async () => ({ packets: [] }),
+    isochronousTransferOut: async () => ({ packets: [] }),
+  });
 }
 
 function makeFakeWebSerialPort(): WebSerialPort {
@@ -138,5 +219,168 @@ describe("DevicePortManager", () => {
 
     expect(requestPort).toHaveBeenCalledTimes(1);
     expect(manager.board?.label).toBe("USB 303a:1001");
+    expect(manager.board?.portPath).toBe("/dev/ttyACM0");
+    expect(manager.board?.transport).toBe("webserial");
+  });
+
+  it("identifies common USB-UART bridge chips and built-in kernel drivers", () => {
+    expect(BUILTIN_USB_SERIAL_DRIVERS.map((d) => d.kernelDriver)).toEqual([
+      "ch341",
+      "cp210x",
+      "ftdi_sio",
+      "pl2303",
+    ]);
+    expect(identifyUsbBridge({ usbVendorId: 0x1a86, usbProductId: 0x7523 })).toEqual({
+      chipName: "WCH CH340",
+      kernelDriver: "ch341",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0x1a86, usbProductId: 0x55d4 })).toEqual({
+      chipName: "WCH CH9102",
+      kernelDriver: "ch341",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0x1a86, usbProductId: 0x5523 })).toEqual({
+      chipName: "WCH CH341",
+      kernelDriver: "ch341",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0x10c4, usbProductId: 0xea60 })).toEqual({
+      chipName: "Silicon Labs CP2102/CP2104",
+      kernelDriver: "cp210x",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0x0403, usbProductId: 0x6001 })).toEqual({
+      chipName: "FTDI FT232R",
+      kernelDriver: "ftdi_sio",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0x067b, usbProductId: 0x2303 })).toEqual({
+      chipName: "Prolific PL2303",
+      kernelDriver: "pl2303",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0x303a, usbProductId: 0x1001 })).toEqual({
+      chipName: "Espressif Native USB",
+      kernelDriver: "cdc_acm",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0x2341, usbProductId: 0x0043 })).toEqual({
+      chipName: "Arduino Native USB",
+      kernelDriver: "cdc_acm",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0xdead, usbProductId: 0xbeef })).toBeNull();
+    expect(identifyUsbBridge(null)).toBeNull();
+  });
+
+  it("connects CH340 via WebUSB, binds /dev/ttyUSB0, runs monitor/upload, and detaches cleanly", async () => {
+    let attached = false;
+    const usbDetach = vi.fn(async () => {
+      attached = false;
+    });
+    const usbAttach = vi.fn(async () => {
+      attached = true;
+      return 0;
+    });
+    const execInputs: Array<{ cmd: string; input?: string }> = [];
+
+    const { vm, spawnCommands } = createMockKernelForSerial({
+      usbAttach,
+      usbDetach,
+      onExec: (file, args, execOpts) => {
+        const joined = args.join(" ");
+        if (joined.includes("/sys/class/tty/ttyUSB*")) {
+          return {
+            stdout: attached ? "ttyUSB0\tch341-uart\n" : "",
+            stderr: "",
+            exitCode: 0,
+            signal: null,
+          };
+        }
+        execInputs.push({ cmd: `${file} ${joined}`, input: execOpts?.input });
+        return { stdout: "", stderr: "", exitCode: 0, signal: null };
+      },
+    });
+
+    const usbDevice = makeFakeWebUsbDevice(0x1a86, 0x7523, "USB2.0-Serial");
+    const requestDevice = vi.fn(async () => usbDevice);
+    const manager = new DevicePortManager({
+      usbProvider: () => ({
+        ...new EventTarget(),
+        requestDevice,
+        getDevices: async () => [usbDevice],
+      }),
+      usbBackendFactory: (dev) =>
+        new FakeUsbBackend({ vendorId: dev.vendorId, productId: dev.productId }),
+      ttyProbeIntervalMs: 5,
+      ttyProbeTimeoutMs: 200,
+    });
+    manager.bindKernel(vm);
+
+    const connected = await manager.requestAndConnectUsbDevice();
+    expect(requestDevice).toHaveBeenCalledTimes(1);
+    expect(connected).toEqual({
+      slot: 0,
+      transport: "webusb",
+      portPath: "/dev/ttyUSB0",
+      label: "USB 1a86:7523 USB2.0-Serial",
+      usbInfo: { usbVendorId: 0x1a86, usbProductId: 0x7523 },
+      driverName: "ch341-uart",
+    });
+
+    await manager.startMonitor(115200);
+    expect(spawnCommands[0]?.args.join(" ")).toContain("/dev/ttyUSB0");
+
+    await manager.sendMonitorInput("ping\n");
+    expect(execInputs.some((e) => e.cmd.includes("/dev/ttyUSB0") && e.input === "ping\n")).toBe(
+      true,
+    );
+
+    await manager.withExclusivePort(async (portPath) => {
+      expect(portPath).toBe("/dev/ttyUSB0");
+      expect(manager.isMonitorActive).toBe(false);
+    });
+    expect(manager.isMonitorActive).toBe(true);
+
+    await manager.disconnectPort();
+    expect(usbDetach).toHaveBeenCalledWith(0);
+    expect(manager.board).toBeNull();
+  });
+
+  it("reports actionable errors when host OS owns WebUSB interface or no ttyUSB binds", async () => {
+    const busyErr = Object.assign(new Error("Access denied"), { name: "SecurityError" });
+    const { vm: busyVm } = createMockKernelForSerial({
+      usbAttach: vi.fn(async () => {
+        throw busyErr;
+      }),
+    });
+
+    const busyMgr = new DevicePortManager({ ttyProbeIntervalMs: 5, ttyProbeTimeoutMs: 50 });
+    busyMgr.bindKernel(busyVm);
+    await expect(
+      busyMgr.attachCustomUsbBackend(
+        new FakeUsbBackend({ vendorId: 0x1a86, productId: 0x7523 }),
+        { usbVendorId: 0x1a86, usbProductId: 0x7523 },
+      ),
+    ).rejects.toThrow(/Web Serial/);
+
+    const usbDetach = vi.fn(async () => {});
+    const { vm: timeoutVm } = createMockKernelForSerial({
+      usbAttach: vi.fn(async () => 1),
+      usbDetach,
+      onExec: () => ({ stdout: "", stderr: "", exitCode: 0, signal: null }),
+    });
+
+    const timeoutMgr = new DevicePortManager({ ttyProbeIntervalMs: 5, ttyProbeTimeoutMs: 30 });
+    timeoutMgr.bindKernel(timeoutVm);
+
+    await expect(
+      timeoutMgr.attachCustomUsbBackend(
+        new FakeUsbBackend({ vendorId: 0x2341, productId: 0x0043 }),
+        { usbVendorId: 0x2341, usbProductId: 0x0043 },
+      ),
+    ).rejects.toThrow(/CDC-ACM.*Web Serial/);
+    expect(usbDetach).toHaveBeenCalledWith(1);
+
+    await expect(
+      timeoutMgr.attachCustomUsbBackend(
+        new FakeUsbBackend({ vendorId: 0x1a86, productId: 0x7523 }),
+        { usbVendorId: 0x1a86, usbProductId: 0x7523 },
+      ),
+    ).rejects.toThrow(/ch341, cp210x, ftdi_sio, pl2303/);
+    expect(usbDetach).toHaveBeenCalledTimes(2);
   });
 });

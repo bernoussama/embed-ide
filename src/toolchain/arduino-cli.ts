@@ -25,7 +25,10 @@ export const BOARD_PRESETS: readonly BoardPreset[] = [
     name: "Arduino Nano (ATmega328P)",
     family: "avr",
     defaultBaud: 115200,
-    usbHints: [{ vendorId: 0x0403, productId: 0x6001 }],
+    usbHints: [
+      { vendorId: 0x0403, productId: 0x6001 },
+      { vendorId: 0x0403, productId: 0x6015 },
+    ],
   },
   {
     fqbn: "esp32:esp32:esp32",
@@ -34,7 +37,11 @@ export const BOARD_PRESETS: readonly BoardPreset[] = [
     defaultBaud: 115200,
     usbHints: [
       { vendorId: 0x10c4, productId: 0xea60 },
+      { vendorId: 0x10c4, productId: 0xea70 },
+      { vendorId: 0x10c4, productId: 0xea71 },
       { vendorId: 0x1a86, productId: 0x7523 },
+      { vendorId: 0x1a86, productId: 0x7522 },
+      { vendorId: 0x1a86, productId: 0x5523 },
       { vendorId: 0x1a86, productId: 0x55d4 },
     ],
   },
@@ -61,6 +68,7 @@ export interface UsbPortInfo {
 
 export interface ResolveBoardFqbnInput {
   sketchYamlText?: string | null;
+  platformioFqbn?: string | null;
   savedFqbn?: string | null;
   usbInfo?: UsbPortInfo | null;
   defaultFqbn?: string;
@@ -68,7 +76,7 @@ export interface ResolveBoardFqbnInput {
 
 export interface BoardResolution {
   fqbn: string;
-  source: "sketch.yaml" | "saved-preference" | "usb-hint" | "default";
+  source: "sketch.yaml" | "platformio.ini" | "saved-preference" | "usb-hint" | "default";
 }
 
 export function parseSketchYamlFqbn(yamlText: string): string | null {
@@ -130,6 +138,9 @@ export function resolveBoardFqbn(input: ResolveBoardFqbnInput): BoardResolution 
       return { fqbn: yamlFqbn, source: "sketch.yaml" };
     }
   }
+  if (input.platformioFqbn && input.platformioFqbn.trim().length > 0) {
+    return { fqbn: input.platformioFqbn.trim(), source: "platformio.ini" };
+  }
   if (input.savedFqbn && input.savedFqbn.trim().length > 0) {
     return { fqbn: input.savedFqbn.trim(), source: "saved-preference" };
   }
@@ -143,12 +154,24 @@ export function resolveBoardFqbn(input: ResolveBoardFqbnInput): BoardResolution 
   };
 }
 
+export interface PlatformIOCompileOptions {
+  envName: string;
+  projectDir: string;
+  srcDir: string;
+  includeDir: string;
+  libDir: string;
+  libExtraDirs?: readonly string[];
+  buildFlags?: readonly string[];
+  uploadSpeed?: number;
+}
+
 export interface CompileRequest {
   projectKey: string;
   sketchPath: string;
   fqbn: string;
   cpus?: number;
   verbose?: boolean;
+  platformio?: PlatformIOCompileOptions;
   onLog?: (chunk: string) => void;
 }
 
@@ -157,6 +180,7 @@ export interface UploadRequest {
   sketchPath: string;
   fqbn: string;
   port?: string;
+  platformio?: PlatformIOCompileOptions;
   onLog?: (chunk: string) => void;
 }
 
@@ -181,6 +205,15 @@ export interface CompilerProblem {
   column?: number;
   severity: "error" | "warning";
   message: string;
+}
+
+export interface CompilerProblemRemapOptions {
+  stageDir?: string;
+  projectDir?: string;
+  srcDir?: string;
+  includeDir?: string;
+  libDir?: string;
+  libExtraDirs?: readonly string[];
 }
 
 export function parseArduinoMemoryUsage(logText: string): BuildMemoryUsage | null {
@@ -217,7 +250,129 @@ export function parseArduinoMemoryUsage(logText: string): BuildMemoryUsage | nul
   };
 }
 
-export function parseCompilerProblems(logText: string): CompilerProblem[] {
+function normalizePosixPath(rawPath: string): string {
+  const isAbs = rawPath.startsWith("/");
+  const out: string[] = [];
+  for (const seg of rawPath.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length > 0 && out[out.length - 1] !== "..") {
+        out.pop();
+      } else if (!isAbs) {
+        out.push("..");
+      }
+    } else {
+      out.push(seg);
+    }
+  }
+  if (isAbs) {
+    return `/${out.join("/")}`;
+  }
+  return out.length > 0 ? out.join("/") : ".";
+}
+
+function resolveGuestRelativePath(guestProjectDir: string, relOrAbs: string): string {
+  const cleaned = relOrAbs.trim().replace(/\\/g, "/");
+  if (!cleaned) return guestProjectDir;
+  if (cleaned.startsWith("/")) {
+    return normalizePosixPath(cleaned);
+  }
+  const base = guestProjectDir === "/" ? "" : guestProjectDir.replace(/\/+$/, "");
+  return normalizePosixPath(`${base}/${cleaned}`);
+}
+
+export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapOptions): string {
+  if (!rawFile) return "/";
+  let file = /^[A-Za-z]:/.test(rawFile) ? rawFile : normalizePosixPath(rawFile);
+
+  const projectPrefix =
+    !remap?.projectDir || remap.projectDir === "/"
+      ? ""
+      : normalizePosixPath(
+          remap.projectDir.startsWith("/workspace")
+            ? remap.projectDir.replace(/^\/workspace(?=\/|$)/, "") || "/"
+            : remap.projectDir,
+        ).replace(/\/+$/, "");
+  const effectiveProjectPrefix = projectPrefix === "/" ? "" : projectPrefix;
+  const srcRel = (remap?.srcDir ?? "src").replace(/^\/+|\/+$/g, "") || "src";
+  const libRel = (remap?.libDir ?? "lib").replace(/^\/+|\/+$/g, "") || "lib";
+  const toProjectPath = (rel: string, subPath: string): string => {
+    const base =
+      rel === "."
+        ? effectiveProjectPrefix || "/"
+        : `${effectiveProjectPrefix}/${rel}`;
+    const cleanSub = subPath.replace(/^\/+/, "");
+    if (!cleanSub) return base || "/";
+    return base === "/" ? `/${cleanSub}` : `${base}/${cleanSub}`;
+  };
+
+  let remapped = false;
+  if (remap?.stageDir) {
+    const stageDir = normalizePosixPath(remap.stageDir).replace(/\/+$/, "");
+    const sketchSrcPrefix = `${stageDir}/sketch/src`;
+    const sketchPrefix = `${stageDir}/sketch/`;
+    const libsPrefix = `${stageDir}/libs/`;
+
+    if (file === sketchSrcPrefix || file.startsWith(`${sketchSrcPrefix}/`)) {
+      file = toProjectPath(srcRel, file.slice(sketchSrcPrefix.length));
+      remapped = true;
+    } else if (file.startsWith(sketchPrefix)) {
+      const rest = file.slice(sketchPrefix.length);
+      if (!rest.includes("/") && rest.toLowerCase().endsWith(".ino") && rest !== "sketch.ino") {
+        file = toProjectPath(srcRel, rest);
+        remapped = true;
+      }
+    } else if (file.startsWith(libsPrefix)) {
+      const libMatch = /^(\d+)(?:\/(.*))?$/.exec(file.slice(libsPrefix.length));
+      if (libMatch) {
+        const idx = Number(libMatch[1]!);
+        const rest = libMatch[2] ?? "";
+        if (idx === 0) {
+          file = toProjectPath(libRel, rest);
+          remapped = true;
+        } else {
+          const extraDir = remap.libExtraDirs?.[idx - 1];
+          if (extraDir) {
+            const guestProjectRoot = effectiveProjectPrefix
+              ? `/workspace${effectiveProjectPrefix}`
+              : "/workspace";
+            const resolvedExtra = resolveGuestRelativePath(guestProjectRoot, extraDir);
+            file = rest ? `${resolvedExtra}/${rest}` : resolvedExtra;
+            remapped = true;
+          }
+        }
+      }
+    }
+  }
+
+  if (!remapped) {
+    const fallbackSrcMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/sketch\/src(?:\/(.*))?$/.exec(file);
+    if (fallbackSrcMatch) {
+      file = toProjectPath(srcRel, fallbackSrcMatch[1] ?? "");
+    } else {
+      const fallbackInoMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/sketch\/([^/]+\.ino)$/.exec(file);
+      if (fallbackInoMatch?.[1] && fallbackInoMatch[1] !== "sketch.ino") {
+        file = toProjectPath(srcRel, fallbackInoMatch[1]);
+      } else {
+        const fallbackLibMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/libs\/0(?:\/(.*))?$/.exec(file);
+        if (fallbackLibMatch) {
+          file = toProjectPath(libRel, fallbackLibMatch[1] ?? "");
+        }
+      }
+    }
+  }
+
+  file = file.replace(/^\/workspace(?=\/|$)/, "") || "/";
+  if (!file.startsWith("/") && !/^[A-Za-z]:/.test(file)) {
+    file = `/${file}`;
+  }
+  return file;
+}
+
+export function parseCompilerProblems(
+  logText: string,
+  remap?: CompilerProblemRemapOptions,
+): CompilerProblem[] {
   if (!logText) return [];
   const problems: CompilerProblem[] = [];
   const seen = new Set<string>();
@@ -233,10 +388,7 @@ export function parseCompilerProblems(logText: string): CompilerProblem[] {
     const severity: "error" | "warning" = match[4] === "warning" ? "warning" : "error";
     const message = match[5]!.trim();
 
-    let file = rawFile.replace(/^\/workspace(?=\/|$)/, "") || "/";
-    if (!file.startsWith("/") && !/^[A-Za-z]:/.test(file)) {
-      file = `/${file}`;
-    }
+    const file = remapCompilerPath(rawFile, remap);
 
     const key = `${file}:${line}:${column ?? 0}:${severity}:${message}`;
     if (seen.has(key)) continue;
@@ -332,12 +484,330 @@ function resolveGuestSketchPath(sketchPath: string): string {
       : `/workspace/${sketchPath.replace(/^\/+/, "")}`;
 }
 
-export function buildPathForProject(projectKey: string, fqbn: string): string {
-  return `/var/cache/embed-ide/${sanitizeKey(projectKey)}-${sanitizeKey(fqbn)}`;
+export function buildPathForProject(projectKey: string, fqbn: string, envName?: string): string {
+  const base = `/var/cache/embed-ide/${sanitizeKey(projectKey)}-${sanitizeKey(fqbn)}`;
+  return envName ? `${base}-${sanitizeKey(envName)}` : base;
+}
+
+export function stageDirForPlatformIO(projectKey: string, fqbn: string, envName: string): string {
+  return `/tmp/embed-ide-pio/${sanitizeKey(projectKey)}-${sanitizeKey(fqbn)}-${sanitizeKey(envName)}`;
+}
+
+export function formatArduinoPropertyArg(token: string): string {
+  if (token.length === 0) return '""';
+  if (!/[\s"'\\]/.test(token)) return token;
+  if (!token.includes("'")) return `'${token}'`;
+  if (!token.includes('"')) return `"${token}"`;
+  return token
+    .split("'")
+    .map((part) => `'${part}'`)
+    .join(`"'"`);
+}
+
+interface CategorizedBuildFlags {
+  cFlags: string[];
+  cppFlags: string[];
+  sFlags: string[];
+  ldFlags: string[];
+}
+
+const CXX_ONLY_FLAG_RE =
+  /^(?:-std=(?:c|gnu)\+\+|-f(?:no-)?rtti$|-f(?:no-)?exceptions$|-fno-threadsafe-statics$|-fpermissive$|-Woverloaded-virtual$|-Wno-reorder$)/;
+const C_ONLY_FLAG_RE =
+  /^(?:-std=(?:c|gnu)(?:89|90|99|11|17|18|23|2x)$|-Wstrict-prototypes$|-Wmissing-prototypes$)/;
+
+function categorizePlatformIOBuildFlags(
+  flags: readonly string[],
+  guestProjectDir: string,
+): CategorizedBuildFlags {
+  const cFlags: string[] = [];
+  const cppFlags: string[] = [];
+  const sFlags: string[] = [];
+  const ldFlags: string[] = [];
+
+  for (let i = 0; i < flags.length; i += 1) {
+    const flag = flags[i]!;
+    const next = flags[i + 1];
+
+    if (flag === "-I" && next !== undefined) {
+      i += 1;
+      const inc = `-I${resolveGuestRelativePath(guestProjectDir, next)}`;
+      cFlags.push(inc);
+      cppFlags.push(inc);
+      sFlags.push(inc);
+      continue;
+    }
+    if (flag.startsWith("-I") && flag.length > 2) {
+      const inc = `-I${resolveGuestRelativePath(guestProjectDir, flag.slice(2))}`;
+      cFlags.push(inc);
+      cppFlags.push(inc);
+      sFlags.push(inc);
+      continue;
+    }
+
+    if (flag === "-isystem" && next !== undefined) {
+      i += 1;
+      const resolved = resolveGuestRelativePath(guestProjectDir, next);
+      cFlags.push("-isystem", resolved);
+      cppFlags.push("-isystem", resolved);
+      continue;
+    }
+    if (flag.startsWith("-isystem") && flag.length > 8) {
+      const resolved = resolveGuestRelativePath(guestProjectDir, flag.slice(8));
+      cFlags.push("-isystem", resolved);
+      cppFlags.push("-isystem", resolved);
+      continue;
+    }
+
+    if (flag === "-include" && next !== undefined) {
+      i += 1;
+      const resolved = resolveGuestRelativePath(guestProjectDir, next);
+      cFlags.push("-include", resolved);
+      cppFlags.push("-include", resolved);
+      continue;
+    }
+    if (flag.startsWith("-include") && flag.length > 8) {
+      const resolved = resolveGuestRelativePath(guestProjectDir, flag.slice(8));
+      cFlags.push("-include", resolved);
+      cppFlags.push("-include", resolved);
+      continue;
+    }
+
+    if ((flag === "-D" || flag === "-U") && next !== undefined) {
+      i += 1;
+      const combined = `${flag}${next}`;
+      cFlags.push(combined);
+      cppFlags.push(combined);
+      sFlags.push(combined);
+      continue;
+    }
+    if (flag.startsWith("-D") || flag.startsWith("-U")) {
+      cFlags.push(flag);
+      cppFlags.push(flag);
+      sFlags.push(flag);
+      continue;
+    }
+
+    if (flag.startsWith("-Wl,") || flag.startsWith("-Map=") || flag === "-nostdlib" || flag.startsWith("-specs=")) {
+      ldFlags.push(flag);
+      continue;
+    }
+    if (flag === "-L" && next !== undefined) {
+      i += 1;
+      ldFlags.push(`-L${resolveGuestRelativePath(guestProjectDir, next)}`);
+      continue;
+    }
+    if (flag.startsWith("-L") && flag.length > 2) {
+      ldFlags.push(`-L${resolveGuestRelativePath(guestProjectDir, flag.slice(2))}`);
+      continue;
+    }
+    if (flag === "-T" && next !== undefined) {
+      i += 1;
+      ldFlags.push("-T", resolveGuestRelativePath(guestProjectDir, next));
+      continue;
+    }
+    if (flag.startsWith("-T") && flag.length > 2) {
+      ldFlags.push(`-T${resolveGuestRelativePath(guestProjectDir, flag.slice(2))}`);
+      continue;
+    }
+    if (flag === "-l" && next !== undefined) {
+      i += 1;
+      ldFlags.push(`-l${next}`);
+      continue;
+    }
+    if (flag.startsWith("-l") && flag.length > 2) {
+      ldFlags.push(flag);
+      continue;
+    }
+    if (flag === "-u" && next !== undefined) {
+      i += 1;
+      ldFlags.push("-u", next);
+      continue;
+    }
+    if (flag.startsWith("-u") && flag.length > 2) {
+      ldFlags.push(flag);
+      continue;
+    }
+
+    if (CXX_ONLY_FLAG_RE.test(flag)) {
+      cppFlags.push(flag);
+      continue;
+    }
+    if (C_ONLY_FLAG_RE.test(flag)) {
+      cFlags.push(flag);
+      continue;
+    }
+
+    cFlags.push(flag);
+    cppFlags.push(flag);
+  }
+
+  return { cFlags, cppFlags, sFlags, ldFlags };
+}
+
+function buildCoreSeedSnippet(fqbn: string, buildPath: string): string {
+  const cacheSlug = sanitizeKey(fqbn);
+  return `mkdir -p ${shellQuote(buildPath)}
+if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ]; then
+  echo "[embed-ide] Seeding pre-compiled core cache for ${fqbn}..."
+  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ${shellQuote(`${buildPath}/core`)}
+  find ${shellQuote(`${buildPath}/core`)} -exec touch {} +
+fi`;
+}
+
+function buildPlatformIOCompileScript(
+  req: CompileRequest,
+  buildPath: string,
+  pio: PlatformIOCompileOptions,
+): string {
+  const jobs = Math.max(1, req.cpus ?? 1);
+  const verboseFlag = req.verbose ? " -v" : "";
+  const guestProjectDir = resolveGuestSketchPath(pio.projectDir);
+  const guestSrcDir = resolveGuestRelativePath(guestProjectDir, pio.srcDir);
+  const guestIncludeDir = resolveGuestRelativePath(guestProjectDir, pio.includeDir);
+  const guestLibDir = resolveGuestRelativePath(guestProjectDir, pio.libDir);
+  const guestExtraLibDirs = (pio.libExtraDirs ?? []).map((dir) =>
+    resolveGuestRelativePath(guestProjectDir, dir),
+  );
+  const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, pio.envName);
+
+  const categorized = categorizePlatformIOBuildFlags(pio.buildFlags ?? [], guestProjectDir);
+  const cUserFlags = categorized.cFlags.map(formatArduinoPropertyArg).join(" ");
+  const cppUserFlags = categorized.cppFlags.map(formatArduinoPropertyArg).join(" ");
+  const sUserFlags = categorized.sFlags.map(formatArduinoPropertyArg).join(" ");
+  const ldUserFlags = categorized.ldFlags.map(formatArduinoPropertyArg).join(" ");
+
+  const stagedRootsSeen = new Set<string>([guestLibDir]);
+  const extraLibStageLines: string[] = [];
+  guestExtraLibDirs.forEach((dir, idx) => {
+    if (stagedRootsSeen.has(dir)) return;
+    stagedRootsSeen.add(dir);
+    extraLibStageLines.push(`stage_pio_lib_root ${shellQuote(dir)} "$STAGE_LIBS/${idx + 1}"`);
+  });
+  if (!stagedRootsSeen.has("/workspace/libraries")) {
+    extraLibStageLines.push(
+      `stage_pio_lib_root /workspace/libraries "$STAGE_LIBS/${guestExtraLibDirs.length + 1}"`,
+    );
+  }
+
+  return `
+set -eu
+${TOOLCHAIN_ENV}
+${TOOLCHAIN_DATA_SHIM}
+${buildCoreSeedSnippet(req.fqbn, buildPath)}
+PIO_SRC_DIR=${shellQuote(guestSrcDir)}
+PIO_INCLUDE_DIR=${shellQuote(guestIncludeDir)}
+PIO_LIB_DIR=${shellQuote(guestLibDir)}
+if [ ! -d "$PIO_SRC_DIR" ]; then
+  echo "[embed-ide] PlatformIO src_dir not found: $PIO_SRC_DIR" >&2
+  exit 1
+fi
+STAGE_ROOT=${shellQuote(stageRoot)}
+STAGE_SKETCH="$STAGE_ROOT/sketch"
+STAGE_LIBS="$STAGE_ROOT/libs"
+rm -rf "$STAGE_ROOT"
+mkdir -p "$STAGE_SKETCH" "$STAGE_LIBS"
+has_ino=0
+for f in "$PIO_SRC_DIR"/*.ino; do
+  [ -e "$f" ] || continue
+  has_ino=1
+  break
+done
+if [ "$has_ino" = "1" ]; then
+  if [ ! -e "$PIO_SRC_DIR/sketch.ino" ]; then
+    : > "$STAGE_SKETCH/sketch.ino"
+  fi
+  for item in "$PIO_SRC_DIR"/*; do
+    [ -e "$item" ] || continue
+    base="$(basename "$item")"
+    case "$base" in
+      *.ino) ln -sfn "$item" "$STAGE_SKETCH/$base" ;;
+      *)
+        mkdir -p "$STAGE_SKETCH/src"
+        ln -sfn "$item" "$STAGE_SKETCH/src/$base"
+        ;;
+    esac
+  done
+else
+  : > "$STAGE_SKETCH/sketch.ino"
+  ln -sfn "$PIO_SRC_DIR" "$STAGE_SKETCH/src"
+fi
+LIB_ARGS=()
+EXTRA_LIB_INCLUDES=""
+stage_pio_lib_root() {
+  local root_dir="$1"
+  local bucket_dir="$2"
+  [ -d "$root_dir" ] || return 0
+  mkdir -p "$bucket_dir"
+  local added=0
+  for lib_entry in "$root_dir"/*; do
+    [ -d "$lib_entry" ] || continue
+    local lib_name
+    lib_name="$(basename "$lib_entry")"
+    case "$lib_name" in .*) continue ;; esac
+    if [ -d "$lib_entry/src" ] && [ ! -f "$lib_entry/library.properties" ]; then
+      mkdir -p "$bucket_dir/$lib_name"
+      for item in "$lib_entry"/*; do
+        [ -e "$item" ] || continue
+        ln -sfn "$item" "$bucket_dir/$lib_name/$(basename "$item")"
+      done
+      if [ -d "$lib_entry/include" ]; then
+        rm -f "$bucket_dir/$lib_name/src"
+        mkdir -p "$bucket_dir/$lib_name/src"
+        for src_item in "$lib_entry/src"/*; do
+          [ -e "$src_item" ] || continue
+          ln -sfn "$src_item" "$bucket_dir/$lib_name/src/$(basename "$src_item")"
+        done
+        for inc_item in "$lib_entry/include"/*; do
+          [ -e "$inc_item" ] || continue
+          inc_base="$(basename "$inc_item")"
+          if [ ! -e "$bucket_dir/$lib_name/src/$inc_base" ]; then
+            ln -sfn "$inc_item" "$bucket_dir/$lib_name/src/$inc_base"
+          fi
+        done
+      fi
+      printf 'name=%s\\nversion=0.0.0\\nauthor=local\\nmaintainer=local\\nsentence=Local PlatformIO library\\nparagraph=\\ncategory=Uncategorized\\nurl=\\narchitectures=*\\n' "$lib_name" > "$bucket_dir/$lib_name/library.properties"
+    else
+      ln -sfn "$lib_entry" "$bucket_dir/$lib_name"
+    fi
+    if [ ! -d "$lib_entry/src" ] && [ -d "$lib_entry/include" ]; then
+      inc_raw="-I$lib_entry/include"
+      EXTRA_LIB_INCLUDES="$EXTRA_LIB_INCLUDES '${"${inc_raw//\"'\"/\"'\\\\''\"}"}'"
+    fi
+    added=1
+  done
+  if [ "$added" = "1" ]; then
+    LIB_ARGS+=(--libraries "$bucket_dir")
+  fi
+}
+stage_pio_lib_root "$PIO_LIB_DIR" "$STAGE_LIBS/0"
+${extraLibStageLines.join("\n")}
+INC_FLAGS=${shellQuote(formatArduinoPropertyArg(`-I${guestSrcDir}`))}
+if [ -d "$PIO_INCLUDE_DIR" ]; then
+  INC_FLAGS="$INC_FLAGS "${shellQuote(formatArduinoPropertyArg(`-I${guestIncludeDir}`))}
+fi
+BASE_INCLUDES="${"${INC_FLAGS}${EXTRA_LIB_INCLUDES}"}"
+CPP_USER_FLAGS=${shellQuote(cppUserFlags)}
+C_USER_FLAGS=${shellQuote(cUserFlags)}
+S_USER_FLAGS=${shellQuote(sUserFlags)}
+LD_USER_FLAGS=${shellQuote(ldUserFlags)}
+PROP_ARGS=()
+PROP_ARGS+=(--build-property "compiler.cpp.extra_flags=${"${BASE_INCLUDES}${CPP_USER_FLAGS:+ $CPP_USER_FLAGS}"}")
+PROP_ARGS+=(--build-property "compiler.c.extra_flags=${"${BASE_INCLUDES}${C_USER_FLAGS:+ $C_USER_FLAGS}"}")
+if [ -n "$S_USER_FLAGS" ]; then
+  PROP_ARGS+=(--build-property "compiler.S.extra_flags=${"${BASE_INCLUDES} $S_USER_FLAGS"}")
+fi
+if [ -n "$LD_USER_FLAGS" ]; then
+  PROP_ARGS+=(--build-property "compiler.c.elf.extra_flags=$LD_USER_FLAGS")
+fi
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --build-path ${shellQuote(buildPath)} ${"${LIB_ARGS[@]+\"${LIB_ARGS[@]}\"}"} ${"${PROP_ARGS[@]+\"${PROP_ARGS[@]}\"}"} "$STAGE_SKETCH"
+`;
 }
 
 export function buildCompileScript(req: CompileRequest, buildPath: string): string {
-  const cacheSlug = sanitizeKey(req.fqbn);
+  if (req.platformio) {
+    return buildPlatformIOCompileScript(req, buildPath, req.platformio);
+  }
   const jobs = Math.max(1, req.cpus ?? 1);
   const verboseFlag = req.verbose ? " -v" : "";
   const guestSketch = resolveGuestSketchPath(req.sketchPath);
@@ -346,12 +816,7 @@ export function buildCompileScript(req: CompileRequest, buildPath: string): stri
 set -eu
 ${TOOLCHAIN_ENV}
 ${TOOLCHAIN_DATA_SHIM}
-mkdir -p ${shellQuote(buildPath)}
-if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ]; then
-  echo "[embed-ide] Seeding pre-compiled core cache for ${req.fqbn}..."
-  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ${shellQuote(`${buildPath}/core`)}
-  find ${shellQuote(`${buildPath}/core`)} -exec touch {} +
-fi
+${buildCoreSeedSnippet(req.fqbn, buildPath)}
 LIB_FLAG=""
 if [ -d /workspace/libraries ]; then
   LIB_FLAG="--libraries /workspace/libraries"
@@ -362,6 +827,21 @@ fi
 
 export function buildUploadScript(req: UploadRequest, buildPath: string): string {
   const port = req.port ?? "/dev/ttyACM0";
+  if (req.platformio) {
+    const stageSketch = `${stageDirForPlatformIO(req.projectKey, req.fqbn, req.platformio.envName)}/sketch`;
+    const speedFlag =
+      req.platformio.uploadSpeed && Number.isFinite(req.platformio.uploadSpeed) && req.platformio.uploadSpeed > 0
+        ? ` --upload-property ${shellQuote(`upload.speed=${Math.floor(req.platformio.uploadSpeed)}`)}`
+        : "";
+    return `
+set -eu
+${TOOLCHAIN_ENV}
+${TOOLCHAIN_DATA_SHIM}
+mkdir -p ${shellQuote(stageSketch)}
+[ -e ${shellQuote(`${stageSketch}/sketch.ino`)} ] || : > ${shellQuote(`${stageSketch}/sketch.ino`)}
+/opt/toolchains/bin/arduino-cli upload --fqbn ${shellQuote(req.fqbn)} -p ${shellQuote(port)} --input-dir ${shellQuote(buildPath)}${speedFlag} ${shellQuote(stageSketch)}
+`;
+  }
   const guestSketch = resolveGuestSketchPath(req.sketchPath);
 
   return `
@@ -379,13 +859,13 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
     return BOARD_PRESETS;
   }
 
-  buildPathFor(projectKey: string, fqbn: string): string {
-    return buildPathForProject(projectKey, fqbn);
+  buildPathFor(projectKey: string, fqbn: string, envName?: string): string {
+    return buildPathForProject(projectKey, fqbn, envName);
   }
 
   async compile(vm: KernelHandle, req: CompileRequest): Promise<CommandOutcome> {
     const start = performance.now();
-    const buildPath = this.buildPathFor(req.projectKey, req.fqbn);
+    const buildPath = this.buildPathFor(req.projectKey, req.fqbn, req.platformio?.envName);
     const script = buildCompileScript(req, buildPath);
 
     const exitCode = await runStreamingBash(vm, script, req.onLog);
@@ -398,7 +878,7 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
 
   async upload(vm: KernelHandle, req: UploadRequest): Promise<CommandOutcome> {
     const start = performance.now();
-    const buildPath = this.buildPathFor(req.projectKey, req.fqbn);
+    const buildPath = this.buildPathFor(req.projectKey, req.fqbn, req.platformio?.envName);
     const script = buildUploadScript(req, buildPath);
 
     const exitCode = await runStreamingBash(vm, script, req.onLog);

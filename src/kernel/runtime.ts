@@ -33,8 +33,11 @@ export interface BrowserCapabilities {
   smpBlocker: string | undefined;
   opfsBlockedReason: string | undefined;
   serialBlockedReason: string | undefined;
+  usbBlockedReason: string | undefined;
   hasDirectoryPicker: boolean;
   canEditAndCompile: boolean;
+  canUseWebSerial: boolean;
+  canUseWebUsb: boolean;
   canFlashHardware: boolean;
 }
 
@@ -50,22 +53,30 @@ export interface KernelRuntimeState {
 }
 
 export async function detectBrowserCapabilities(): Promise<BrowserCapabilities> {
-  const { checkSupport, opfsBlocker, webCpuBlocker, webSerialBlocker } = await loadUnkernel();
+  const { checkSupport, opfsBlocker, webCpuBlocker, webSerialBlocker, webUsbBlocker } =
+    await loadUnkernel();
   const support = await checkSupport();
   const smpBlocker = webCpuBlocker({ worker: true });
   const opfsBlockedReason = opfsBlocker();
   const serialBlockedReason = webSerialBlocker();
+  const usbBlockedReason = webUsbBlocker();
   const hasDirectoryPicker =
     typeof window !== "undefined" && typeof window.showDirectoryPicker === "function";
+
+  const canUseWebSerial = support.ok && serialBlockedReason === undefined;
+  const canUseWebUsb = support.ok && usbBlockedReason === undefined;
 
   return {
     support,
     smpBlocker,
     opfsBlockedReason: opfsBlockedReason ?? undefined,
     serialBlockedReason,
+    usbBlockedReason,
     hasDirectoryPicker,
     canEditAndCompile: support.ok,
-    canFlashHardware: support.ok && serialBlockedReason === undefined,
+    canUseWebSerial,
+    canUseWebUsb,
+    canFlashHardware: canUseWebSerial || canUseWebUsb,
   };
 }
 
@@ -181,6 +192,7 @@ export class EmbeddedKernelRuntime {
         distro: resolveImageAssetUrl("/distros/debian.erofs", imageUrlOptions),
         disks: [dataDiskSpec, toolchainDiskSpec],
         serial: true,
+        usb: true,
         memoryMiB: resolved.memoryMiB,
         ...(memoryFallbackMiB && memoryFallbackMiB.length > 0 ? { memoryFallbackMiB } : {}),
         mounts: {

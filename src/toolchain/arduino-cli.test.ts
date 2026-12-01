@@ -3,12 +3,15 @@ import {
   buildCompileScript,
   buildPathForProject,
   buildUploadScript,
+  formatArduinoPropertyArg,
   formatSketchYaml,
   inferBoardFromUsbInfo,
   parseArduinoMemoryUsage,
   parseCompilerProblems,
   parseSketchYamlFqbn,
+  remapCompilerPath,
   resolveBoardFqbn,
+  stageDirForPlatformIO,
 } from "./arduino-cli.ts";
 
 describe("ArduinoCliAdapter board resolution", () => {
@@ -28,16 +31,20 @@ describe("ArduinoCliAdapter board resolution", () => {
 
   it("infers board presets from USB VID/PID hints", () => {
     expect(inferBoardFromUsbInfo({ usbVendorId: 0x2341, usbProductId: 0x0043 })).toBe("arduino:avr:uno");
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x0403, usbProductId: 0x6015 })).toBe("arduino:avr:nano");
     expect(inferBoardFromUsbInfo({ usbVendorId: 0x10c4, usbProductId: 0xea60 })).toBe("esp32:esp32:esp32");
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x10c4, usbProductId: 0xea70 })).toBe("esp32:esp32:esp32");
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x1a86, usbProductId: 0x7522 })).toBe("esp32:esp32:esp32");
     expect(inferBoardFromUsbInfo({ usbVendorId: 0x303a, usbProductId: 0x1001 })).toBe("esp32:esp32:esp32s3");
     expect(inferBoardFromUsbInfo({ usbVendorId: 0x303a, usbProductId: 0x9999 })).toBe("esp32:esp32:esp32c3");
     expect(inferBoardFromUsbInfo({ usbVendorId: 0xdead })).toBeNull();
   });
 
-  it("follows precedence: sketch.yaml > saved preference > USB hint > default", () => {
+  it("follows precedence: sketch.yaml > platformio.ini > saved preference > USB hint > default", () => {
     expect(
       resolveBoardFqbn({
         sketchYamlText: "default_fqbn: esp32:esp32:esp32c3\n",
+        platformioFqbn: "esp32:esp32:esp32s3",
         savedFqbn: "arduino:avr:nano",
         usbInfo: { usbVendorId: 0x2341, usbProductId: 0x0043 },
         defaultFqbn: "arduino:avr:uno",
@@ -47,6 +54,17 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(
       resolveBoardFqbn({
         sketchYamlText: null,
+        platformioFqbn: "esp32:esp32:esp32s3",
+        savedFqbn: "arduino:avr:nano",
+        usbInfo: { usbVendorId: 0x2341, usbProductId: 0x0043 },
+        defaultFqbn: "arduino:avr:uno",
+      }),
+    ).toEqual({ fqbn: "esp32:esp32:esp32s3", source: "platformio.ini" });
+
+    expect(
+      resolveBoardFqbn({
+        sketchYamlText: null,
+        platformioFqbn: null,
         savedFqbn: "arduino:avr:nano",
         usbInfo: { usbVendorId: 0x10c4, usbProductId: 0xea60 },
         defaultFqbn: "arduino:avr:uno",
@@ -155,6 +173,150 @@ describe("ArduinoCliAdapter board resolution", () => {
         column: undefined,
         severity: "warning",
         message: "unused variable 'tmp' [-Wunused-variable]",
+      },
+    ]);
+  });
+
+  it("formats arduino-cli property arguments without backslash-escaping quotes", () => {
+    expect(formatArduinoPropertyArg("-DMY_MAGIC=42")).toBe("-DMY_MAGIC=42");
+    expect(formatArduinoPropertyArg('-DAPP_TITLE="Hello PIO"')).toBe(`'-DAPP_TITLE="Hello PIO"'`);
+    expect(formatArduinoPropertyArg("-DFOO='bar'")).toBe(`"-DFOO='bar'"`);
+    expect(formatArduinoPropertyArg(`-DMATH="2'3"`)).toBe(`'-DMATH="2'"'"'3"'`);
+  });
+
+  it("generates isolated PlatformIO compile and upload scripts without mutating /workspace", () => {
+    const buildPath = buildPathForProject("proj:1", "esp32:esp32:esp32", "esp32_dev");
+    expect(buildPath).toBe("/var/cache/embed-ide/proj_1-esp32_esp32_esp32-esp32_dev");
+    const stageDir = stageDirForPlatformIO("proj:1", "esp32:esp32:esp32", "esp32_dev");
+    expect(stageDir).toBe("/tmp/embed-ide-pio/proj_1-esp32_esp32_esp32-esp32_dev");
+
+    const compileScript = buildCompileScript(
+      {
+        projectKey: "proj:1",
+        sketchPath: "/",
+        fqbn: "esp32:esp32:esp32",
+        cpus: 4,
+        platformio: {
+          envName: "esp32_dev",
+          projectDir: "/",
+          srcDir: "src",
+          includeDir: "include",
+          libDir: "lib",
+          libExtraDirs: ["shared_libs"],
+          buildFlags: [
+            "-DMY_MAGIC=42",
+            '-DAPP_TITLE="Hello PIO"',
+            "-Iextra_inc",
+            "-std=gnu++17",
+            "-std=gnu11",
+            "-Wl,-Map=out.map",
+          ],
+          uploadSpeed: 921600,
+        },
+      },
+      buildPath,
+    );
+
+    expect(compileScript).toContain(`STAGE_ROOT='${stageDir}'`);
+    expect(compileScript).toContain(': > "$STAGE_SKETCH/sketch.ino"');
+    expect(compileScript).toContain('ln -sfn "$PIO_SRC_DIR" "$STAGE_SKETCH/src"');
+    expect(compileScript).toContain("stage_pio_lib_root");
+    expect(compileScript).toContain("library.properties");
+    expect(compileScript).toContain(`stage_pio_lib_root '/workspace/shared_libs' "$STAGE_LIBS/1"`);
+    expect(compileScript).toContain(`'-DAPP_TITLE="Hello PIO"'`);
+    expect(compileScript).toContain("-I/workspace/extra_inc");
+    expect(compileScript).toContain("-std=gnu++17");
+    expect(compileScript).toContain("-std=gnu11");
+    expect(compileScript).toContain("-Wl,-Map=out.map");
+    expect(compileScript).toContain("compiler.cpp.extra_flags=");
+    expect(compileScript).toContain("compiler.c.extra_flags=");
+    expect(compileScript).toContain("compiler.S.extra_flags=");
+    expect(compileScript).toContain("compiler.c.elf.extra_flags=");
+    expect(compileScript).not.toContain("build.extra_flags=");
+
+    const uploadScript = buildUploadScript(
+      {
+        projectKey: "proj:1",
+        sketchPath: "/",
+        fqbn: "esp32:esp32:esp32",
+        port: "/dev/ttyACM0",
+        platformio: {
+          envName: "esp32_dev",
+          projectDir: "/",
+          srcDir: "src",
+          includeDir: "include",
+          libDir: "lib",
+          uploadSpeed: 921600,
+        },
+      },
+      buildPath,
+    );
+
+    expect(uploadScript).toContain(`'${stageDir}/sketch'`);
+    expect(uploadScript).toContain(`--upload-property 'upload.speed=921600'`);
+    expect(uploadScript).toContain(`--input-dir '${buildPath}'`);
+  });
+
+  it("remaps staged PlatformIO compiler diagnostic paths back to real workspace paths", () => {
+    const stageDir = stageDirForPlatformIO("proj1", "arduino:avr:uno", "uno");
+    const remap = {
+      stageDir,
+      projectDir: "/firmware",
+      srcDir: "app_src",
+      includeDir: "inc",
+      libDir: "vendor_libs",
+      libExtraDirs: ["shared_libs"],
+    };
+
+    expect(remapCompilerPath(`${stageDir}/sketch/src/main.cpp`, remap)).toBe(
+      "/firmware/app_src/main.cpp",
+    );
+    expect(remapCompilerPath(`${stageDir}/sketch/Blink.ino`, remap)).toBe(
+      "/firmware/app_src/Blink.ino",
+    );
+    expect(remapCompilerPath(`${stageDir}/libs/0/SrcLib/src/SrcLib.cpp`, remap)).toBe(
+      "/firmware/vendor_libs/SrcLib/src/SrcLib.cpp",
+    );
+    expect(remapCompilerPath(`${stageDir}/libs/1/ExtraLib/ExtraLib.cpp`, remap)).toBe(
+      "/firmware/shared_libs/ExtraLib/ExtraLib.cpp",
+    );
+    expect(remapCompilerPath("/workspace/firmware/app_src/../inc/config.h", remap)).toBe(
+      "/firmware/inc/config.h",
+    );
+    expect(remapCompilerPath("/tmp/embed-ide-pio/any_slug/sketch/src/main.cpp")).toBe(
+      "/src/main.cpp",
+    );
+    expect(remapCompilerPath("/tmp/embed-ide-pio/any_slug/libs/0/FlatLib/FlatLib.cpp")).toBe(
+      "/lib/FlatLib/FlatLib.cpp",
+    );
+
+    const log = [
+      `${stageDir}/sketch/src/main.cpp:12:5: error: 'UNKNOWN_MACRO' was not declared in this scope`,
+      `/workspace/firmware/inc/config.h:3:2: warning: #warning "check config" [-Wcpp]`,
+      `${stageDir}/libs/0/SrcLib/src/SrcLib.cpp:8:1: error: expected ';' before '}' token`,
+    ].join("\n");
+
+    expect(parseCompilerProblems(log, remap)).toEqual([
+      {
+        file: "/firmware/app_src/main.cpp",
+        line: 12,
+        column: 5,
+        severity: "error",
+        message: "'UNKNOWN_MACRO' was not declared in this scope",
+      },
+      {
+        file: "/firmware/inc/config.h",
+        line: 3,
+        column: 2,
+        severity: "warning",
+        message: '#warning "check config" [-Wcpp]',
+      },
+      {
+        file: "/firmware/vendor_libs/SrcLib/src/SrcLib.cpp",
+        line: 8,
+        column: 1,
+        severity: "error",
+        message: "expected ';' before '}' token",
       },
     ]);
   });

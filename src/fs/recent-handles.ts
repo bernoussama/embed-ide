@@ -130,3 +130,18 @@ export async function loadProjectBoardFqbn(projectId: string): Promise<string | 
     db.close();
   }
 }
+
+export async function clearProjectBoardFqbn(projectId: string): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(BOARD_PREFS_STORE, "readwrite");
+      tx.objectStore(BOARD_PREFS_STORE).delete(projectId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
