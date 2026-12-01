@@ -9,7 +9,16 @@ import {
   type FsSetAttr,
 } from "unkernel/web";
 import type { FileSystemObserverInstance } from "../types/web-apis.d.ts";
-import { normalizeWorkspacePath, type WorkspaceBackend, type WorkspaceEntry } from "./workspace.ts";
+import {
+  IGNORED_FILE_NAMES,
+  IGNORED_WORKSPACE_DIR_NAMES,
+  MAX_IMPORTED_FILES,
+  MAX_TREE_DEPTH,
+  normalizeWorkspacePath,
+  readBlobAsSafeText,
+  type WorkspaceBackend,
+  type WorkspaceEntry,
+} from "./workspace.ts";
 
 function splitPath(rawPath: string): string[] {
   const normalized = normalizeWorkspacePath(rawPath);
@@ -175,7 +184,6 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
   readonly isLocal = true;
   readonly fs: Fs;
   readonly #root: FileSystemDirectoryHandle;
-  readonly #decoder = new TextDecoder();
   readonly #encoder = new TextEncoder();
   readonly #internalListeners = new Set<(paths: string[]) => void>();
 
@@ -525,19 +533,59 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
   }
 
   async listTree(): Promise<WorkspaceEntry[]> {
-    const walk = async (dirPath: string): Promise<WorkspaceEntry[]> => {
-      const entries = await this.readdir(dirPath);
+    let remaining = MAX_IMPORTED_FILES;
+
+    const walk = async (
+      dirHandle: FileSystemDirectoryHandle,
+      dirPath: string,
+      depth: number,
+    ): Promise<WorkspaceEntry[]> => {
+      if (depth >= MAX_TREE_DEPTH || remaining <= 0) {
+        return [];
+      }
+
+      const rawEntries: Array<{
+        name: string;
+        type: "dir" | "file";
+        handle: FileSystemHandle;
+      }> = [];
+      try {
+        for await (const [name, handle] of dirHandle.entries()) {
+          if (name === ".git") continue;
+          if (handle.kind === "directory") {
+            if (IGNORED_WORKSPACE_DIR_NAMES.has(name)) continue;
+            rawEntries.push({ name, type: "dir", handle });
+          } else {
+            if (IGNORED_FILE_NAMES.has(name)) continue;
+            rawEntries.push({ name, type: "file", handle });
+          }
+        }
+      } catch (err) {
+        throw mapDomError(err);
+      }
+
+      rawEntries.sort((a, b) => {
+        if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+
       const result: WorkspaceEntry[] = [];
-      for (const entry of entries) {
+      for (const entry of rawEntries) {
+        if (remaining <= 0) break;
         const childPath = dirPath === "/" ? `/${entry.name}` : `${dirPath}/${entry.name}`;
         if (entry.type === "dir") {
+          const children =
+            depth + 1 < MAX_TREE_DEPTH
+              ? await walk(entry.handle as FileSystemDirectoryHandle, childPath, depth + 1)
+              : [];
           result.push({
             path: childPath,
             name: entry.name,
             type: "dir",
-            children: await walk(childPath),
+            children,
           });
         } else {
+          remaining -= 1;
           result.push({
             path: childPath,
             name: entry.name,
@@ -547,11 +595,13 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
       }
       return result;
     };
-    return walk("/");
+
+    return walk(this.#root, "/", 0);
   }
 
   async readFileText(rawPath: string): Promise<string> {
-    const parts = splitPath(rawPath);
+    const normalized = normalizeWorkspacePath(rawPath);
+    const parts = splitPath(normalized);
     if (isProtectedGitParts(parts)) {
       throw new FsError("ENOENT", ".git is hidden");
     }
@@ -560,7 +610,7 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
       throw new FsError("EISDIR", rawPath);
     }
     const file = await (handle as FileSystemFileHandle).getFile();
-    return this.#decoder.decode(await file.arrayBuffer());
+    return readBlobAsSafeText(normalized, file);
   }
 
   async writeFileText(rawPath: string, content: string): Promise<void> {
@@ -616,9 +666,32 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
   }
 
   watch(onChange: (paths: string[]) => void): () => void {
-    this.#internalListeners.add(onChange);
     let observer: FileSystemObserverInstance | undefined;
     let disposed = false;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const pendingPaths = new Set<string>();
+
+    const scheduleFlush = (paths: readonly string[]) => {
+      if (disposed || paths.length === 0) return;
+      for (const p of paths) {
+        pendingPaths.add(p);
+      }
+      if (flushTimer !== undefined) {
+        clearTimeout(flushTimer);
+      }
+      flushTimer = setTimeout(() => {
+        flushTimer = undefined;
+        if (disposed || pendingPaths.size === 0) return;
+        const batch = pendingPaths.has("/") ? ["/"] : [...pendingPaths];
+        pendingPaths.clear();
+        onChange(batch);
+      }, 250);
+    };
+
+    const internalHandler = (paths: string[]) => {
+      scheduleFlush(paths);
+    };
+    this.#internalListeners.add(internalHandler);
 
     if (typeof window !== "undefined" && typeof window.FileSystemObserver === "function") {
       try {
@@ -634,7 +707,7 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
             }
           }
           if (changed.length > 0) {
-            onChange([...new Set(changed)]);
+            scheduleFlush(changed);
           }
         });
         void observer.observe(this.#root, { recursive: true }).catch(() => {
@@ -646,7 +719,7 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
     }
 
     const onFocus = () => {
-      if (!disposed) onChange(["/"]);
+      scheduleFlush(["/"]);
     };
     if (typeof window !== "undefined") {
       window.addEventListener("focus", onFocus);
@@ -654,7 +727,12 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
 
     return () => {
       disposed = true;
-      this.#internalListeners.delete(onChange);
+      if (flushTimer !== undefined) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+      }
+      pendingPaths.clear();
+      this.#internalListeners.delete(internalHandler);
       observer?.disconnect();
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", onFocus);

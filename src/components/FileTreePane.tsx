@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WorkspaceEntry } from "../fs/workspace.ts";
 import {
   ChevronDownIcon,
@@ -20,15 +20,16 @@ export interface WorkspaceSearchHit {
 
 interface FileTreePaneProps {
   mode: "explorer" | "search";
+  workspaceId: string;
+  workspaceKind: "local" | "imported" | "starter";
   workspaceLabel: string;
-  isLocal: boolean;
   entries: readonly WorkspaceEntry[];
   openTabs: readonly EditorTab[];
   activePath: string | null;
   hasDirectoryPicker: boolean;
   onOpenFolder: () => void;
   onImportFilesClick: () => void;
-  onDropFiles: (files: FileList) => void;
+  onDropFiles: (files: readonly File[]) => void;
   onSelectFile: (path: string) => void;
   onCloseTab: (path: string) => void;
   onCreateFile: (path: string) => Promise<void>;
@@ -36,25 +37,38 @@ interface FileTreePaneProps {
   onSearchWorkspace: (query: string) => Promise<WorkspaceSearchHit[]>;
 }
 
+const MAX_VISIBLE_DIR_CHILDREN = 200;
+
 function TreeNode({
   entry,
   depth,
   activePath,
   expanded,
+  showAllDirs,
   onToggleDir,
+  onShowMoreDir,
   onSelectFile,
 }: {
   entry: WorkspaceEntry;
   depth: number;
   activePath: string | null;
   expanded: ReadonlySet<string>;
+  showAllDirs: ReadonlySet<string>;
   onToggleDir: (path: string) => void;
+  onShowMoreDir: (path: string) => void;
   onSelectFile: (path: string) => void;
 }) {
   const isDir = entry.type === "dir";
   const isOpen = expanded.has(entry.path);
   const isSelected = activePath === entry.path;
   const badge = isDir ? null : fileExtensionBadge(entry.name);
+  const allChildren = entry.children ?? [];
+  const showAll = showAllDirs.has(entry.path);
+  const visibleChildren =
+    showAll || allChildren.length <= MAX_VISIBLE_DIR_CHILDREN
+      ? allChildren
+      : allChildren.slice(0, MAX_VISIBLE_DIR_CHILDREN);
+  const hiddenCount = allChildren.length - visibleChildren.length;
 
   return (
     <div>
@@ -87,17 +101,29 @@ function TreeNode({
       </button>
       {isDir && isOpen && entry.children && (
         <div>
-          {entry.children.map((child) => (
+          {visibleChildren.map((child) => (
             <TreeNode
               key={child.path}
               entry={child}
               depth={depth + 1}
               activePath={activePath}
               expanded={expanded}
+              showAllDirs={showAllDirs}
               onToggleDir={onToggleDir}
+              onShowMoreDir={onShowMoreDir}
               onSelectFile={onSelectFile}
             />
           ))}
+          {hiddenCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onShowMoreDir(entry.path)}
+              style={{ paddingLeft: `${10 + (depth + 1) * 12}px` }}
+              className="flex h-[22px] w-full items-center pr-2 text-left text-[11px] text-[#6cb6ff] hover:bg-[#2a2d2e]"
+            >
+              Show {hiddenCount} more items...
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -106,8 +132,9 @@ function TreeNode({
 
 export function FileTreePane({
   mode,
+  workspaceId,
+  workspaceKind,
   workspaceLabel,
-  isLocal,
   entries,
   openTabs,
   activePath,
@@ -122,12 +149,16 @@ export function FileTreePane({
   onSearchWorkspace,
 }: FileTreePaneProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => {
-    const initial = new Set<string>();
-    for (const e of entries) {
-      if (e.type === "dir") initial.add(e.path);
+    const topDirs = entries.filter((e) => e.type === "dir");
+    const totalDirectChildren = topDirs.reduce((sum, d) => sum + (d.children?.length ?? 0), 0);
+    if (topDirs.length <= 4 && totalDirectChildren <= 60) {
+      return new Set(topDirs.map((d) => d.path));
     }
-    return initial;
+    return new Set();
   });
+  const [showAllDirs, setShowAllDirs] = useState<Set<string>>(() => new Set());
+  const prevWorkspaceIdRef = useRef(workspaceId);
+  const autoExpandedForRef = useRef<string | null>(entries.length > 0 ? workspaceId : null);
   const [openEditorsExpanded, setOpenEditorsExpanded] = useState(true);
   const [workspaceExpanded, setWorkspaceExpanded] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -137,17 +168,50 @@ export function FileTreePane({
   const [searching, setSearching] = useState(false);
   const [draggingOver, setDraggingOver] = useState(false);
 
-  // Auto-expand top-level folders when workspace populates asynchronously.
+  // Reset expansion state cleanly when switching workspaces.
   useEffect(() => {
+    if (prevWorkspaceIdRef.current !== workspaceId) {
+      prevWorkspaceIdRef.current = workspaceId;
+      autoExpandedForRef.current = null;
+      setExpanded(new Set());
+      setShowAllDirs(new Set());
+    }
+  }, [workspaceId]);
+
+  // Auto-expand small top-level trees once per workspace load.
+  useEffect(() => {
+    if (entries.length === 0 || autoExpandedForRef.current === workspaceId) return;
+    autoExpandedForRef.current = workspaceId;
+    const topDirs = entries.filter((e) => e.type === "dir");
+    const totalDirectChildren = topDirs.reduce((sum, d) => sum + (d.children?.length ?? 0), 0);
+    if (topDirs.length <= 4 && totalDirectChildren <= 60) {
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        for (const d of topDirs) next.add(d.path);
+        return next;
+      });
+    }
+  }, [entries, workspaceId]);
+
+  // Auto-expand ancestor folders of the active editor file.
+  useEffect(() => {
+    if (!activePath || !activePath.startsWith("/")) return;
+    const segments = activePath.slice(1).split("/");
+    if (segments.length <= 1) return;
     setExpanded((prev) => {
-      if (prev.size > 0) return prev;
-      const next = new Set<string>();
-      for (const e of entries) {
-        if (e.type === "dir") next.add(e.path);
+      let changed = false;
+      const next = new Set(prev);
+      let acc = "";
+      for (let i = 0; i < segments.length - 1; i += 1) {
+        acc += `/${segments[i]}`;
+        if (!next.has(acc)) {
+          next.add(acc);
+          changed = true;
+        }
       }
-      return next.size > 0 ? next : prev;
+      return changed ? next : prev;
     });
-  }, [entries, workspaceLabel]);
+  }, [activePath]);
 
   useEffect(() => {
     if (mode !== "search") return;
@@ -201,7 +265,7 @@ export function FileTreePane({
         e.preventDefault();
         setDraggingOver(false);
         if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-          onDropFiles(e.dataTransfer.files);
+          onDropFiles(Array.from(e.dataTransfer.files));
         }
       }}
       className={`flex h-full min-h-0 w-[256px] shrink-0 flex-col border-r bg-[#181818] transition ${
@@ -362,14 +426,20 @@ export function FileTreePane({
               type="button"
               onClick={() => setWorkspaceExpanded((v) => !v)}
               className="flex h-6 w-full shrink-0 items-center justify-between px-2 text-[11px] font-bold tracking-wide text-[#cccccc] hover:bg-[#202020]"
-              title={isLocal ? "Mounted local folder (/workspace)" : "In-memory starter (/workspace)"}
+              title={
+                workspaceKind === "local"
+                  ? "Mounted local folder (/workspace)"
+                  : workspaceKind === "imported"
+                    ? "Imported folder (/workspace, in-memory overlay)"
+                    : "In-memory starter (/workspace)"
+              }
             >
               <span className="flex min-w-0 items-center gap-1">
                 {workspaceExpanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
                 <span className="truncate uppercase">{workspaceLabel}</span>
               </span>
               <span className="ml-1 shrink-0 rounded bg-[#252526] px-1 text-[9.5px] font-normal text-[#8b949e]">
-                {isLocal ? "local" : "starter"}
+                {workspaceKind}
               </span>
             </button>
 
@@ -398,7 +468,15 @@ export function FileTreePane({
                       depth={0}
                       activePath={activePath}
                       expanded={expanded}
+                      showAllDirs={showAllDirs}
                       onToggleDir={toggleDir}
+                      onShowMoreDir={(dirPath) => {
+                        setShowAllDirs((prev) => {
+                          const next = new Set(prev);
+                          next.add(dirPath);
+                          return next;
+                        });
+                      }}
                       onSelectFile={onSelectFile}
                     />
                   ))

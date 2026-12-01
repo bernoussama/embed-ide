@@ -1,4 +1,19 @@
-import { normalizeWorkspacePath } from "./workspace.ts";
+import {
+  hasIgnoredDirSegment,
+  hasProtectedGitSegment,
+  IGNORED_FILE_NAMES,
+  MAX_IMPORTED_FILES,
+  MAX_SINGLE_FILE_IMPORT_BYTES,
+  normalizeWorkspacePath,
+  readBlobAsSafeText,
+} from "./workspace.ts";
+
+export interface IndexedImportedFolder {
+  rootName: string;
+  files: Map<string, File>;
+  skippedCount: number;
+  truncatedCount: number;
+}
 
 export interface ImportedFolderResult {
   rootName: string;
@@ -13,43 +28,74 @@ function getRelativePath(file: File): string {
     : file.name;
 }
 
-function hasProtectedGitSegment(relPath: string): boolean {
-  return relPath
-    .split(/[\\/]/)
-    .filter(Boolean)
-    .some((seg) => seg === ".git");
+export function indexImportedFolderFiles(
+  fileList: Iterable<File>,
+  options?: { maxFiles?: number },
+): IndexedImportedFolder {
+  const maxFiles = options?.maxFiles ?? MAX_IMPORTED_FILES;
+  const rawEntries: Array<{ parts: string[]; file: File }> = [];
+  const topRoots = new Set<string>();
+  let skippedCount = 0;
+  let truncatedCount = 0;
+
+  for (const file of fileList) {
+    const rel = getRelativePath(file);
+    const parts = rel.split(/[\\/]/).filter((seg) => seg.length > 0 && seg !== ".");
+    if (parts.length === 0) continue;
+
+    const dirParts = parts.slice(0, -1);
+    const fileName = parts[parts.length - 1]!;
+    if (
+      hasProtectedGitSegment(parts) ||
+      hasIgnoredDirSegment(dirParts) ||
+      IGNORED_FILE_NAMES.has(fileName)
+    ) {
+      skippedCount += 1;
+      continue;
+    }
+
+    if (topRoots.size < 2 && parts[0]) {
+      topRoots.add(parts[0]);
+    }
+
+    if (rawEntries.length >= maxFiles) {
+      truncatedCount += 1;
+      continue;
+    }
+
+    rawEntries.push({ parts, file });
+  }
+
+  const singleTopRoot = topRoots.size === 1 ? [...topRoots][0]! : null;
+  const rootName = singleTopRoot ?? "Imported Folder";
+
+  const files = new Map<string, File>();
+  for (const { parts, file } of rawEntries) {
+    const strippedParts =
+      singleTopRoot && parts.length > 1 ? parts.slice(1) : parts;
+    const wsPath = normalizeWorkspacePath(strippedParts.join("/"));
+    files.set(wsPath, file);
+  }
+
+  return { rootName, files, skippedCount, truncatedCount };
 }
 
 export async function readImportedFolderFiles(
   fileList: Iterable<File>,
 ): Promise<ImportedFolderResult> {
-  const rawEntries: Array<{ parts: string[]; file: File }> = [];
-  let skippedCount = 0;
-
-  for (const file of fileList) {
-    const rel = getRelativePath(file);
-    if (hasProtectedGitSegment(rel)) {
-      skippedCount += 1;
-      continue;
-    }
-    const parts = rel.split(/[\\/]/).filter(Boolean);
-    if (parts.length === 0) continue;
-    rawEntries.push({ parts, file });
-  }
-
-  const topRoots = new Set(rawEntries.map((e) => e.parts[0]!).filter(Boolean));
-  const singleTopRoot = topRoots.size === 1 ? [...topRoots][0]! : null;
-  const rootName = singleTopRoot ?? "Imported Folder";
-
+  const indexed = indexImportedFolderFiles(fileList);
   const files = new Map<string, string>();
-  for (const { parts, file } of rawEntries) {
-    const strippedParts =
-      singleTopRoot && parts.length > 1 ? parts.slice(1) : parts;
-    const wsPath = normalizeWorkspacePath(strippedParts.join("/"));
-    files.set(wsPath, await file.text());
+  let skippedCount = indexed.skippedCount + indexed.truncatedCount;
+
+  for (const [wsPath, file] of indexed.files.entries()) {
+    try {
+      files.set(wsPath, await readBlobAsSafeText(wsPath, file));
+    } catch {
+      skippedCount += 1;
+    }
   }
 
-  return { rootName, files, skippedCount };
+  return { rootName: indexed.rootName, files, skippedCount };
 }
 
 export async function readImportedSingleFiles(
@@ -59,11 +105,12 @@ export async function readImportedSingleFiles(
   const base = targetDir === "/" ? "" : normalizeWorkspacePath(targetDir);
   const files = new Map<string, string>();
   for (const file of fileList) {
-    if (hasProtectedGitSegment(file.name)) continue;
-    const cleanName = file.name.replace(/^[/\\]+/, "");
-    if (!cleanName) continue;
+    const rawParts = file.name.split(/[\\/]/).filter((seg) => seg.length > 0 && seg !== ".");
+    if (rawParts.length === 0 || hasProtectedGitSegment(rawParts)) continue;
+    const cleanName = rawParts[rawParts.length - 1]!;
+    if (!cleanName || IGNORED_FILE_NAMES.has(cleanName)) continue;
     const wsPath = normalizeWorkspacePath(`${base}/${cleanName}`);
-    files.set(wsPath, await file.text());
+    files.set(wsPath, await readBlobAsSafeText(wsPath, file, MAX_SINGLE_FILE_IMPORT_BYTES));
   }
   return files;
 }

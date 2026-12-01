@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KernelHandle, Pty } from "unkernel/web";
 import {
   downloadTextFile,
-  readImportedFolderFiles,
+  indexImportedFolderFiles,
   readImportedSingleFiles,
 } from "../fs/imported-files.ts";
 import {
@@ -14,7 +14,12 @@ import {
   type SavedWorkspaceRecord,
 } from "../fs/recent-handles.ts";
 import { PreviewStarterWorkspace } from "../fs/starter-files.ts";
-import type { EditableWorkspace, WorkspaceBackend, WorkspaceEntry } from "../fs/workspace.ts";
+import {
+  MAX_IMPORTED_FILES,
+  type EditableWorkspace,
+  type WorkspaceBackend,
+  type WorkspaceEntry,
+} from "../fs/workspace.ts";
 import type { ConnectedBoardInfo, DevicePortManager } from "../hardware/device-port-manager.ts";
 import {
   formatMemoryMiB,
@@ -120,6 +125,44 @@ export function inferSketchDirectory(
 
 function stripTerminalAnsi(text: string): string {
   return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+}
+
+const BINARY_SEARCH_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".ico",
+  ".pdf",
+  ".zip",
+  ".gz",
+  ".tar",
+  ".bin",
+  ".elf",
+  ".hex",
+  ".o",
+  ".a",
+  ".so",
+  ".erofs",
+  ".wasm",
+  ".ttf",
+  ".otf",
+  ".woff",
+  ".woff2",
+  ".mp3",
+  ".mp4",
+  ".pyc",
+]);
+
+const MAX_SEARCH_FILES = 500;
+const MAX_QUICK_OPEN_RESULTS = 100;
+
+function hasBinarySearchExtension(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  if (dot < 0) return false;
+  return BINARY_SEARCH_EXTENSIONS.has(lower.slice(dot));
 }
 
 function isWorkspaceBackend(ws: EditableWorkspace): ws is WorkspaceBackend {
@@ -257,19 +300,23 @@ export function Workbench() {
         setActivePath(filePath);
         return;
       }
-      const content = await ws.readFileText(filePath);
-      const name = filePath.split("/").pop() ?? filePath;
-      setTabs((prev) => [
-        ...prev,
-        {
-          path: filePath,
-          name,
-          content,
-          savedContent: content,
-          externalConflict: false,
-        },
-      ]);
-      setActivePath(filePath);
+      try {
+        const content = await ws.readFileText(filePath);
+        const name = filePath.split("/").pop() ?? filePath;
+        setTabs((prev) => [
+          ...prev,
+          {
+            path: filePath,
+            name,
+            content,
+            savedContent: content,
+            externalConflict: false,
+          },
+        ]);
+        setActivePath(filePath);
+      } catch (err) {
+        setStatusNotice(err instanceof Error ? err.message : String(err));
+      }
     },
     [workspace],
   );
@@ -323,14 +370,17 @@ export function Workbench() {
       workspace.id === prevWs.id;
 
     void (async () => {
+      if (!isPreviewUpgrade) {
+        setTree([]);
+        setTabs([]);
+        setActivePath(null);
+      }
+
       const entries = await workspace.listTree();
       if (cancelled) return;
       setTree(entries);
 
       if (!isPreviewUpgrade) {
-        setTabs([]);
-        setActivePath(null);
-
         const initialFile =
           findFirstFile(entries, ".ino") ??
           findFirstFile(entries, ".cpp") ??
@@ -460,6 +510,11 @@ export function Workbench() {
         try {
           const vm = await runtime.boot(bootWorkspace, detected, loadMachineSettings());
           if (!active) return;
+          const latestWs = workspaceRef.current;
+          if (latestWs !== bootWorkspace && isWorkspaceBackend(latestWs)) {
+            await runtime.mountWorkspace(latestWs);
+            if (!active) return;
+          }
           portManager.bindKernel(vm);
           await attachShellPty(vm);
         } catch (err) {
@@ -527,22 +582,31 @@ export function Workbench() {
     }
   };
 
-  const handleImportFolderFiles = async (fileList: FileList) => {
+  const handleImportFolderFiles = async (fileList: readonly File[]) => {
     try {
-      const { rootName, files, skippedCount } = await readImportedFolderFiles(fileList);
+      const { rootName, files, skippedCount, truncatedCount } = indexImportedFolderFiles(fileList);
       if (files.size === 0) {
-        setStatusNotice("Selected folder contained no readable files.");
+        setStatusNotice(
+          skippedCount > 0
+            ? `Selected folder contained no usable files (${skippedCount} ignored).`
+            : "Selected folder contained no readable files.",
+        );
         return;
       }
-      const { MemoryWorkspaceBackend } = await import("../fs/starter-project.ts");
-      const imported = new MemoryWorkspaceBackend({
+      const { ImportedFolderFs } = await import("../fs/imported-folder-fs.ts");
+      const imported = new ImportedFolderFs({
         id: `imported:${Date.now()}`,
         label: rootName,
         files,
       });
       setWorkspace(imported);
+      const details: string[] = [`${files.size} files`];
+      if (skippedCount > 0) details.push(`${skippedCount} ignored`);
+      if (truncatedCount > 0) {
+        details.push(`${truncatedCount} omitted beyond ${MAX_IMPORTED_FILES.toLocaleString()} limit`);
+      }
       setStatusNotice(
-        `Opened folder "${rootName}" (${files.size} files${skippedCount > 0 ? `, ${skippedCount} skipped` : ""}). Use Download to save edits back to disk.`,
+        `Opened folder "${rootName}" (${details.join(", ")}). Use Download to save edits back to disk.`,
       );
     } catch (err) {
       setStatusNotice(err instanceof Error ? err.message : String(err));
@@ -775,7 +839,11 @@ export function Workbench() {
     async (query: string): Promise<WorkspaceSearchHit[]> => {
       const needle = query.toLowerCase();
       const hits: WorkspaceSearchHit[] = [];
+      let scanned = 0;
       for (const filePath of allFilePaths) {
+        if (hasBinarySearchExtension(filePath)) continue;
+        if (scanned >= MAX_SEARCH_FILES) break;
+        scanned += 1;
         try {
           const text = await workspace.readFileText(filePath);
           const lines = text.split(/\r?\n/);
@@ -786,7 +854,7 @@ export function Workbench() {
             }
           }
         } catch {
-          // Skip binary or unreadable files.
+          // Skip binary, oversized, or unreadable files.
         }
       }
       return hits;
@@ -1123,8 +1191,15 @@ export function Workbench() {
         {showPrimarySidebar && (
           <FileTreePane
             mode={sidebarMode}
+            workspaceId={workspace.id}
+            workspaceKind={
+              workspace.isLocal
+                ? "local"
+                : workspace.id.startsWith("imported:")
+                  ? "imported"
+                  : "starter"
+            }
             workspaceLabel={workspace.label}
-            isLocal={workspace.isLocal}
             entries={tree}
             openTabs={tabs}
             activePath={activePath}
@@ -1374,31 +1449,39 @@ export function Workbench() {
               {quickMatches.length === 0 ? (
                 <div className="px-3 py-2 text-xs text-[#8b949e]">No matching files</div>
               ) : (
-                quickMatches.map((p) => {
-                  const name = p.split("/").pop() ?? p;
-                  const badge = fileExtensionBadge(name);
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => {
-                        void openFile(p);
-                        setQuickOpen(false);
-                      }}
-                      className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-[#04395e] hover:text-white"
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <span
-                          className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold leading-none ${badge.className}`}
-                        >
-                          {badge.label}
+                <>
+                  {quickMatches.slice(0, MAX_QUICK_OPEN_RESULTS).map((p) => {
+                    const name = p.split("/").pop() ?? p;
+                    const badge = fileExtensionBadge(name);
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => {
+                          void openFile(p);
+                          setQuickOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-[#04395e] hover:text-white"
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <span
+                            className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold leading-none ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                          <span className="truncate font-medium">{name}</span>
                         </span>
-                        <span className="truncate font-medium">{name}</span>
-                      </span>
-                      <span className="truncate font-mono text-[11px] text-[#8b949e]">{p}</span>
-                    </button>
-                  );
-                })
+                        <span className="truncate font-mono text-[11px] text-[#8b949e]">{p}</span>
+                      </button>
+                    );
+                  })}
+                  {quickMatches.length > MAX_QUICK_OPEN_RESULTS && (
+                    <div className="border-t border-[#2b2b2b] px-3 py-1.5 text-[11px] text-[#8b949e]">
+                      Showing first {MAX_QUICK_OPEN_RESULTS} of {quickMatches.length} matching files
+                      — refine your query
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1415,10 +1498,11 @@ export function Workbench() {
         multiple
         className="hidden"
         onChange={(e) => {
-          if (e.target.files && e.target.files.length > 0) {
-            void handleImportFolderFiles(e.target.files);
-          }
+          const picked = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = "";
+          if (picked.length > 0) {
+            void handleImportFolderFiles(picked);
+          }
         }}
       />
       <input
@@ -1427,10 +1511,11 @@ export function Workbench() {
         multiple
         className="hidden"
         onChange={(e) => {
-          if (e.target.files && e.target.files.length > 0) {
-            void handleImportFiles(e.target.files);
-          }
+          const picked = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = "";
+          if (picked.length > 0) {
+            void handleImportFiles(picked);
+          }
         }}
       />
 

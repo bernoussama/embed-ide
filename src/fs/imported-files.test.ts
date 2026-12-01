@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { readImportedFolderFiles, readImportedSingleFiles } from "./imported-files.ts";
+import {
+  indexImportedFolderFiles,
+  readImportedFolderFiles,
+  readImportedSingleFiles,
+} from "./imported-files.ts";
 
-function makeFakeFile(name: string, content: string, webkitRelativePath?: string): File {
-  const file = new File([content], name, { type: "text/plain" });
+function makeFakeFile(
+  name: string,
+  content: string | Uint8Array,
+  webkitRelativePath?: string,
+): File {
+  const payload = typeof content === "string" ? content : new Uint8Array(content);
+  const file = new File([payload as BlobPart], name, { type: "text/plain" });
   if (webkitRelativePath !== undefined) {
     Object.defineProperty(file, "webkitRelativePath", {
       value: webkitRelativePath,
@@ -28,7 +37,36 @@ describe("imported-files", () => {
     ]);
   });
 
-  it("imports single files into the target workspace directory", async () => {
+  it("ignores heavy build/dependency directories without ignoring matching filenames like target.h", () => {
+    const indexed = indexImportedFolderFiles([
+      makeFakeFile("HEAD", "ref: refs/heads/main\n", "app/.git/HEAD"),
+      makeFakeFile("index.js", "console.log(1);", "app/node_modules/pkg/index.js"),
+      makeFakeFile("main.o", "obj", "app/.pio/build/uno/main.o"),
+      makeFakeFile("lib.rs", "fn main() {}", "app/target/debug/lib.rs"),
+      makeFakeFile("mod.py", "x = 1", "app/.venv/lib/mod.py"),
+      makeFakeFile("mod.cpython.pyc", "pyc", "app/__pycache__/mod.cpython.pyc"),
+      makeFakeFile(".DS_Store", "junk", "app/.DS_Store"),
+      makeFakeFile("target.h", "#define TARGET_UNO 1\n", "app/include/target.h"),
+      makeFakeFile("app.ino", "void setup() {}\n", "app/app.ino"),
+    ]);
+
+    expect(indexed.rootName).toBe("app");
+    expect(indexed.skippedCount).toBe(7);
+    expect(indexed.truncatedCount).toBe(0);
+    expect([...indexed.files.keys()]).toEqual(["/include/target.h", "/app.ino"]);
+  });
+
+  it("enforces maxFiles truncation cleanly", () => {
+    const files = Array.from({ length: 5 }, (_, i) =>
+      makeFakeFile(`f${i}.h`, `#define F${i}\n`, `proj/f${i}.h`),
+    );
+    const indexed = indexImportedFolderFiles(files, { maxFiles: 3 });
+
+    expect(indexed.files.size).toBe(3);
+    expect(indexed.truncatedCount).toBe(2);
+  });
+
+  it("imports single text files and rejects binary single files", async () => {
     const imported = await readImportedSingleFiles(
       [makeFakeFile("sensor.h", "#define SENSOR_PIN 4\n")],
       "/blink-avr",
@@ -37,5 +75,12 @@ describe("imported-files", () => {
     expect([...imported.entries()]).toEqual([
       ["/blink-avr/sensor.h", "#define SENSOR_PIN 4\n"],
     ]);
+
+    await expect(
+      readImportedSingleFiles(
+        [makeFakeFile("bad.bin", new Uint8Array([0x41, 0x00, 0x42]))],
+        "/blink-avr",
+      ),
+    ).rejects.toThrow(/binary/i);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FsError } from "unkernel/web";
 import { LocalDirectoryFs } from "./local-directory-fs.ts";
+import { MAX_EDITOR_FILE_BYTES } from "./workspace.ts";
 
 class InMemoryFileHandle {
   readonly kind = "file" as const;
@@ -182,5 +183,36 @@ describe("LocalDirectoryFs", () => {
     await fs.remove("/include/helper.h", false);
     await fs.remove("/include", true);
     expect((await fs.readdir("/")).map((e) => e.name)).toEqual(["src", "README.md"]);
+  });
+
+  it("skips ignored build directories in listTree and guards readFileText on binary/oversized files", async () => {
+    const root = makeFixtureRoot();
+    const nm = new InMemoryDirHandle("node_modules");
+    nm.children.set("dep.js", new InMemoryFileHandle("dep.js", "module.exports = {};"));
+    root.children.set("node_modules", nm);
+
+    const pio = new InMemoryDirHandle(".pio");
+    pio.children.set("build.log", new InMemoryFileHandle("build.log", "ok"));
+    root.children.set(".pio", pio);
+
+    root.children.set(".DS_Store", new InMemoryFileHandle(".DS_Store", "junk"));
+    root.children.set("target.h", new InMemoryFileHandle("target.h", "#pragma once\n"));
+    root.children.set("fw.bin", new InMemoryFileHandle("fw.bin", new Uint8Array([0x01, 0x00, 0x02])));
+
+    const huge = new InMemoryFileHandle("huge.txt", "tiny");
+    huge.getFile = async () => {
+      const f = new File(["tiny"], "huge.txt");
+      Object.defineProperty(f, "size", { value: MAX_EDITOR_FILE_BYTES + 1 });
+      return f;
+    };
+    root.children.set("huge.txt", huge);
+
+    const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
+    const tree = await fs.listTree();
+    expect(tree.map((e) => e.path)).toEqual(["/src", "/fw.bin", "/huge.txt", "/README.md", "/target.h"]);
+
+    expect(await fs.readFileText("/target.h")).toBe("#pragma once\n");
+    await expect(fs.readFileText("/fw.bin")).rejects.toThrow(/binary/i);
+    await expect(fs.readFileText("/huge.txt")).rejects.toThrow(/too large/i);
   });
 });
