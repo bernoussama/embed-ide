@@ -231,6 +231,12 @@ export interface FileBadgeSpec {
 
 export function fileExtensionBadge(name: string): FileBadgeSpec {
   const lower = name.toLowerCase();
+  if (lower.endsWith(".rs")) {
+    return { label: "RS", className: "bg-[#f97316]/15 text-[#fb923c]" };
+  }
+  if (lower.endsWith(".toml") || lower === "cargo.lock") {
+    return { label: "TML", className: "bg-[#c586c0]/15 text-[#d2a8ff]" };
+  }
   if (lower.endsWith(".ino")) {
     return { label: "INO", className: "bg-[#4ec9b0]/15 text-[#4ec9b0]" };
   }
@@ -242,6 +248,15 @@ export function fileExtensionBadge(name: string): FileBadgeSpec {
   }
   if (lower.endsWith(".h") || lower.endsWith(".hpp") || lower.endsWith(".hh")) {
     return { label: "H", className: "bg-[#9cdcfe]/15 text-[#9cdcfe]" };
+  }
+  if (lower.endsWith(".py")) {
+    return { label: "PY", className: "bg-[#dcdcaa]/15 text-[#dcdcaa]" };
+  }
+  if (lower.endsWith(".svd")) {
+    return { label: "SVD", className: "bg-[#4ec9b0]/15 text-[#4ec9b0]" };
+  }
+  if (lower.endsWith(".xml")) {
+    return { label: "XML", className: "bg-[#569cd6]/15 text-[#79c0ff]" };
   }
   if (lower.endsWith(".yaml") || lower.endsWith(".yml")) {
     return { label: "YML", className: "bg-[#c586c0]/15 text-[#c586c0]" };
@@ -255,27 +270,8 @@ export function fileExtensionBadge(name: string): FileBadgeSpec {
   if (lower.endsWith(".sh")) {
     return { label: "SH", className: "bg-[#6a9955]/20 text-[#89d185]" };
   }
-  return { label: "TXT", className: "bg-zinc-700/40 text-zinc-400" };
-}
-
-export function detectLanguageLabel(filePath: string | null): string {
-  if (!filePath) return "Plain Text";
-  const lower = filePath.toLowerCase();
-  if (
-    lower.endsWith(".ino") ||
-    lower.endsWith(".cpp") ||
-    lower.endsWith(".cc") ||
-    lower.endsWith(".cxx") ||
-    lower.endsWith(".c") ||
-    lower.endsWith(".h") ||
-    lower.endsWith(".hpp")
-  ) {
-    return "C++";
+  if (lower.endsWith(".ini") || lower.endsWith(".cfg")) {
+    return { label: "INI", className: "bg-zinc-600/30 text-zinc-300" };
   }
-  if (lower.endsWith(".json")) return "JSON";
-  if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "YAML";
-  if (lower.endsWith(".md")) return "Markdown";
-  if (lower.endsWith(".sh")) return "Shell";
-  if (lower.endsWith(".ini")) return "INI";
-  return "Plain Text";
+  return { label: "TXT", className: "bg-zinc-700/40 text-zinc-400" };
 }

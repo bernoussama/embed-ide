@@ -19,6 +19,9 @@ import "monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js";
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess.js";
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess.js";
 import "monaco-editor/languages/definitions/cpp/register.js";
+import "monaco-editor/languages/definitions/rust/register.js";
+import "monaco-editor/languages/definitions/python/register.js";
+import "monaco-editor/languages/definitions/xml/register.js";
 import "monaco-editor/languages/definitions/yaml/register.js";
 import "monaco-editor/languages/definitions/markdown/register.js";
 import "monaco-editor/languages/definitions/shell/register.js";
@@ -29,6 +32,8 @@ import * as monaco from "monaco-editor/editor/editor.api.js";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import { useEffect, useRef } from "react";
+import { detectLanguageId } from "../editor/languages.ts";
+import { registerTomlLanguage } from "../editor/toml-language.ts";
 import type { EditorTab } from "./MonacoEditorPane.tsx";
 
 let monacoEnvInitialized = false;
@@ -49,6 +54,7 @@ function ensureMonacoEnvironment(): void {
   }
   if (!themeRegistered) {
     themeRegistered = true;
+    registerTomlLanguage(monaco);
     monaco.editor.defineTheme("embed-dark-modern", {
       base: "vs-dark",
       inherit: true,
@@ -65,49 +71,6 @@ function ensureMonacoEnvironment(): void {
       },
     });
   }
-}
-
-export function detectLanguageLabel(filePath: string | null): string {
-  if (!filePath) return "Plain Text";
-  const lower = filePath.toLowerCase();
-  if (
-    lower.endsWith(".ino") ||
-    lower.endsWith(".cpp") ||
-    lower.endsWith(".cc") ||
-    lower.endsWith(".cxx") ||
-    lower.endsWith(".c") ||
-    lower.endsWith(".h") ||
-    lower.endsWith(".hpp")
-  ) {
-    return "C++";
-  }
-  if (lower.endsWith(".json")) return "JSON";
-  if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "YAML";
-  if (lower.endsWith(".md")) return "Markdown";
-  if (lower.endsWith(".sh")) return "Shell";
-  if (lower.endsWith(".ini")) return "INI";
-  return "Plain Text";
-}
-
-function detectLanguageId(filePath: string): string {
-  const lower = filePath.toLowerCase();
-  if (
-    lower.endsWith(".ino") ||
-    lower.endsWith(".cpp") ||
-    lower.endsWith(".cc") ||
-    lower.endsWith(".cxx") ||
-    lower.endsWith(".c") ||
-    lower.endsWith(".h") ||
-    lower.endsWith(".hpp")
-  ) {
-    return "cpp";
-  }
-  if (lower.endsWith(".json")) return "json";
-  if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "yaml";
-  if (lower.endsWith(".md")) return "markdown";
-  if (lower.endsWith(".sh")) return "shell";
-  if (lower.endsWith(".ini")) return "ini";
-  return "plaintext";
 }
 
 interface MonacoCanvasProps {
@@ -202,17 +165,26 @@ export default function MonacoCanvas({
     }
 
     for (const tab of tabs) {
+      const targetLang = detectLanguageId(tab.path);
       let model = models.get(tab.path);
       if (!model) {
         const uri = monaco.Uri.parse(`inmemory://workspace${tab.path}`);
         model =
           monaco.editor.getModel(uri) ??
-          monaco.editor.createModel(tab.content, detectLanguageId(tab.path), uri);
+          monaco.editor.createModel(tab.content, targetLang, uri);
+        if (model.getLanguageId() !== targetLang) {
+          monaco.editor.setModelLanguage(model, targetLang);
+        }
         models.set(tab.path, model);
-      } else if (model.getValue() !== tab.content) {
-        suppressingChangeRef.current = true;
-        model.setValue(tab.content);
-        suppressingChangeRef.current = false;
+      } else {
+        if (model.getLanguageId() !== targetLang) {
+          monaco.editor.setModelLanguage(model, targetLang);
+        }
+        if (model.getValue() !== tab.content) {
+          suppressingChangeRef.current = true;
+          model.setValue(tab.content);
+          suppressingChangeRef.current = false;
+        }
       }
     }
 

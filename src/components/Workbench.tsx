@@ -42,13 +42,13 @@ import {
   type BoardResolution,
   type CompilerProblem,
 } from "../toolchain/arduino-cli.ts";
+import { detectLanguageLabel } from "../editor/languages.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
 import {
   ChipIcon,
   CloseIcon,
-  detectLanguageLabel,
   ErrorCircleIcon,
   fileExtensionBadge,
   FilesIcon,
@@ -383,7 +383,9 @@ export function Workbench() {
       if (!isPreviewUpgrade) {
         const initialFile =
           findFirstFile(entries, ".ino") ??
+          findFirstFile(entries, ".rs") ??
           findFirstFile(entries, ".cpp") ??
+          findFirstFile(entries, ".c") ??
           findFirstFile(entries, ".md");
         if (initialFile) {
           await openFile(initialFile, workspace);
