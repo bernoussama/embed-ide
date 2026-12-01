@@ -11,6 +11,7 @@ import {
 import {
   assertTextReadableBytes,
   hasProtectedGitSegment,
+  IGNORED_WORKSPACE_DIR_NAMES,
   normalizeWorkspacePath,
   readBlobAsSafeText,
   type WorkspaceBackend,
@@ -613,7 +614,7 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
       if (!names) return [];
       const entries: WorkspaceEntry[] = [];
       for (const name of names) {
-        if (name === ".git") continue;
+        if (IGNORED_WORKSPACE_DIR_NAMES.has(name)) continue;
         const childPath = dirPath === "/" ? `/${name}` : `${dirPath}/${name}`;
         if (this.#dirs.has(childPath)) {
           entries.push({

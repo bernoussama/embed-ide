@@ -18,6 +18,7 @@ default_envs = esp32_prod, uno_dev
 src_dir = ./firmware\\src/
 include_dir = ./firmware/include/
 lib_dir = ./vendor/libs/
+libdeps_dir = ./.pio/custom_libdeps/
 `;
     const project = parsePlatformIOIni(ini, "/app/platformio.ini");
     expect(project.configPath).toBe("/app/platformio.ini");
@@ -27,6 +28,7 @@ lib_dir = ./vendor/libs/
       srcDir: "firmware/src",
       includeDir: "firmware/include",
       libDir: "vendor/libs",
+      libdepsDir: ".pio/custom_libdeps",
     });
     expect(project.defaultEnvName).toBeNull();
     expect(project.parseDiagnostics.some((d) => d.code === "missing-env")).toBe(true);
@@ -82,7 +84,7 @@ lib_extra_dirs =
   ../common_libs/ ; comment after comma-free item
 `;
 
-    const project = parsePlatformIOIni(ini);
+    const project = parsePlatformIOIni(ini, "/app/platformio.ini");
     expect(project.defaultEnvName).toBe("esp32");
     expect(project.environments).toHaveLength(1);
     const env = project.environments[0]!;
@@ -352,16 +354,78 @@ lib_deps =
 
     const libs = analyzePlatformIOEnvironment(parsed.environments[3]!, {
       localLibraryNames: ["MyVendoredLib"],
+      installedLibdepNames: ["SomeAlreadyInstalled"],
     });
     expect(libs.canCompileOffline).toBe(true);
     expect(libs.externalLibDeps).toEqual([
       "bblanchon/ArduinoJson @ ^7.0.0",
       "https://github.com/me/MissingLib.git#v2.0",
     ]);
-    const libWarning = libs.diagnostics.find((d) => d.code === "external-lib-deps");
-    expect(libWarning?.severity).toBe("warning");
-    expect(libWarning?.message).toContain("ArduinoJson");
-    expect(libWarning?.message).toContain("MissingLib");
+    const libInfo = libs.diagnostics.find((d) => d.code === "external-lib-deps");
+    expect(libInfo?.severity).toBe("info");
+    expect(libInfo?.message).toContain("ArduinoJson");
+    expect(libInfo?.message).toContain("MissingLib");
+  });
+
+  it("handles equal INI indentation, diagnoses missing extends and interpolation, validates workspace bounds, and blocks unknown ESP32 MCUs", () => {
+    const indented = parsePlatformIOIni(`
+[env:indented]
+  platform = atmelavr
+  board = uno
+  framework = arduino
+  build_flags =
+    -DA=1
+    -DB=2
+  monitor_speed = 57600
+`);
+    const indentedEnv = indented.environments[0]!;
+    expect(indentedEnv.platform).toBe("atmelavr");
+    expect(indentedEnv.board).toBe("uno");
+    expect(indentedEnv.frameworks).toEqual(["arduino"]);
+    expect(indentedEnv.buildFlags).toEqual(["-DA=1", "-DB=2"]);
+    expect(indentedEnv.monitorSpeed).toBe(57600);
+
+    const broken = parsePlatformIOIni(
+      `
+[env:broken]
+extends = nonexistent_base
+platform = atmelavr
+board = uno
+framework = arduino
+monitor_speed = \${missing.baud}
+build_flags = -DMISSING=\${no_sec.val} -DENV=\${sysenv.FOO}
+build_src_filter = +<*> -<tests/>
+lib_deps =
+  AliasLib = symlink://../shared/AliasLib
+  OutsideLib = file://../../outside
+lib_extra_dirs =
+  vendor
+  /etc/secret_libs
+  ../../outside_libs
+`,
+      "/app/platformio.ini",
+    );
+    const brokenEnv = broken.environments[0]!;
+    expect(brokenEnv.buildSrcFilter).toEqual(["+<*>", "-<tests/>"]);
+    expect(brokenEnv.localLibDeps).toEqual([
+      { path: "../shared/AliasLib", alias: "AliasLib", raw: "AliasLib = symlink://../shared/AliasLib" },
+    ]);
+    expect(brokenEnv.libExtraDirs).toEqual(["vendor"]);
+    expect(brokenEnv.envDiagnostics.some((d) => d.code === "missing-extends" && d.severity === "error")).toBe(true);
+    expect(brokenEnv.envDiagnostics.some((d) => d.code === "unresolved-interpolation" && d.severity === "error")).toBe(true);
+    expect(brokenEnv.envDiagnostics.some((d) => d.code === "invalid-lib-path" && d.severity === "error")).toBe(true);
+    const analysis = analyzePlatformIOEnvironment(brokenEnv);
+    expect(analysis.canCompileOffline).toBe(false);
+
+    // Pruned S2 variant (lolin_s2_pico) and completely unknown ESP32 board must not silently fall back
+    const s2Pico = mapPlatformIOBoardToFqbn("lolin_s2_pico", "espressif32");
+    expect(s2Pico.fqbn).toBeNull();
+    expect(s2Pico.family).toBe("esp32");
+
+    const mysteryEsp = mapPlatformIOBoardToFqbn("mystery_custom_board", "espressif32");
+    expect(mysteryEsp.fqbn).toBeNull();
+    expect(mysteryEsp.family).toBe("esp32");
+    expect(mysteryEsp.reason).toContain("Unknown ESP32 board");
   });
 });
 

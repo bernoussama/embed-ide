@@ -9,8 +9,10 @@ import {
   parseArduinoMemoryUsage,
   parseCompilerProblems,
   parseSketchYamlFqbn,
+  parseStageRemapTsv,
   remapCompilerPath,
   resolveBoardFqbn,
+  resolveWorkspaceGuestPath,
   stageDirForPlatformIO,
 } from "./arduino-cli.ts";
 
@@ -202,7 +204,10 @@ describe("ArduinoCliAdapter board resolution", () => {
           srcDir: "src",
           includeDir: "include",
           libDir: "lib",
+          libdepsDir: ".pio/libdeps",
           libExtraDirs: ["shared_libs"],
+          localLibDeps: [{ path: "vendor/MyLocal", alias: "MyLocal", raw: "MyLocal=symlink://vendor/MyLocal" }],
+          cachedLibDirs: ["/var/cache/embed-ide/arduino-libs/AccelStepper-1.64.0"],
           buildFlags: [
             "-DMY_MAGIC=42",
             '-DAPP_TITLE="Hello PIO"',
@@ -210,6 +215,8 @@ describe("ArduinoCliAdapter board resolution", () => {
             "-std=gnu++17",
             "-std=gnu11",
             "-Wl,-Map=out.map",
+            "-Lvendor",
+            "-lbar",
           ],
           uploadSpeed: 921600,
         },
@@ -220,19 +227,27 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(compileScript).toContain(`STAGE_ROOT='${stageDir}'`);
     expect(compileScript).toContain(': > "$STAGE_SKETCH/sketch.ino"');
     expect(compileScript).toContain('ln -sfn "$PIO_SRC_DIR" "$STAGE_SKETCH/src"');
-    expect(compileScript).toContain("stage_pio_lib_root");
+    expect(compileScript).toContain("printf '%s\\n' '[embed-ide] Seeding pre-compiled core cache for esp32:esp32:esp32...'");
     expect(compileScript).toContain("library.properties");
-    expect(compileScript).toContain(`stage_pio_lib_root '/workspace/shared_libs' "$STAGE_LIBS/1"`);
+    expect(compileScript).toContain("/workspace/.pio/libdeps/esp32_dev");
+    expect(compileScript).toContain("/var/cache/embed-ide/arduino-libs/AccelStepper-1.64.0");
+    expect(compileScript).toContain("/workspace/vendor/MyLocal");
     expect(compileScript).toContain(`'-DAPP_TITLE="Hello PIO"'`);
     expect(compileScript).toContain("-I/workspace/extra_inc");
     expect(compileScript).toContain("-std=gnu++17");
     expect(compileScript).toContain("-std=gnu11");
     expect(compileScript).toContain("-Wl,-Map=out.map");
+    expect(compileScript).toContain("-L/workspace/vendor");
+    expect(compileScript).toContain("LD_USER_LIBS='-lbar'");
+    expect(compileScript).toContain("recipe.c.combine.pattern=$COMBINE_PATTERN");
     expect(compileScript).toContain("compiler.cpp.extra_flags=");
     expect(compileScript).toContain("compiler.c.extra_flags=");
     expect(compileScript).toContain("compiler.S.extra_flags=");
     expect(compileScript).toContain("compiler.c.elf.extra_flags=");
     expect(compileScript).not.toContain("build.extra_flags=");
+    expect(resolveWorkspaceGuestPath("/workspace/app", "../shared")).toBe("/workspace/shared");
+    expect(resolveWorkspaceGuestPath("/workspace/app", "../../outside")).toBeNull();
+    expect(resolveWorkspaceGuestPath("/workspace", "/etc/passwd")).toBeNull();
 
     const uploadScript = buildUploadScript(
       {
@@ -259,23 +274,54 @@ describe("ArduinoCliAdapter board resolution", () => {
 
   it("remaps staged PlatformIO compiler diagnostic paths back to real workspace paths", () => {
     const stageDir = stageDirForPlatformIO("proj1", "arduino:avr:uno", "uno");
+    const parsedTsv = parseStageRemapTsv(
+      [
+        `SKETCH_INO\t/workspace/firmware/app_src/sketch.ino`,
+        `FILE\t${stageDir}/libs/lib/Foo/src/Foo/api.h\t/workspace/firmware/vendor_libs/Foo/include/Foo/api.h`,
+        `PREFIX\t${stageDir}/libs/local/LocalAlias/\t/workspace/shared/LocalPkg/`,
+      ].join("\n"),
+    );
+    expect(parsedTsv.hasRealSketchIno).toBe(true);
+
     const remap = {
       stageDir,
       projectDir: "/firmware",
       srcDir: "app_src",
       includeDir: "inc",
       libDir: "vendor_libs",
+      libdepsDir: ".pio/libdeps",
+      envName: "uno",
       libExtraDirs: ["shared_libs"],
+      hasRealSketchIno: parsedTsv.hasRealSketchIno,
+      stagedFileMap: parsedTsv.stagedFileMap,
     };
 
     expect(remapCompilerPath(`${stageDir}/sketch/src/main.cpp`, remap)).toBe(
       "/firmware/app_src/main.cpp",
+    );
+    expect(remapCompilerPath(`${stageDir}/sketch/sketch.ino`, remap)).toBe(
+      "/firmware/app_src/sketch.ino",
     );
     expect(remapCompilerPath(`${stageDir}/sketch/Blink.ino`, remap)).toBe(
       "/firmware/app_src/Blink.ino",
     );
     expect(remapCompilerPath(`${stageDir}/libs/0/SrcLib/src/SrcLib.cpp`, remap)).toBe(
       "/firmware/vendor_libs/SrcLib/src/SrcLib.cpp",
+    );
+    expect(remapCompilerPath(`${stageDir}/libs/lib/Foo/src/Foo/api.h`, remap)).toBe(
+      "/firmware/vendor_libs/Foo/include/Foo/api.h",
+    );
+    expect(remapCompilerPath(`${stageDir}/libs/libdeps/AccelStepper/src/AccelStepper.cpp`, remap)).toBe(
+      "/firmware/.pio/libdeps/uno/AccelStepper/src/AccelStepper.cpp",
+    );
+    expect(remapCompilerPath(`${stageDir}/libs/local/LocalAlias/src/mod.cpp`, remap)).toBe(
+      "/shared/LocalPkg/src/mod.cpp",
+    );
+    expect(remapCompilerPath(`${stageDir}/libs/extra-0/ExtraLib/ExtraLib.cpp`, remap)).toBe(
+      "/firmware/shared_libs/ExtraLib/ExtraLib.cpp",
+    );
+    expect(remapCompilerPath(`${stageDir}/libs/workspace-libraries/WsLib/src/WsLib.cpp`, remap)).toBe(
+      "/libraries/WsLib/src/WsLib.cpp",
     );
     expect(remapCompilerPath(`${stageDir}/libs/1/ExtraLib/ExtraLib.cpp`, remap)).toBe(
       "/firmware/shared_libs/ExtraLib/ExtraLib.cpp",

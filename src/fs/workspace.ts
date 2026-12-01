@@ -72,6 +72,24 @@ export function hasIgnoredDirSegment(dirParts: readonly string[]): boolean {
   return dirParts.some((segment) => IGNORED_WORKSPACE_DIR_NAMES.has(segment));
 }
 
+export function isIgnoredImportDirPath(dirParts: readonly string[]): boolean {
+  for (let i = 0; i < dirParts.length; i += 1) {
+    const segment = dirParts[i]!;
+    if (segment === ".pio") {
+      // Preserve pre-downloaded PlatformIO libraries under .pio/libdeps/<env>/
+      // while skipping .pio/build/ and other ephemeral PlatformIO state.
+      if (dirParts[i + 1] === "libdeps") {
+        continue;
+      }
+      return true;
+    }
+    if (IGNORED_WORKSPACE_DIR_NAMES.has(segment)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;

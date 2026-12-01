@@ -37,6 +37,7 @@ interface HardwareInspectorPaneProps {
   onConnectUsb: () => void;
   onOpenSerialMonitor: () => void;
   isVmReady: boolean;
+  isConnectingBoard?: boolean;
   busyAction: "build" | "flash" | null;
   onBuild: () => void;
   onBuildAndFlash: () => void;
@@ -77,6 +78,7 @@ export function HardwareInspectorPane({
   onConnectUsb,
   onOpenSerialMonitor,
   isVmReady,
+  isConnectingBoard = false,
   busyAction,
   onBuild,
   onBuildAndFlash,
@@ -386,8 +388,9 @@ export function HardwareInspectorPane({
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
+                disabled={busyAction !== null || isConnectingBoard}
                 onClick={onConnectBoard}
-                className="h-7 rounded border border-[#2ea043]/40 bg-[#2ea043]/15 text-xs font-medium text-[#7ee787] transition hover:bg-[#2ea043]/25"
+                className="h-7 rounded border border-[#2ea043]/40 bg-[#2ea043]/15 text-xs font-medium text-[#7ee787] transition hover:bg-[#2ea043]/25 disabled:opacity-40"
               >
                 Disconnect
               </button>
@@ -404,7 +407,7 @@ export function HardwareInspectorPane({
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  disabled={!caps?.canUseWebSerial}
+                  disabled={!caps?.canUseWebSerial || busyAction !== null || isConnectingBoard}
                   onClick={onConnectBoard}
                   className="h-7 rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-medium text-[#cccccc] transition hover:bg-[#373a3d] hover:text-white disabled:opacity-40"
                   title={
@@ -416,17 +419,19 @@ export function HardwareInspectorPane({
                 </button>
                 <button
                   type="button"
-                  disabled={!caps?.canUseWebUsb || !isVmReady}
+                  disabled={!caps?.canUseWebUsb || !isVmReady || busyAction !== null || isConnectingBoard}
                   onClick={onConnectUsb}
                   className="h-7 rounded border border-[#0078d4]/40 bg-[#0078d4]/15 text-xs font-medium text-[#6cb6ff] transition hover:bg-[#0078d4]/25 hover:text-white disabled:opacity-40"
                   title={
                     caps?.usbBlockedReason ??
                     (!isVmReady
                       ? "Wait for unkernel Linux VM to finish booting"
-                      : "Pass raw USB device directly to unkernel built-in ch341, cp210x, ftdi_sio, pl2303 drivers (/dev/ttyUSB0)")
+                      : isConnectingBoard
+                        ? "Connecting USB board..."
+                        : "Pass raw USB device directly to unkernel built-in ch341, cp210x, ftdi_sio, pl2303 drivers (/dev/ttyUSB0)")
                   }
                 >
-                  Direct USB
+                  {isConnectingBoard ? "Connecting..." : "Direct USB"}
                 </button>
               </div>
               <button

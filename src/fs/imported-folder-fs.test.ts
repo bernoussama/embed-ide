@@ -165,6 +165,19 @@ describe("ImportedFolderFs", () => {
     const tree = await fs.listTree();
     expect(tree.map((e) => e.path)).toEqual(["/empty-dir", "/nested", "/Cargo.toml"]);
 
+    // Ignored UI dirs like .pio are omitted from listTree() while .pio/libdeps remains readable via fs.
+    const pioFs = new ImportedFolderFs({
+      id: "imported:pio",
+      label: "pio",
+      files: new Map([
+        ["/platformio.ini", makeLazyFile("platformio.ini", "[env:uno]\n")],
+        ["/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h", makeLazyFile("AccelStepper.h", "class AccelStepper {};\n")],
+      ]),
+    });
+    expect((await pioFs.listTree()).map((e) => e.path)).toEqual(["/platformio.ini"]);
+    expect((await pioFs.readdir("/.pio/libdeps/uno")).map((e) => e.name)).toEqual(["AccelStepper"]);
+    expect(await pioFs.readFileText("/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h")).toContain("AccelStepper");
+
     await fs.createDir("/src/drivers");
     await fs.writeFileText("/src/drivers/i2c.rs", "pub fn init() {}\n");
     await fs.createFile("/src/lib.rs", "pub mod drivers;\n");

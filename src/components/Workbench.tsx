@@ -67,9 +67,13 @@ import {
   collectLocalLibraryNames,
   inferPlatformIOConfigPath,
   parsePlatformIOIni,
+  resolveWorkspaceContainedPath,
   selectInitialWorkspaceFile,
+  type PlatformIOEnvAnalysis,
+  type PlatformIOEnvironment,
   type PlatformIOProject,
 } from "../toolchain/platformio.ts";
+import { ensurePlatformIOLibDeps } from "../toolchain/platformio-libdeps.ts";
 import { detectLanguageLabel } from "../editor/languages.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
@@ -219,6 +223,87 @@ class RestoringWorkspacePlaceholder implements EditableWorkspace {
   }
 }
 
+interface BuildSnapshot {
+  fqbn: string;
+  sketchPath: string;
+  pioProject: PlatformIOProject | null;
+  pioEnv: PlatformIOEnvironment | null;
+  pioAnalysis: PlatformIOEnvAnalysis | null;
+  localLibraryNames?: Set<string>;
+  installedLibdepNames?: Set<string>;
+  pioCompileOptions?: PlatformIOCompileOptions;
+  blockedReason: string | null;
+}
+
+function buildPlatformIOCompileOptionsFromEnv(
+  pioProject: PlatformIOProject,
+  env: PlatformIOEnvironment,
+): PlatformIOCompileOptions {
+  return {
+    envName: env.name,
+    projectDir: pioProject.projectDir,
+    srcDir: pioProject.platformio.srcDir,
+    includeDir: pioProject.platformio.includeDir,
+    libDir: pioProject.platformio.libDir,
+    libdepsDir: pioProject.platformio.libdepsDir,
+    libExtraDirs: env.libExtraDirs,
+    localLibDeps: env.localLibDeps,
+    buildFlags: env.buildFlags,
+    buildSrcFilter: env.buildSrcFilter,
+    libIgnore: env.libIgnore,
+    uploadSpeed: env.uploadSpeed,
+  };
+}
+
+function computePlatformIOBlockedReason(
+  pioProject: PlatformIOProject | null,
+  activePioEnv: PlatformIOEnvironment | null,
+  activePioAnalysis: PlatformIOEnvAnalysis | null,
+  boardSource: BoardResolution["source"],
+): string | null {
+  if (!pioProject) return null;
+  if (!activePioEnv) {
+    return (
+      pioProject.parseDiagnostics.find((d) => d.severity === "error")?.message ??
+      "No [env:*] environment defined in platformio.ini."
+    );
+  }
+  if (activePioAnalysis) {
+    const fatalErrors = activePioAnalysis.diagnostics.filter((d) => d.severity === "error");
+    if (fatalErrors.length > 0) {
+      const onlyUnsupportedBoard = fatalErrors.every((d) => d.code === "unsupported-board");
+      if (!onlyUnsupportedBoard || boardSource !== "saved-preference") {
+        return fatalErrors[0]!.message;
+      }
+    }
+  }
+  return null;
+}
+
+async function readInstalledLibdepNames(
+  ws: EditableWorkspace,
+  projectDir: string,
+  libdepsDir: string,
+  envName: string,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!isWorkspaceBackend(ws)) return out;
+  const libdepsRoot = resolveWorkspaceContainedPath(projectDir, libdepsDir);
+  if (!libdepsRoot) return out;
+  const targetDir = libdepsRoot === "/" ? `/${envName}` : `${libdepsRoot}/${envName}`;
+  try {
+    const entries = await ws.fs.readdir(targetDir);
+    for (const entry of entries) {
+      if (entry.type === "dir" && !entry.name.startsWith(".")) {
+        out.add(entry.name);
+      }
+    }
+  } catch {
+    // .pio/libdeps/<env> does not exist yet
+  }
+  return out;
+}
+
 export function Workbench() {
   const runtimeRef = useRef<EmbeddedKernelRuntime | null>(null);
   const toolchainRef = useRef(new ArduinoCliAdapter());
@@ -264,10 +349,12 @@ export function Workbench() {
   const [activePath, setActivePath] = useState<string | null>(null);
 
   const [boardInfo, setBoardInfo] = useState<ConnectedBoardInfo | null>(null);
+  const [isConnectingBoard, setIsConnectingBoard] = useState(false);
   const [boardResolution, setBoardResolution] = useState<BoardResolution>({
     fqbn: "arduino:avr:uno",
     source: "default",
   });
+  const [resolvedBoardKey, setResolvedBoardKey] = useState<string | null>(null);
   const [monitorActive, setMonitorActive] = useState(false);
   const [baudRate, setBaudRate] = useState(115200);
 
@@ -297,7 +384,10 @@ export function Workbench() {
   const [quickQuery, setQuickQuery] = useState("");
   const [pioProject, setPioProject] = useState<PlatformIOProject | null>(null);
   const [selectedPioEnv, setSelectedPioEnv] = useState<string | null>(null);
+  const [installedLibdepNames, setInstalledLibdepNames] = useState<Set<string>>(() => new Set());
   const [configRevision, setConfigRevision] = useState(0);
+  const configRevisionRef = useRef(0);
+  configRevisionRef.current = configRevision;
   const appliedMonitorSpeedKeyRef = useRef<string | null>(null);
 
   const tabsRef = useRef<EditorTab[]>(tabs);
@@ -325,6 +415,7 @@ export function Workbench() {
             pioProject.projectDir,
             pioProject.platformio.libDir,
             activePioEnv.libExtraDirs,
+            activePioEnv.localLibDeps,
           )
         : undefined,
     [tree, pioProject, activePioEnv],
@@ -332,9 +423,12 @@ export function Workbench() {
   const activePioAnalysis = useMemo(
     () =>
       activePioEnv
-        ? analyzePlatformIOEnvironment(activePioEnv, { localLibraryNames })
+        ? analyzePlatformIOEnvironment(activePioEnv, {
+            localLibraryNames,
+            installedLibdepNames,
+          })
         : null,
-    [activePioEnv, localLibraryNames],
+    [activePioEnv, localLibraryNames, installedLibdepNames],
   );
   const boardPrefKey = useMemo(
     () =>
@@ -343,33 +437,22 @@ export function Workbench() {
         : `${workspace.id}:${sketchDir}`,
     [workspace.id, pioProject, activePioEnv, sketchDir],
   );
+  const boardResolutionTargetKey = `${boardPrefKey}:${configRevision}`;
+  const isBoardResolving =
+    !(workspace instanceof RestoringWorkspacePlaceholder) &&
+    (resolvedBoardKey !== boardResolutionTargetKey ||
+      Boolean(pioConfigPath && pioProject?.configPath !== pioConfigPath));
   const buildBlockedReason = useMemo(() => {
-    if (!pioProject) return null;
-    if (!activePioEnv) {
-      return (
-        pioProject.parseDiagnostics.find((d) => d.severity === "error")?.message ??
-        "No [env:*] environment defined in platformio.ini."
-      );
+    if (isBoardResolving) {
+      return "Resolving target board configuration...";
     }
-    if (activePioAnalysis && !activePioAnalysis.isArduinoFramework) {
-      return (
-        activePioAnalysis.diagnostics.find((d) => d.code === "unsupported-framework")?.message ??
-        `Framework "${activePioEnv.frameworks.join(", ")}" is not supported offline inside unkernel.`
-      );
-    }
-    if (
-      activePioAnalysis &&
-      activePioAnalysis.boardMapping.fqbn === null &&
-      boardResolution.source !== "saved-preference"
-    ) {
-      return (
-        activePioAnalysis.diagnostics.find(
-          (d) => d.code === "unsupported-platform" || d.code === "unsupported-board",
-        )?.message ?? "Selected PlatformIO environment could not be mapped to an installed board."
-      );
-    }
-    return null;
-  }, [pioProject, activePioEnv, activePioAnalysis, boardResolution.source]);
+    return computePlatformIOBlockedReason(
+      pioProject,
+      activePioEnv,
+      activePioAnalysis,
+      boardResolution.source,
+    );
+  }, [isBoardResolving, pioProject, activePioEnv, activePioAnalysis, boardResolution.source]);
   const allFilePaths = useMemo(() => flattenFiles(tree), [tree]);
   const quickMatches = useMemo(() => {
     const q = quickQuery.trim().toLowerCase();
@@ -486,6 +569,7 @@ export function Workbench() {
         portManagerRef.current = pm;
         portManagerUnsubsRef.current.push(
           pm.onBoardChange(setBoardInfo),
+          pm.onConnectingChange(setIsConnectingBoard),
           pm.onMonitorStateChange(setMonitorActive),
           pm.onMonitorData((chunk) => {
             setSerialLogs((prev) => `${prev}${chunk}`);
@@ -650,22 +734,51 @@ export function Workbench() {
     };
   }, [workspace, pioConfigPath, tree, configRevision]);
 
+  // Scan installed libraries in .pio/libdeps/<envName> for diagnostic accuracy.
+  useEffect(() => {
+    if (workspace instanceof RestoringWorkspacePlaceholder || !pioProject || !activePioEnv) {
+      setInstalledLibdepNames(new Set());
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const names = await readInstalledLibdepNames(
+        workspace,
+        pioProject.projectDir,
+        pioProject.platformio.libdepsDir,
+        activePioEnv.name,
+      );
+      if (!cancelled) {
+        setInstalledLibdepNames(names);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace, pioProject, activePioEnv, configRevision]);
+
   // Apply PlatformIO monitor_speed when switching projects, environments, or updating platformio.ini.
   useEffect(() => {
-    if (!pioProject || !activePioEnv?.monitorSpeed) return;
-    const key = `${workspace.id}:${pioProject.configPath}:${activePioEnv.name}:${activePioEnv.monitorSpeed}`;
+    if (!pioProject || !activePioEnv) return;
+    const effectiveBaud = activePioEnv.monitorSpeed ?? 9600;
+    const key = `${workspace.id}:${pioProject.configPath}:${activePioEnv.name}:${effectiveBaud}`;
     if (appliedMonitorSpeedKeyRef.current === key) return;
     appliedMonitorSpeedKeyRef.current = key;
-    setBaudRate(activePioEnv.monitorSpeed);
+    setBaudRate(effectiveBaud);
     const pm = portManagerRef.current;
     if (pm?.isMonitorActive) {
-      void pm.startMonitor(activePioEnv.monitorSpeed);
+      void pm.startMonitor(effectiveBaud).catch((err) => {
+        setStatusNotice(
+          `Failed to apply monitor_speed (${effectiveBaud} baud): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
     }
   }, [workspace.id, pioProject, activePioEnv]);
 
   // Resolve board FQBN from sketch.yaml / platformio.ini -> IndexedDB preference -> USB VID/PID -> default.
   useEffect(() => {
     if (workspace instanceof RestoringWorkspacePlaceholder) return;
+    const targetKey = boardResolutionTargetKey;
     let cancelled = false;
     void (async () => {
       const savedFqbn = await loadProjectBoardFqbn(boardPrefKey).catch(() => null);
@@ -674,6 +787,7 @@ export function Workbench() {
       if (pioProject && activePioEnv) {
         if (savedFqbn && savedFqbn.trim().length > 0) {
           setBoardResolution({ fqbn: savedFqbn.trim(), source: "saved-preference" });
+          setResolvedBoardKey(targetKey);
           return;
         }
         const inferredDefault =
@@ -689,6 +803,7 @@ export function Workbench() {
             defaultFqbn: inferredDefault,
           }),
         );
+        setResolvedBoardKey(targetKey);
         return;
       }
 
@@ -716,6 +831,7 @@ export function Workbench() {
             defaultFqbn: inferredDefault,
           }),
         );
+        setResolvedBoardKey(targetKey);
       }
     })();
     return () => {
@@ -724,6 +840,7 @@ export function Workbench() {
   }, [
     workspace,
     boardPrefKey,
+    boardResolutionTargetKey,
     sketchDir,
     pioProject,
     activePioEnv,
@@ -1073,11 +1190,12 @@ export function Workbench() {
     );
     const baseName = filePath.split("/").pop()?.toLowerCase();
     if (baseName === "platformio.ini" || baseName === "sketch.yaml") {
-      setConfigRevision((v) => v + 1);
+      configRevisionRef.current += 1;
+      setConfigRevision(configRevisionRef.current);
     }
   };
 
-  const handleSaveAllDirty = useCallback(async () => {
+  const handleSaveAllDirty = useCallback(async (): Promise<number> => {
     let touchedConfig = false;
     for (const tab of tabsRef.current) {
       if (tab.content !== tab.savedContent) {
@@ -1094,8 +1212,10 @@ export function Workbench() {
       }
     }
     if (touchedConfig) {
-      setConfigRevision((v) => v + 1);
+      configRevisionRef.current += 1;
+      setConfigRevision(configRevisionRef.current);
     }
+    return configRevisionRef.current;
   }, [workspace]);
 
   const handleResolveConflict = async (filePath: string, action: "reload" | "keep") => {
@@ -1117,6 +1237,7 @@ export function Workbench() {
 
   const handleChangeBoard = async (fqbn: string) => {
     setBoardResolution({ fqbn, source: "saved-preference" });
+    setResolvedBoardKey(boardResolutionTargetKey);
     await saveProjectBoardFqbn(boardPrefKey, fqbn);
   };
 
@@ -1135,7 +1256,8 @@ export function Workbench() {
         defaultFqbn: inferredDefault,
       }),
     );
-  }, [boardPrefKey, activePioAnalysis, activePioEnv, boardInfo]);
+    setResolvedBoardKey(boardResolutionTargetKey);
+  }, [boardPrefKey, boardResolutionTargetKey, activePioAnalysis, activePioEnv, boardInfo]);
 
   const handleSaveSketchYaml = async () => {
     const yamlPath = sketchDir === "/" ? "/sketch.yaml" : `${sketchDir}/sketch.yaml`;
@@ -1176,23 +1298,267 @@ export function Workbench() {
     }
   };
 
-  const activePioCompileOptions = useMemo<PlatformIOCompileOptions | undefined>(() => {
-    if (!pioProject || !activePioEnv) return undefined;
-    return {
-      envName: activePioEnv.name,
-      projectDir: pioProject.projectDir,
-      srcDir: pioProject.platformio.srcDir,
-      includeDir: pioProject.platformio.includeDir,
-      libDir: pioProject.platformio.libDir,
-      libExtraDirs: activePioEnv.libExtraDirs,
-      buildFlags: activePioEnv.buildFlags,
-      uploadSpeed: activePioEnv.uploadSpeed,
-    };
-  }, [pioProject, activePioEnv]);
+  const resolveFreshBuildSnapshot = useCallback(
+    async (nextRevision: number): Promise<BuildSnapshot> => {
+      const currentPioConfigPath = inferPlatformIOConfigPath(activePath, tree);
+      const currentSketchDir = inferSketchDirectory(activePath, tree);
+      const liveUsbInfo = portManagerRef.current?.board?.usbInfo ?? boardInfo?.usbInfo;
+
+      if (currentPioConfigPath) {
+        const iniText = await workspace.readFileText(currentPioConfigPath);
+        const freshPio = parsePlatformIOIni(iniText, currentPioConfigPath);
+        setPioProject(freshPio);
+
+        const freshEnv =
+          (selectedPioEnv
+            ? freshPio.environments.find((env) => env.name === selectedPioEnv)
+            : null) ??
+          (freshPio.defaultEnvName
+            ? freshPio.environments.find((env) => env.name === freshPio.defaultEnvName)
+            : null) ??
+          freshPio.environments[0] ??
+          null;
+
+        const freshPrefKey = freshEnv
+          ? `${workspace.id}:${freshPio.projectDir}:pio:${freshEnv.name}`
+          : `${workspace.id}:${currentSketchDir}`;
+
+        const [savedFqbn, freshInstalledLibdeps] = await Promise.all([
+          loadProjectBoardFqbn(freshPrefKey).catch(() => null),
+          freshEnv
+            ? readInstalledLibdepNames(
+                workspace,
+                freshPio.projectDir,
+                freshPio.platformio.libdepsDir,
+                freshEnv.name,
+              )
+            : Promise.resolve(new Set<string>()),
+        ]);
+
+        setInstalledLibdepNames(freshInstalledLibdeps);
+
+        const freshLocalLibs = freshEnv
+          ? collectLocalLibraryNames(
+              tree,
+              freshPio.projectDir,
+              freshPio.platformio.libDir,
+              freshEnv.libExtraDirs,
+              freshEnv.localLibDeps,
+            )
+          : undefined;
+        const freshAnalysis = freshEnv
+          ? analyzePlatformIOEnvironment(freshEnv, {
+              localLibraryNames: freshLocalLibs,
+              installedLibdepNames: freshInstalledLibdeps,
+            })
+          : null;
+
+        const inferredDefault =
+          freshAnalysis?.boardMapping.family === "esp32" ||
+          freshEnv?.platform?.toLowerCase().includes("espressif32")
+            ? "esp32:esp32:esp32"
+            : "arduino:avr:uno";
+
+        const freshBoard =
+          savedFqbn && savedFqbn.trim().length > 0
+            ? { fqbn: savedFqbn.trim(), source: "saved-preference" as const }
+            : resolveBoardFqbn({
+                platformioFqbn: freshAnalysis?.boardMapping.fqbn ?? null,
+                savedFqbn: null,
+                usbInfo: liveUsbInfo,
+                defaultFqbn: inferredDefault,
+              });
+
+        setBoardResolution(freshBoard);
+        setResolvedBoardKey(`${freshPrefKey}:${nextRevision}`);
+
+        const blockedReason = computePlatformIOBlockedReason(
+          freshPio,
+          freshEnv,
+          freshAnalysis,
+          freshBoard.source,
+        );
+
+        return {
+          fqbn: freshBoard.fqbn,
+          sketchPath: freshPio.projectDir,
+          pioProject: freshPio,
+          pioEnv: freshEnv,
+          pioAnalysis: freshAnalysis,
+          localLibraryNames: freshLocalLibs,
+          installedLibdepNames: freshInstalledLibdeps,
+          ...(freshEnv
+            ? { pioCompileOptions: buildPlatformIOCompileOptionsFromEnv(freshPio, freshEnv) }
+            : {}),
+          blockedReason,
+        };
+      }
+
+      const freshPrefKey = `${workspace.id}:${currentSketchDir}`;
+      const savedFqbn = await loadProjectBoardFqbn(freshPrefKey).catch(() => null);
+      const yamlCandidates =
+        currentSketchDir === "/"
+          ? ["/sketch.yaml"]
+          : [`${currentSketchDir}/sketch.yaml`, "/sketch.yaml"];
+      let sketchYamlText: string | null = null;
+      for (const candidate of yamlCandidates) {
+        try {
+          sketchYamlText = await workspace.readFileText(candidate);
+          break;
+        } catch {
+          // No sketch.yaml at this path.
+        }
+      }
+      const inferredDefault = currentSketchDir.toLowerCase().includes("esp32")
+        ? "esp32:esp32:esp32"
+        : "arduino:avr:uno";
+      const freshBoard = resolveBoardFqbn({
+        sketchYamlText,
+        savedFqbn,
+        usbInfo: liveUsbInfo,
+        defaultFqbn: inferredDefault,
+      });
+
+      setBoardResolution(freshBoard);
+      setResolvedBoardKey(`${freshPrefKey}:${nextRevision}`);
+
+      return {
+        fqbn: freshBoard.fqbn,
+        sketchPath: currentSketchDir,
+        pioProject: null,
+        pioEnv: null,
+        pioAnalysis: null,
+        blockedReason: null,
+      };
+    },
+    [activePath, boardInfo?.usbInfo, selectedPioEnv, tree, workspace],
+  );
+
+  const executeBuild = useCallback(
+    async (options?: {
+      keepBusyOnSuccess?: boolean;
+    }): Promise<{ ok: boolean; snapshot: BuildSnapshot | null }> => {
+      const vm = runtimeRef.current?.vm;
+      if (!vm) return { ok: false, snapshot: null };
+
+      setBusyAction("build");
+      setShowBottomPanel(true);
+      setBottomTab("build");
+      setLastBuildLog("");
+      setLastBuildSummary(null);
+
+      let ok = false;
+      let snapshot: BuildSnapshot | null = null;
+      try {
+        const nextRevision = await handleSaveAllDirty();
+        snapshot = await resolveFreshBuildSnapshot(nextRevision);
+        if (snapshot.blockedReason) {
+          appendBuildLog(`\n[embed-ide] Cannot build: ${snapshot.blockedReason}\n`);
+          setLastBuildSummary({ ok: false, durationMs: 0 });
+          return { ok: false, snapshot };
+        }
+
+        const buildBaseRemap = (
+          snap: BuildSnapshot,
+          opts: PlatformIOCompileOptions,
+        ): CompilerProblemRemapOptions | undefined => {
+          if (!snap.pioProject) return undefined;
+          return {
+            stageDir: stageDirForPlatformIO(workspace.id, snap.fqbn, opts.envName),
+            projectDir: snap.pioProject.projectDir,
+            srcDir: snap.pioProject.platformio.srcDir,
+            includeDir: snap.pioProject.platformio.includeDir,
+            libDir: snap.pioProject.platformio.libDir,
+            libdepsDir: snap.pioProject.platformio.libdepsDir,
+            envName: opts.envName,
+            libExtraDirs: opts.libExtraDirs,
+            localLibDeps: opts.localLibDeps,
+          };
+        };
+
+        if (snapshot.pioProject && snapshot.pioCompileOptions && snapshot.pioEnv) {
+          let cachedLibDirs: string[] = [];
+          if (snapshot.pioEnv.libDeps.length > 0) {
+            const resolvedLibs = await ensurePlatformIOLibDeps(vm, {
+              libDeps: snapshot.pioEnv.libDeps,
+              boardFamily: snapshot.pioAnalysis?.boardMapping.family ?? null,
+              localLibraryNames: snapshot.localLibraryNames,
+              installedLibdepNames: snapshot.installedLibdepNames,
+              localLibDeps: snapshot.pioEnv.localLibDeps,
+              onLog: appendBuildLog,
+            });
+            cachedLibDirs = resolvedLibs.cachedLibDirs;
+            if (resolvedLibs.unresolvedDeps.length > 0) {
+              appendBuildLog(
+                `[embed-ide] Note: Could not auto-resolve external lib_deps (${resolvedLibs.unresolvedDeps.join(", ")}). Vendor under lib/ or install into ${snapshot.pioProject.platformio.libdepsDir}/${snapshot.pioEnv.name}/.\n`,
+              );
+            }
+          }
+
+          const compileOptionsWithLibs: PlatformIOCompileOptions = {
+            ...snapshot.pioCompileOptions,
+            ...(cachedLibDirs.length > 0 ? { cachedLibDirs } : {}),
+          };
+          snapshot = { ...snapshot, pioCompileOptions: compileOptionsWithLibs };
+
+          setLastBuildRemap(buildBaseRemap(snapshot, compileOptionsWithLibs));
+          appendBuildLog(
+            `\n=== Building PlatformIO [env:${compileOptionsWithLibs.envName}] (${snapshot.fqbn}) ===\n`,
+          );
+        } else {
+          setLastBuildRemap(undefined);
+          appendBuildLog(`\n=== Building ${snapshot.sketchPath} (${snapshot.fqbn}) ===\n`);
+        }
+
+        let latestOutput = "";
+        const outcome = await toolchainRef.current.compile(vm, {
+          projectKey: workspace.id,
+          sketchPath: snapshot.sketchPath,
+          fqbn: snapshot.fqbn,
+          cpus: runtimeState.cpus,
+          platformio: snapshot.pioCompileOptions,
+          onLog: (chunk) => {
+            latestOutput += chunk;
+            setLastBuildLog(latestOutput);
+            appendBuildLog(chunk);
+          },
+        });
+
+        const baseRemap =
+          snapshot.pioCompileOptions ? buildBaseRemap(snapshot, snapshot.pioCompileOptions) : undefined;
+        if (baseRemap && (outcome.stagedFileMap || outcome.hasRealSketchIno !== undefined)) {
+          setLastBuildRemap({
+            ...baseRemap,
+            hasRealSketchIno: outcome.hasRealSketchIno,
+            stagedFileMap: outcome.stagedFileMap,
+          });
+        }
+
+        ok = outcome.exitCode === 0;
+        setLastBuildSummary({
+          ok,
+          durationMs: outcome.durationMs,
+        });
+        appendBuildLog(
+          `\n[embed-ide] Build ${ok ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
+        );
+        return { ok, snapshot };
+      } finally {
+        if (!(ok && options?.keepBusyOnSuccess)) {
+          setBusyAction(null);
+        }
+      }
+    },
+    [
+      appendBuildLog,
+      handleSaveAllDirty,
+      resolveFreshBuildSnapshot,
+      runtimeState.cpus,
+      workspace.id,
+    ],
+  );
 
   const handleBuild = useCallback(async (): Promise<boolean> => {
-    const vm = runtimeRef.current?.vm;
-    if (!vm) return false;
     if (buildBlockedReason) {
       setShowBottomPanel(true);
       setBottomTab("build");
@@ -1200,74 +1566,9 @@ export function Workbench() {
       setLastBuildSummary({ ok: false, durationMs: 0 });
       return false;
     }
-    setBusyAction("build");
-    setShowBottomPanel(true);
-    setBottomTab("build");
-    setLastBuildLog("");
-    setLastBuildSummary(null);
-    await handleSaveAllDirty();
-    if (pioProject && activePioCompileOptions) {
-      setLastBuildRemap({
-        stageDir: stageDirForPlatformIO(
-          workspace.id,
-          boardResolution.fqbn,
-          activePioCompileOptions.envName,
-        ),
-        projectDir: pioProject.projectDir,
-        srcDir: pioProject.platformio.srcDir,
-        includeDir: pioProject.platformio.includeDir,
-        libDir: pioProject.platformio.libDir,
-        libExtraDirs: activePioCompileOptions.libExtraDirs,
-      });
-      if (activePioAnalysis && activePioAnalysis.externalLibDeps.length > 0) {
-        appendBuildLog(
-          `[embed-ide] Note: Offline mode cannot download external lib_deps (${activePioAnalysis.externalLibDeps.join(", ")}).\n`,
-        );
-      }
-      appendBuildLog(
-        `\n=== Building PlatformIO [env:${activePioCompileOptions.envName}] (${boardResolution.fqbn}) ===\n`,
-      );
-    } else {
-      setLastBuildRemap(undefined);
-      appendBuildLog(`\n=== Building ${sketchDir} (${boardResolution.fqbn}) ===\n`);
-    }
-    let latestOutput = "";
-    try {
-      const outcome = await toolchainRef.current.compile(vm, {
-        projectKey: workspace.id,
-        sketchPath: pioProject ? pioProject.projectDir : sketchDir,
-        fqbn: boardResolution.fqbn,
-        cpus: runtimeState.cpus,
-        platformio: activePioCompileOptions,
-        onLog: (chunk) => {
-          latestOutput += chunk;
-          setLastBuildLog(latestOutput);
-          appendBuildLog(chunk);
-        },
-      });
-      setLastBuildSummary({
-        ok: outcome.exitCode === 0,
-        durationMs: outcome.durationMs,
-      });
-      appendBuildLog(
-        `\n[embed-ide] Build ${outcome.exitCode === 0 ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
-      );
-      return outcome.exitCode === 0;
-    } finally {
-      setBusyAction(null);
-    }
-  }, [
-    activePioAnalysis,
-    activePioCompileOptions,
-    appendBuildLog,
-    boardResolution.fqbn,
-    buildBlockedReason,
-    handleSaveAllDirty,
-    pioProject,
-    runtimeState.cpus,
-    sketchDir,
-    workspace.id,
-  ]);
+    const result = await executeBuild();
+    return result.ok;
+  }, [appendBuildLog, buildBlockedReason, executeBuild]);
 
   const handleBuildAndFlash = async () => {
     const vm = runtimeRef.current?.vm;
@@ -1296,27 +1597,46 @@ export function Workbench() {
       }
     }
 
-    const compiled = await handleBuild();
-    if (!compiled) return;
+    const targetBoard = pm.board;
+    if (!targetBoard) return;
+    const expectedConnectionId = targetBoard.connectionId;
+
+    const buildResult = await executeBuild({ keepBusyOnSuccess: true });
+    if (!buildResult.ok || !buildResult.snapshot) return;
 
     setBusyAction("flash");
     setShowBottomPanel(true);
     setBottomTab("build");
     try {
-      await pm.withExclusivePort(async (portPath) => {
-        appendBuildLog(`\n=== Flashing ${boardResolution.fqbn} over ${portPath} ===\n`);
-        const outcome = await toolchainRef.current.upload(vm, {
-          projectKey: workspace.id,
-          sketchPath: pioProject ? pioProject.projectDir : sketchDir,
-          fqbn: boardResolution.fqbn,
-          port: portPath,
-          platformio: activePioCompileOptions,
-          onLog: appendBuildLog,
-        });
+      if (!pm.board || pm.board.connectionId !== expectedConnectionId) {
         appendBuildLog(
-          `\n[embed-ide] Flash ${outcome.exitCode === 0 ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
+          "\n[embed-ide] Flash aborted: connected board changed or disconnected during build.\n",
         );
-      });
+        return;
+      }
+
+      const snap = buildResult.snapshot;
+      await pm.withExclusivePort(
+        async (portPath) => {
+          appendBuildLog(`\n=== Flashing ${snap.fqbn} over ${portPath} ===\n`);
+          const outcome = await toolchainRef.current.upload(vm, {
+            projectKey: workspace.id,
+            sketchPath: snap.sketchPath,
+            fqbn: snap.fqbn,
+            port: portPath,
+            platformio: snap.pioCompileOptions,
+            onLog: appendBuildLog,
+          });
+          appendBuildLog(
+            `\n[embed-ide] Flash ${outcome.exitCode === 0 ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
+          );
+        },
+        { expectedConnectionId },
+      );
+    } catch (err) {
+      appendBuildLog(
+        `\n[embed-ide] Flash failed: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
     } finally {
       setBusyAction(null);
     }
@@ -1326,10 +1646,14 @@ export function Workbench() {
     const pm = await ensurePortManager();
     setShowBottomPanel(true);
     setBottomTab("serial");
-    if (pm.isMonitorActive) {
-      await pm.stopMonitor();
-    } else {
-      await pm.startMonitor(baudRate);
+    try {
+      if (pm.isMonitorActive) {
+        await pm.stopMonitor();
+      } else {
+        await pm.startMonitor(baudRate);
+      }
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -1337,7 +1661,11 @@ export function Workbench() {
     setBaudRate(nextBaud);
     const pm = portManagerRef.current;
     if (pm?.isMonitorActive) {
-      await pm.startMonitor(nextBaud);
+      try {
+        await pm.startMonitor(nextBaud);
+      } catch (err) {
+        setStatusNotice(err instanceof Error ? err.message : String(err));
+      }
     }
   };
 
@@ -1830,6 +2158,7 @@ export function Workbench() {
               setBottomTab("serial");
             }}
             isVmReady={isVmReady}
+            isConnectingBoard={isConnectingBoard}
             busyAction={busyAction}
             onBuild={() => void handleBuild()}
             onBuildAndFlash={() => void handleBuildAndFlash()}
@@ -1943,7 +2272,7 @@ export function Workbench() {
 
           <button
             type="button"
-            disabled={!caps?.canFlashHardware}
+            disabled={!caps?.canFlashHardware || busyAction !== null || isConnectingBoard}
             onClick={() =>
               void (!boardInfo && !caps?.canUseWebSerial && caps?.canUseWebUsb
                 ? handleConnectUsb()

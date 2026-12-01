@@ -236,7 +236,11 @@ describe("DevicePortManager", () => {
     });
     expect(identifyUsbBridge({ usbVendorId: 0x1a86, usbProductId: 0x55d4 })).toEqual({
       chipName: "WCH CH9102",
-      kernelDriver: "ch341",
+      kernelDriver: "cdc_acm",
+    });
+    expect(identifyUsbBridge({ usbVendorId: 0x1a86, usbProductId: 0x55d3 })).toEqual({
+      chipName: "WCH CH343",
+      kernelDriver: "cdc_acm",
     });
     expect(identifyUsbBridge({ usbVendorId: 0x1a86, usbProductId: 0x5523 })).toEqual({
       chipName: "WCH CH341",
@@ -312,7 +316,7 @@ describe("DevicePortManager", () => {
 
     const connected = await manager.requestAndConnectUsbDevice();
     expect(requestDevice).toHaveBeenCalledTimes(1);
-    expect(connected).toEqual({
+    expect(connected).toMatchObject({
       slot: 0,
       transport: "webusb",
       portPath: "/dev/ttyUSB0",
@@ -320,6 +324,7 @@ describe("DevicePortManager", () => {
       usbInfo: { usbVendorId: 0x1a86, usbProductId: 0x7523 },
       driverName: "ch341-uart",
     });
+    expect(typeof connected.connectionId).toBe("number");
 
     await manager.startMonitor(115200);
     expect(spawnCommands[0]?.args.join(" ")).toContain("/dev/ttyUSB0");
@@ -382,5 +387,102 @@ describe("DevicePortManager", () => {
       ),
     ).rejects.toThrow(/ch341, cp210x, ftdi_sio, pl2303/);
     expect(usbDetach).toHaveBeenCalledTimes(2);
+  });
+
+  it("handles USB attach cancellation, exec failure cleanup, multi-interface selection, and expectedConnectionId guards", async () => {
+    // 1. Delayed USB attach superseded by Web Serial must detach leaked USB slot and not overwrite Serial board
+    const usbDetachRace = vi.fn(async () => {});
+    let probeCount = 0;
+    const { vm: raceVm } = createMockKernelForSerial({
+      usbAttach: vi.fn(async () => 2),
+      usbDetach: usbDetachRace,
+      onExec: () => {
+        probeCount += 1;
+        return {
+          stdout: probeCount >= 3 ? "ttyUSB0\tch341-uart\n" : "",
+          stderr: "",
+          exitCode: 0,
+          signal: null,
+        };
+      },
+    });
+    const raceMgr = new DevicePortManager({
+      backendFactory: () => new FakeSerialBackend(),
+      ttyProbeIntervalMs: 15,
+      ttyProbeTimeoutMs: 500,
+    });
+    raceMgr.bindKernel(raceVm);
+    const pendingUsb = raceMgr.attachCustomUsbBackend(
+      new FakeUsbBackend({ vendorId: 0x1a86, productId: 0x7523 }),
+      { usbVendorId: 0x1a86, usbProductId: 0x7523 },
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    const serialBoard = await raceMgr.attachWebSerialPort(makeFakeWebSerialPort());
+    await expect(pendingUsb).rejects.toThrow(/superseded|canceled/i);
+    expect(usbDetachRace).toHaveBeenCalledWith(2);
+    expect(raceMgr.board?.connectionId).toBe(serialBoard.connectionId);
+    expect(raceMgr.board?.transport).toBe("webserial");
+
+    // 2. Rejecting vm.exec during sysfs poll still detaches the acquired USB slot
+    let callIdx = 0;
+    const usbDetachPost = vi.fn(async () => {});
+    const { vm: postErrVm } = createMockKernelForSerial({
+      usbAttach: vi.fn(async () => 1),
+      usbDetach: usbDetachPost,
+      onExec: () => {
+        callIdx += 1;
+        if (callIdx >= 2) throw new Error("poll failed");
+        return { stdout: "", stderr: "", exitCode: 0, signal: null };
+      },
+    });
+    const postErrMgr = new DevicePortManager({ ttyProbeIntervalMs: 5, ttyProbeTimeoutMs: 50 });
+    postErrMgr.bindKernel(postErrVm);
+    await expect(
+      postErrMgr.attachCustomUsbBackend(
+        new FakeUsbBackend({ vendorId: 0x0403, productId: 0x6001 }),
+        { usbVendorId: 0x0403, usbProductId: 0x6001 },
+      ),
+    ).rejects.toThrow("poll failed");
+    expect(usbDetachPost).toHaveBeenCalledWith(1);
+
+    // 3. Multi-interface FT2232 prefers UART interface 01 over JTAG interface 00
+    let ftdiAttached = false;
+    const { vm: ftdiVm } = createMockKernelForSerial({
+      usbAttach: vi.fn(async () => {
+        ftdiAttached = true;
+        return 0;
+      }),
+      onExec: (_f, args) => {
+        if (args.join(" ").includes("/sys/class/tty/ttyUSB*")) {
+          return {
+            stdout: ftdiAttached
+              ? "ttyUSB0\tftdi_sio\t0403\t6010\t00\nttyUSB1\tftdi_sio\t0403\t6010\t01\n"
+              : "",
+            stderr: "",
+            exitCode: 0,
+            signal: null,
+          };
+        }
+        return { stdout: "", stderr: "", exitCode: 0, signal: null };
+      },
+    });
+    const ftdiMgr = new DevicePortManager({ ttyProbeIntervalMs: 5, ttyProbeTimeoutMs: 50 });
+    ftdiMgr.bindKernel(ftdiVm);
+    const ftdiBoard = await ftdiMgr.attachCustomUsbBackend(
+      new FakeUsbBackend({ vendorId: 0x0403, productId: 0x6010 }),
+      { usbVendorId: 0x0403, usbProductId: 0x6010 },
+    );
+    expect(ftdiBoard.portPath).toBe("/dev/ttyUSB1");
+
+    // 4. unbindKernel clears board, withExclusivePort rejects when disconnected or expectedConnectionId mismatches
+    ftdiMgr.unbindKernel();
+    expect(ftdiMgr.board).toBeNull();
+    await expect(ftdiMgr.withExclusivePort(async () => {})).rejects.toThrow(/No board connected/);
+
+    raceMgr.bindKernel(ftdiVm);
+    const wrongId = (raceMgr.board?.connectionId ?? 0) + 999;
+    await expect(
+      raceMgr.withExclusivePort(async () => {}, { expectedConnectionId: wrongId }),
+    ).rejects.toThrow(/changed/);
   });
 });

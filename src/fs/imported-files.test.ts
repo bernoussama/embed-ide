@@ -37,11 +37,14 @@ describe("imported-files", () => {
     ]);
   });
 
-  it("ignores heavy build/dependency directories without ignoring matching filenames like target.h", () => {
+  it("ignores heavy build/dependency directories except .pio/libdeps without ignoring filenames like target.h", () => {
     const indexed = indexImportedFolderFiles([
       makeFakeFile("HEAD", "ref: refs/heads/main\n", "app/.git/HEAD"),
       makeFakeFile("index.js", "console.log(1);", "app/node_modules/pkg/index.js"),
       makeFakeFile("main.o", "obj", "app/.pio/build/uno/main.o"),
+      makeFakeFile("integrity.dat", "ok", "app/.pio/libdeps/uno/integrity.dat"),
+      makeFakeFile("AccelStepper.h", "class AccelStepper {};", "app/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h"),
+      makeFakeFile("HEAD", "bad", "app/.pio/libdeps/uno/AccelStepper/.git/HEAD"),
       makeFakeFile("lib.rs", "fn main() {}", "app/target/debug/lib.rs"),
       makeFakeFile("mod.py", "x = 1", "app/.venv/lib/mod.py"),
       makeFakeFile("mod.cpython.pyc", "pyc", "app/__pycache__/mod.cpython.pyc"),
@@ -51,9 +54,14 @@ describe("imported-files", () => {
     ]);
 
     expect(indexed.rootName).toBe("app");
-    expect(indexed.skippedCount).toBe(7);
+    expect(indexed.skippedCount).toBe(8);
     expect(indexed.truncatedCount).toBe(0);
-    expect([...indexed.files.keys()]).toEqual(["/include/target.h", "/app.ino"]);
+    expect([...indexed.files.keys()]).toEqual([
+      "/.pio/libdeps/uno/integrity.dat",
+      "/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h",
+      "/include/target.h",
+      "/app.ino",
+    ]);
   });
 
   it("enforces maxFiles truncation cleanly", () => {

@@ -28,7 +28,7 @@ export interface BuiltinUsbDriverSpec {
 export const BUILTIN_USB_SERIAL_DRIVERS: readonly BuiltinUsbDriverSpec[] = [
   {
     kernelDriver: "ch341",
-    chipFamily: "WCH CH340 / CH341 / CH9102",
+    chipFamily: "WCH CH340 / CH341",
     vendorId: 0x1a86,
     commonBoards: "Arduino Nano clones, ESP32 DevKit, NodeMCU",
   },
@@ -53,7 +53,7 @@ export const BUILTIN_USB_SERIAL_DRIVERS: readonly BuiltinUsbDriverSpec[] = [
 ];
 
 export const WEBUSB_BOARD_FILTERS: ReadonlyArray<{ vendorId: number }> = [
-  { vendorId: 0x1a86 }, // WCH CH340 / CH341 / CH9102
+  { vendorId: 0x1a86 }, // WCH CH340 / CH341 / CH9102 / CH343
   { vendorId: 0x10c4 }, // Silicon Labs CP210x
   { vendorId: 0x0403 }, // FTDI FT232 / FT2232 / FT231X
   { vendorId: 0x067b }, // Prolific PL2303
@@ -73,9 +73,9 @@ export function identifyUsbBridge(info: UsbPortInfo | null | undefined): UsbBrid
   const pid = info.usbProductId;
 
   if (vid === 0x1a86) {
-    if (pid === 0x55d4) return { chipName: "WCH CH9102", kernelDriver: "ch341" };
+    if (pid === 0x55d4) return { chipName: "WCH CH9102", kernelDriver: "cdc_acm" };
     if (pid === 0x5523) return { chipName: "WCH CH341", kernelDriver: "ch341" };
-    if (pid === 0x55d3) return { chipName: "WCH CH343", kernelDriver: "ch341" };
+    if (pid === 0x55d3) return { chipName: "WCH CH343", kernelDriver: "cdc_acm" };
     return { chipName: "WCH CH340", kernelDriver: "ch341" };
   }
   if (vid === 0x10c4) {
@@ -101,12 +101,21 @@ export function identifyUsbBridge(info: UsbPortInfo | null | undefined): UsbBrid
 }
 
 export interface ConnectedBoardInfo {
+  connectionId: number;
   slot: number;
   transport: ConnectionTransport;
   portPath: string;
   label: string;
   usbInfo: UsbPortInfo;
   driverName?: string;
+}
+
+interface GuestUsbTtyEntry {
+  name: string;
+  driver: string;
+  vendorHex?: string;
+  productHex?: string;
+  interfaceNumber?: string;
 }
 
 export interface DevicePortManagerOptions {
@@ -137,6 +146,11 @@ export class DevicePortManager {
   #attachedSlot: number | null = null;
   #attachedTransport: ConnectionTransport | null = null;
   #boardInfo: ConnectedBoardInfo | null = null;
+  #connectionSeq = 0;
+  #connectionIdCounter = 0;
+  #connectingSeq: number | null = null;
+  #connecting = false;
+  #pendingUsbAttach: { seq: number; vm: KernelHandle; slot: number } | null = null;
   #monitorProc: Subprocess | null = null;
   #monitorActive = false;
   #monitorBaudRate = 115200;
@@ -148,6 +162,7 @@ export class DevicePortManager {
   #partialLine = "";
 
   readonly #boardListeners = new Set<(board: ConnectedBoardInfo | null) => void>();
+  readonly #connectingListeners = new Set<(connecting: boolean) => void>();
   readonly #monitorStateListeners = new Set<(active: boolean) => void>();
   readonly #monitorDataListeners = new Set<(text: string) => void>();
 
@@ -169,6 +184,10 @@ export class DevicePortManager {
     return this.#boardInfo;
   }
 
+  get isConnecting(): boolean {
+    return this.#connecting;
+  }
+
   get isMonitorActive(): boolean {
     return this.#monitorActive;
   }
@@ -187,6 +206,32 @@ export class DevicePortManager {
     return () => {
       this.#boardListeners.delete(listener);
     };
+  }
+
+  onConnectingChange(listener: (connecting: boolean) => void): () => void {
+    this.#connectingListeners.add(listener);
+    listener(this.#connecting);
+    return () => {
+      this.#connectingListeners.delete(listener);
+    };
+  }
+
+  #setConnecting(seq: number | null, connecting: boolean): void {
+    if (connecting) {
+      this.#connectingSeq = seq;
+      if (!this.#connecting) {
+        this.#connecting = true;
+        this.#emitConnecting();
+      }
+      return;
+    }
+    if (seq === null || this.#connectingSeq === seq) {
+      this.#connectingSeq = null;
+      if (this.#connecting) {
+        this.#connecting = false;
+        this.#emitConnecting();
+      }
+    }
   }
 
   onMonitorStateChange(listener: (active: boolean) => void): () => void {
@@ -226,7 +271,7 @@ export class DevicePortManager {
       });
 
       this.#unsubWanted = serial.onWanted((slot) => {
-        if (this.#attachedSlot !== null) return;
+        if (this.#attachedSlot !== null || this.#connecting) return;
         if (this.#pendingWantedPrompt) return;
         const handler = this.#onWantedRequest ?? (async () => {
           await this.requestAndConnectPort();
@@ -247,6 +292,16 @@ export class DevicePortManager {
     if (usb) {
       this.#unsubUsbChange = usb.onChange((state) => {
         if (
+          this.#pendingUsbAttach &&
+          this.#pendingUsbAttach.vm === vm &&
+          state.slot === this.#pendingUsbAttach.slot &&
+          !state.attached
+        ) {
+          this.#connectionSeq += 1;
+          this.#pendingUsbAttach = null;
+          return;
+        }
+        if (
           this.#attachedTransport === "webusb" &&
           this.#attachedSlot !== null &&
           state.slot === this.#attachedSlot &&
@@ -266,19 +321,34 @@ export class DevicePortManager {
       this.#attachBackendToKernel(this.#backendFactory(this.#connectedPort), this.#connectedPort.getInfo());
     } else if (this.#connectedUsbDevice) {
       const dev = this.#connectedUsbDevice;
+      const seq = ++this.#connectionSeq;
+      this.#setConnecting(seq, true);
       void this.#attachUsbBackendToKernel(
+        seq,
         this.#usbBackendFactory(dev),
         { usbVendorId: dev.vendorId, usbProductId: dev.productId },
         usbDeviceLabel(dev),
-      ).catch((err) => {
-        this.#onLog?.(
-          `[usb] Failed to reattach WebUSB device: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+      )
+        .catch((err) => {
+          this.#onLog?.(
+            `[usb] Failed to reattach WebUSB device: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        })
+        .finally(() => {
+          this.#setConnecting(seq, false);
+        });
     }
   }
 
   unbindKernel(): void {
+    this.#connectionSeq += 1;
+    this.#setConnecting(null, false);
+    const oldVm = this.#vm;
+    const pending = this.#pendingUsbAttach;
+    if (pending && pending.vm === oldVm) {
+      this.#pendingUsbAttach = null;
+      void oldVm?.usb?.detach(pending.slot).catch(() => undefined);
+    }
     this.#unsubWanted?.();
     this.#unsubWanted = null;
     this.#unsubChange?.();
@@ -286,9 +356,15 @@ export class DevicePortManager {
     this.#unsubUsbChange?.();
     this.#unsubUsbChange = null;
     this.#monitorProc = null;
+    this.#attachedSlot = null;
+    this.#attachedTransport = null;
     if (this.#monitorActive) {
       this.#monitorActive = false;
       this.#emitMonitorState();
+    }
+    if (this.#boardInfo !== null) {
+      this.#boardInfo = null;
+      this.#emitBoardChange();
     }
     this.#vm = null;
   }
@@ -303,16 +379,38 @@ export class DevicePortManager {
   }
 
   async attachWebSerialPort(port: WebSerialPort): Promise<ConnectedBoardInfo> {
-    await this.disconnectPort();
-    this.#connectedPort = port;
-    const info = port.getInfo();
-    return this.#attachBackendToKernel(this.#backendFactory(port), info);
+    const seq = ++this.#connectionSeq;
+    this.#setConnecting(seq, true);
+    try {
+      await this.#disconnectInternal();
+      if (this.#connectionSeq !== seq) {
+        throw new Error("Serial connection request was superseded.");
+      }
+      this.#connectedPort = port;
+      const info = port.getInfo();
+      return this.#attachBackendToKernel(this.#backendFactory(port), info);
+    } finally {
+      this.#setConnecting(seq, false);
+    }
   }
 
   attachCustomBackend(backend: SerialBackend, usbInfo: UsbPortInfo = {}): ConnectedBoardInfo {
-    if (this.#attachedTransport === "webusb" && this.#attachedSlot !== null && this.#vm?.usb) {
-      void this.#vm.usb.detach(this.#attachedSlot).catch(() => undefined);
+    this.#connectionSeq += 1;
+    this.#setConnecting(null, false);
+    const pending = this.#pendingUsbAttach;
+    if (pending) {
+      this.#pendingUsbAttach = null;
+      void pending.vm.usb?.detach(pending.slot).catch(() => undefined);
     }
+    if (this.#attachedSlot !== null) {
+      if (this.#attachedTransport === "webusb" && this.#vm?.usb) {
+        void this.#vm.usb.detach(this.#attachedSlot).catch(() => undefined);
+      } else if (this.#attachedTransport === "webserial" && this.#vm?.serial) {
+        void this.#vm.serial.detach(this.#attachedSlot).catch(() => undefined);
+      }
+    }
+    this.#attachedSlot = null;
+    this.#attachedTransport = null;
     this.#connectedPort = null;
     this.#connectedUsbDevice = null;
     return this.#attachBackendToKernel(backend, usbInfo);
@@ -328,17 +426,27 @@ export class DevicePortManager {
   }
 
   async attachWebUsbDevice(device: WebUsbDevice): Promise<ConnectedBoardInfo> {
-    await this.disconnectPort();
-    this.#connectedUsbDevice = device;
-    const usbInfo: UsbPortInfo = {
-      usbVendorId: device.vendorId,
-      usbProductId: device.productId,
-    };
-    return this.#attachUsbBackendToKernel(
-      this.#usbBackendFactory(device),
-      usbInfo,
-      usbDeviceLabel(device),
-    );
+    const seq = ++this.#connectionSeq;
+    this.#setConnecting(seq, true);
+    try {
+      await this.#disconnectInternal();
+      if (this.#connectionSeq !== seq) {
+        throw new Error("USB connection request was superseded.");
+      }
+      this.#connectedUsbDevice = device;
+      const usbInfo: UsbPortInfo = {
+        usbVendorId: device.vendorId,
+        usbProductId: device.productId,
+      };
+      return await this.#attachUsbBackendToKernel(
+        seq,
+        this.#usbBackendFactory(device),
+        usbInfo,
+        usbDeviceLabel(device),
+      );
+    } finally {
+      this.#setConnecting(seq, false);
+    }
   }
 
   async attachCustomUsbBackend(
@@ -346,14 +454,30 @@ export class DevicePortManager {
     usbInfo: UsbPortInfo = {},
     label?: string,
   ): Promise<ConnectedBoardInfo> {
-    await this.disconnectPort();
-    return this.#attachUsbBackendToKernel(backend, usbInfo, label ?? serialPortLabel(usbInfo));
+    const seq = ++this.#connectionSeq;
+    this.#setConnecting(seq, true);
+    try {
+      await this.#disconnectInternal();
+      if (this.#connectionSeq !== seq) {
+        throw new Error("USB connection request was superseded.");
+      }
+      return await this.#attachUsbBackendToKernel(
+        seq,
+        backend,
+        usbInfo,
+        label ?? serialPortLabel(usbInfo),
+      );
+    } finally {
+      this.#setConnecting(seq, false);
+    }
   }
 
   #attachBackendToKernel(backend: SerialBackend, usbInfo: UsbPortInfo): ConnectedBoardInfo {
     const label = serialPortLabel(usbInfo);
+    const connectionId = ++this.#connectionIdCounter;
     if (!this.#vm?.serial) {
       const board: ConnectedBoardInfo = {
+        connectionId,
         slot: 0,
         transport: "webserial",
         portPath: "/dev/ttyACM0",
@@ -367,6 +491,7 @@ export class DevicePortManager {
     }
     const slot = this.#vm.serial.attach(backend, 0);
     const board: ConnectedBoardInfo = {
+      connectionId,
       slot,
       transport: "webserial",
       portPath: `/dev/ttyACM${slot}`,
@@ -381,25 +506,78 @@ export class DevicePortManager {
     return board;
   }
 
-  async #listGuestUsbTtys(vm: KernelHandle): Promise<Map<string, string>> {
+  async #listGuestUsbTtys(vm: KernelHandle): Promise<Map<string, GuestUsbTtyEntry>> {
     const res = await vm.exec("bash", [
       "-lc",
-      'for d in /sys/class/tty/ttyUSB*; do [ -e "$d" ] || continue; drv=$(basename "$(readlink -f "$d/device/driver" 2>/dev/null || true)" 2>/dev/null || true); printf "%s\\t%s\\n" "$(basename "$d")" "$drv"; done',
+      'for d in /sys/class/tty/ttyUSB*; do [ -e "$d" ] || continue; drv=$(basename "$(readlink -f "$d/device/driver" 2>/dev/null || true)" 2>/dev/null || true); devpath=$(readlink -f "$d/device" 2>/dev/null || true); iface=""; vid=""; pid=""; cur="$devpath"; for _ in 1 2 3 4; do [ -n "$cur" ] && [ "$cur" != "/" ] || break; [ -z "$iface" ] && [ -r "$cur/bInterfaceNumber" ] && iface=$(cat "$cur/bInterfaceNumber" 2>/dev/null || true); [ -z "$vid" ] && [ -r "$cur/idVendor" ] && vid=$(cat "$cur/idVendor" 2>/dev/null || true); [ -z "$pid" ] && [ -r "$cur/idProduct" ] && pid=$(cat "$cur/idProduct" 2>/dev/null || true); cur=$(dirname "$cur"); done; printf "%s\\t%s\\t%s\\t%s\\t%s\\n" "$(basename "$d")" "$drv" "$vid" "$pid" "$iface"; done',
     ]);
-    const ttys = new Map<string, string>();
+    const ttys = new Map<string, GuestUsbTtyEntry>();
     if (res.exitCode !== 0) return ttys;
     for (const rawLine of res.stdout.split(/\r?\n/)) {
       const line = rawLine.trim();
       if (!line) continue;
-      const [name, driver = ""] = line.split("\t");
+      const [name, driver = "", vidRaw = "", pidRaw = "", ifaceRaw = ""] = line.split("\t");
       if (name && /^ttyUSB\d+$/.test(name)) {
-        ttys.set(name, driver);
+        ttys.set(name, {
+          name,
+          driver,
+          ...(vidRaw ? { vendorHex: vidRaw.toLowerCase() } : {}),
+          ...(pidRaw ? { productHex: pidRaw.toLowerCase() } : {}),
+          ...(ifaceRaw ? { interfaceNumber: ifaceRaw.toLowerCase() } : {}),
+        });
       }
     }
     return ttys;
   }
 
+  #selectBoundUsbTty(
+    candidates: readonly GuestUsbTtyEntry[],
+    usbInfo: UsbPortInfo,
+  ): GuestUsbTtyEntry | null {
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return candidates[0]!;
+
+    const expectedVid =
+      usbInfo.usbVendorId !== undefined
+        ? usbInfo.usbVendorId.toString(16).padStart(4, "0").toLowerCase()
+        : undefined;
+    const expectedPid =
+      usbInfo.usbProductId !== undefined
+        ? usbInfo.usbProductId.toString(16).padStart(4, "0").toLowerCase()
+        : undefined;
+
+    let pool = [...candidates];
+    if (expectedVid) {
+      const vidMatches = pool.filter(
+        (c) => c.vendorHex === expectedVid && (!expectedPid || !c.productHex || c.productHex === expectedPid),
+      );
+      if (vidMatches.length > 0) pool = vidMatches;
+    }
+
+    if (pool.length > 1) {
+      const summary = pool
+        .map((c) => `/dev/${c.name}${c.interfaceNumber ? ` (if${c.interfaceNumber})` : ""}`)
+        .join(", ");
+      this.#onLog?.(`[usb] Multiple serial interfaces bound: ${summary}`);
+
+      // FTDI dual/quad bridges (FT2232/FT4232) commonly reserve interface 00 for MPSSE/JTAG
+      // and interface 01+ for UART.
+      if (
+        usbInfo.usbVendorId === 0x0403 &&
+        (usbInfo.usbProductId === 0x6010 || usbInfo.usbProductId === 0x6011)
+      ) {
+        const uartIface =
+          pool.find((c) => c.interfaceNumber === "01") ??
+          pool.find((c) => c.interfaceNumber !== undefined && c.interfaceNumber !== "00");
+        if (uartIface) return uartIface;
+      }
+    }
+
+    return pool[0] ?? null;
+  }
+
   async #attachUsbBackendToKernel(
+    seq: number,
     backend: UsbBackend,
     usbInfo: UsbPortInfo,
     label: string,
@@ -409,73 +587,115 @@ export class DevicePortManager {
       throw new Error("Linux VM USB subsystem is not ready yet.");
     }
 
-    const beforeTtys = await this.#listGuestUsbTtys(vm);
-    let slot: number;
-    try {
-      slot = await vm.usb.attach(backend);
-    } catch (err) {
-      this.#connectedUsbDevice = null;
-      const msg = err instanceof Error ? err.message : String(err);
-      const errName = err instanceof Error ? err.name : "";
-      if (
-        errName === "SecurityError" ||
-        errName === "NetworkError" ||
-        /claim|busy|protected|access denied|unable to claim/i.test(msg)
-      ) {
-        throw new Error(
-          `Host OS already claimed this USB serial interface (${msg}). Use Web Serial instead, or detach the host driver to use Direct USB.`,
-        );
-      }
-      throw err;
-    }
+    let slot: number | null = null;
+    let committed = false;
 
-    const deadline = Date.now() + this.#ttyProbeTimeoutMs;
-    let boundTty: { name: string; driver: string } | null = null;
-    while (true) {
-      const afterTtys = await this.#listGuestUsbTtys(vm);
-      for (const [name, driver] of afterTtys.entries()) {
-        if (!beforeTtys.has(name)) {
-          boundTty = { name, driver };
-          break;
+    try {
+      const beforeTtys = await this.#listGuestUsbTtys(vm);
+      if (this.#connectionSeq !== seq || this.#vm !== vm) {
+        throw new Error("USB connection was canceled or superseded.");
+      }
+
+      try {
+        slot = await vm.usb.attach(backend);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const errName = err instanceof Error ? err.name : "";
+        if (
+          errName === "SecurityError" ||
+          errName === "NetworkError" ||
+          /claim|busy|protected|access denied|unable to claim/i.test(msg)
+        ) {
+          throw new Error(
+            `Host OS already claimed this USB serial interface (${msg}). Use Web Serial instead, or detach the host driver to use Direct USB.`,
+          );
+        }
+        throw err;
+      }
+
+      if (this.#connectionSeq !== seq || this.#vm !== vm) {
+        throw new Error("USB connection was canceled or superseded.");
+      }
+      this.#pendingUsbAttach = { seq, vm, slot };
+
+      const deadline = Date.now() + this.#ttyProbeTimeoutMs;
+      let boundTty: GuestUsbTtyEntry | null = null;
+      while (true) {
+        const afterTtys = await this.#listGuestUsbTtys(vm);
+        if (this.#connectionSeq !== seq || this.#vm !== vm) {
+          throw new Error("USB connection was canceled or superseded.");
+        }
+        const newTtys: GuestUsbTtyEntry[] = [];
+        for (const entry of afterTtys.values()) {
+          if (!beforeTtys.has(entry.name)) {
+            newTtys.push(entry);
+          }
+        }
+        boundTty = this.#selectBoundUsbTty(newTtys, usbInfo);
+        if (boundTty || Date.now() >= deadline) break;
+        await new Promise<void>((resolve) => setTimeout(resolve, this.#ttyProbeIntervalMs));
+        if (this.#connectionSeq !== seq || this.#vm !== vm) {
+          throw new Error("USB connection was canceled or superseded.");
         }
       }
-      if (boundTty || Date.now() >= deadline) break;
-      await new Promise<void>((resolve) => setTimeout(resolve, this.#ttyProbeIntervalMs));
-    }
 
-    if (!boundTty) {
-      await vm.usb.detach(slot).catch(() => undefined);
-      this.#connectedUsbDevice = null;
-      const bridge = identifyUsbBridge(usbInfo);
-      if (bridge?.kernelDriver === "cdc_acm") {
+      if (!boundTty) {
+        const bridge = identifyUsbBridge(usbInfo);
+        if (bridge?.kernelDriver === "cdc_acm") {
+          throw new Error(
+            `${bridge.chipName} uses native USB CDC-ACM / ch343, not a bundled USB-UART driver. Connect with Web Serial (/dev/ttyACM0) instead.`,
+          );
+        }
         throw new Error(
-          `${bridge.chipName} uses native USB CDC-ACM, not a USB-UART bridge. Connect with Web Serial (/dev/ttyACM0) instead.`,
+          `USB device attached to unkernel, but no /dev/ttyUSB* driver bound within ${this.#ttyProbeTimeoutMs}ms (built-in drivers: ch341, cp210x, ftdi_sio, pl2303). Try Web Serial if the host OS already exposes a serial port.`,
         );
       }
-      throw new Error(
-        `USB device attached to unkernel, but no /dev/ttyUSB* driver bound within ${this.#ttyProbeTimeoutMs}ms (built-in drivers: ch341, cp210x, ftdi_sio, pl2303). Try Web Serial if the host OS already exposes a serial port.`,
-      );
-    }
 
-    const bridge = identifyUsbBridge(usbInfo);
-    const driverName = boundTty.driver || bridge?.kernelDriver || "usbserial";
-    const board: ConnectedBoardInfo = {
-      slot,
-      transport: "webusb",
-      portPath: `/dev/${boundTty.name}`,
-      label,
-      usbInfo,
-      driverName,
-    };
-    this.#attachedSlot = slot;
-    this.#attachedTransport = "webusb";
-    this.#boardInfo = board;
-    this.#emitBoardChange();
-    return board;
+      if (this.#connectionSeq !== seq || this.#vm !== vm) {
+        throw new Error("USB connection was canceled or superseded.");
+      }
+
+      const bridge = identifyUsbBridge(usbInfo);
+      const driverName = boundTty.driver || bridge?.kernelDriver || "usbserial";
+      const connectionId = ++this.#connectionIdCounter;
+      const board: ConnectedBoardInfo = {
+        connectionId,
+        slot,
+        transport: "webusb",
+        portPath: `/dev/${boundTty.name}`,
+        label,
+        usbInfo,
+        driverName,
+      };
+      this.#pendingUsbAttach = null;
+      this.#attachedSlot = slot;
+      this.#attachedTransport = "webusb";
+      this.#boardInfo = board;
+      committed = true;
+      this.#emitBoardChange();
+      return board;
+    } finally {
+      if (this.#pendingUsbAttach?.seq === seq) {
+        this.#pendingUsbAttach = null;
+      }
+      if (!committed) {
+        if (slot !== null) {
+          await vm.usb.detach(slot).catch(() => undefined);
+        }
+        if (this.#connectionSeq === seq) {
+          this.#connectedUsbDevice = null;
+        }
+      }
+    }
   }
 
-  async disconnectPort(): Promise<void> {
+  async #disconnectInternal(): Promise<void> {
     await this.stopMonitor();
+    const pending = this.#pendingUsbAttach;
+    if (pending) {
+      this.#pendingUsbAttach = null;
+      await pending.vm.usb?.detach(pending.slot).catch(() => undefined);
+    }
     if (this.#attachedSlot !== null) {
       if (this.#attachedTransport === "webusb" && this.#vm?.usb) {
         await this.#vm.usb.detach(this.#attachedSlot).catch(() => undefined);
@@ -487,8 +707,16 @@ export class DevicePortManager {
     this.#attachedTransport = null;
     this.#connectedPort = null;
     this.#connectedUsbDevice = null;
-    this.#boardInfo = null;
-    this.#emitBoardChange();
+    if (this.#boardInfo !== null) {
+      this.#boardInfo = null;
+      this.#emitBoardChange();
+    }
+  }
+
+  async disconnectPort(): Promise<void> {
+    this.#connectionSeq += 1;
+    this.#setConnecting(null, false);
+    await this.#disconnectInternal();
   }
 
   async startMonitor(baudRate = this.#monitorBaudRate): Promise<void> {
@@ -503,11 +731,13 @@ export class DevicePortManager {
       await this.stopMonitor();
     }
 
-    this.#monitorBaudRate = baudRate;
-    const dev = this.#boardInfo.portPath;
+    const safeBaud =
+      Number.isFinite(baudRate) && baudRate > 0 ? Math.floor(baudRate) : this.#monitorBaudRate;
+    this.#monitorBaudRate = safeBaud;
+    const quotedDev = `'${this.#boardInfo.portPath.replace(/'/g, "'\\''")}'`;
     const proc = await this.#vm.spawn(
       "bash",
-      ["-lc", `stty -F ${dev} ${baudRate} raw -echo -hupcl && exec cat ${dev}`],
+      ["-lc", `stty -F ${quotedDev} ${safeBaud} raw -echo -hupcl && exec cat ${quotedDev}`],
       { pty: false },
     );
 
@@ -593,14 +823,29 @@ export class DevicePortManager {
     if (!this.#vm || !this.#boardInfo) {
       throw new Error("No board connected.");
     }
-    const dev = this.#boardInfo.portPath;
-    await this.#vm.exec("sh", ["-c", `cat > ${dev}`], { input: text });
+    const quotedDev = `'${this.#boardInfo.portPath.replace(/'/g, "'\\''")}'`;
+    await this.#vm.exec("sh", ["-c", `cat > ${quotedDev}`], { input: text });
   }
 
-  async withExclusivePort<T>(fn: (portPath: string) => Promise<T>): Promise<T> {
+  async withExclusivePort<T>(
+    fn: (portPath: string) => Promise<T>,
+    options?: { expectedConnectionId?: number },
+  ): Promise<T> {
+    const board = this.#boardInfo;
+    if (!board) {
+      throw new Error("No board connected on USB or Web Serial.");
+    }
+    if (
+      options?.expectedConnectionId !== undefined &&
+      board.connectionId !== options.expectedConnectionId
+    ) {
+      throw new Error("Connected board changed before port access could begin.");
+    }
+
+    const capturedConnectionId = board.connectionId;
     const wasMonitoring = this.#monitorActive;
     const savedBaud = this.#monitorBaudRate;
-    const portPath = this.#boardInfo?.portPath ?? "/dev/ttyACM0";
+    const portPath = board.portPath;
 
     if (wasMonitoring) {
       await this.stopMonitor();
@@ -609,7 +854,12 @@ export class DevicePortManager {
     try {
       return await fn(portPath);
     } finally {
-      if (wasMonitoring && this.#boardInfo && this.#vm) {
+      if (
+        wasMonitoring &&
+        this.#vm &&
+        this.#boardInfo &&
+        this.#boardInfo.connectionId === capturedConnectionId
+      ) {
         await this.startMonitor(savedBaud).catch((err) => {
           this.#onLog?.(
             `[serial] Failed to resume monitor: ${err instanceof Error ? err.message : String(err)}`,
@@ -622,6 +872,12 @@ export class DevicePortManager {
   #emitBoardChange(): void {
     for (const listener of this.#boardListeners) {
       listener(this.#boardInfo);
+    }
+  }
+
+  #emitConnecting(): void {
+    for (const listener of this.#connectingListeners) {
+      listener(this.#connecting);
     }
   }
 

@@ -11,7 +11,11 @@ export type PlatformIODiagnosticCode =
   | "approximate-board"
   | "external-lib-deps"
   | "missing-env"
-  | "invalid-config";
+  | "invalid-config"
+  | "missing-extends"
+  | "unresolved-interpolation"
+  | "unsupported-option"
+  | "invalid-lib-path";
 
 export interface PlatformIODiagnostic {
   severity: PlatformIODiagnosticSeverity;
@@ -25,6 +29,13 @@ export interface PlatformIOGlobalConfig {
   srcDir: string;
   includeDir: string;
   libDir: string;
+  libdepsDir: string;
+}
+
+export interface PlatformIOLocalLibDep {
+  path: string;
+  alias?: string;
+  raw: string;
 }
 
 export interface PlatformIOEnvironment {
@@ -35,9 +46,13 @@ export interface PlatformIOEnvironment {
   monitorSpeed?: number;
   uploadSpeed?: number;
   buildFlags: string[];
+  buildSrcFilter: string[];
   libDeps: string[];
+  localLibDeps: PlatformIOLocalLibDep[];
   libExtraDirs: string[];
+  libIgnore: string[];
   rawOptions: Record<string, string>;
+  envDiagnostics: PlatformIODiagnostic[];
 }
 
 export interface PlatformIOProject {
@@ -565,7 +580,24 @@ const FQBN_LABELS = new Map<string, string>(
 );
 
 const PRUNED_ESP32_SOC_RE =
-  /(?:^|[-_])(?:esp32[-_]?(?:s2|c6|c5|h2|p4|c2|s31)|s2[-_]?mini|feathers2|tinys2|tinyc6)(?:$|[-_])/i;
+  /(?:^|[-_])(?:esp32[-_]?(?:s2|c6|c5|h2|p4|c2|s31)|s2[-_]?(?:mini|pico)|(?:feathers2|tinys2|tinyc6|lolin[-_]?s2|feather[-_]?s2|qtpy[-_]?s2))(?:$|[-_])/i;
+
+const BUILD_AFFECTING_INI_OPTIONS = new Set([
+  "platform",
+  "board",
+  "framework",
+  "build_flags",
+  "build_src_filter",
+  "src_filter",
+  "lib_deps",
+  "lib_extra_dirs",
+  "lib_ignore",
+  "src_dir",
+  "include_dir",
+  "lib_dir",
+  "libdeps_dir",
+  "upload_speed",
+]);
 
 const AVR_BUILTIN_LIBS = new Set(["eeprom", "hid", "spi", "softwareserial", "wire"]);
 
@@ -726,8 +758,17 @@ function normalizeRelativeProjectDir(
   if (trimmed.length === 0) return fallback;
   if (trimmed === ".") return ".";
 
-  let normalized = trimmed.replace(/\\/g, "/");
-  normalized = normalized.replace(/^(?:\.\/)+/, "").replace(/^\/+|\/+$/g, "");
+  const slashNormalized = trimmed.replace(/\\/g, "/");
+  if (slashNormalized.startsWith("/") || /^[A-Za-z]:/.test(slashNormalized)) {
+    diagnostics.push({
+      severity: "warning",
+      code: "invalid-config",
+      message: `Invalid [platformio] ${fieldName} "${trimmed}" (must be a relative path inside the workspace); using "${fallback}".`,
+    });
+    return fallback;
+  }
+
+  const normalized = slashNormalized.replace(/^(?:\.\/)+/, "").replace(/\/+$/g, "");
   const segments = normalized.split("/").filter(Boolean);
   if (normalized.length === 0 || segments.some((seg) => seg === "..")) {
     diagnostics.push({
@@ -738,6 +779,134 @@ function normalizeRelativeProjectDir(
     return fallback;
   }
   return segments.join("/");
+}
+
+export function resolveWorkspaceContainedPath(projectDir: string, rawPath: string): string | null {
+  const cleaned = rawPath.trim().replace(/\\/g, "/");
+  if (!cleaned || /^[A-Za-z]:/.test(cleaned) || cleaned === "~" || cleaned.startsWith("~/")) {
+    return null;
+  }
+
+  let candidate: string;
+  if (cleaned === "/workspace") {
+    candidate = "/";
+  } else if (cleaned.startsWith("/workspace/")) {
+    candidate = cleaned.slice("/workspace".length);
+  } else if (cleaned.startsWith("/")) {
+    return null;
+  } else {
+    const normProject = projectDir.startsWith("/") ? projectDir : `/${projectDir}`;
+    candidate = normProject === "/" ? `/${cleaned}` : `${normProject}/${cleaned}`;
+  }
+
+  const out: string[] = [];
+  for (const seg of candidate.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length === 0) return null;
+      out.pop();
+    } else {
+      out.push(seg);
+    }
+  }
+  return `/${out.join("/")}`;
+}
+
+function toProjectRelativePath(projectDir: string, workspacePath: string): string {
+  const normProject = projectDir === "/" ? "/" : projectDir.replace(/\/+$/, "");
+  const fromParts = normProject === "/" ? [] : normProject.slice(1).split("/");
+  const toParts = workspacePath === "/" ? [] : workspacePath.slice(1).split("/");
+
+  let common = 0;
+  while (
+    common < fromParts.length &&
+    common < toParts.length &&
+    fromParts[common] === toParts[common]
+  ) {
+    common += 1;
+  }
+
+  const up = Array.from({ length: fromParts.length - common }, () => "..");
+  const down = toParts.slice(common);
+  const combined = [...up, ...down];
+  return combined.length > 0 ? combined.join("/") : ".";
+}
+
+function splitLibDepAlias(rawSpec: string): { alias?: string; target: string } {
+  const trimmed = rawSpec.trim();
+  const eqIdx = trimmed.indexOf("=");
+  if (eqIdx > 0) {
+    const lhs = trimmed.slice(0, eqIdx).trim();
+    if (lhs.length > 0 && !/[\s/@><!~^]/.test(lhs)) {
+      return { alias: lhs, target: trimmed.slice(eqIdx + 1).trim() };
+    }
+  }
+  return { target: trimmed };
+}
+
+function parseLocalLibDepSpec(rawSpec: string): { alias?: string; targetPath: string } | null {
+  const { alias, target } = splitLibDepAlias(rawSpec);
+  const uriMatch = /^(?:file:\/\/|symlink:\/\/|symlink:)(.+)$/i.exec(target);
+  if (uriMatch?.[1]) {
+    return { alias, targetPath: uriMatch[1].trim() };
+  }
+  if (/^(?:\.\.?[/\\]|\/workspace(?:[/\\]|$))/.test(target)) {
+    return { alias, targetPath: target };
+  }
+  return null;
+}
+
+function parseBuildSrcFilter(
+  raw: string | undefined,
+  envName: string,
+  diagnostics: PlatformIODiagnostic[],
+): string[] {
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+
+  const filters: string[] = [];
+  let i = 0;
+  let invalid = false;
+
+  while (i < trimmed.length) {
+    while (i < trimmed.length && /[\s,]/.test(trimmed[i]!)) {
+      i += 1;
+    }
+    if (i >= trimmed.length) break;
+
+    const rest = trimmed.slice(i);
+    const match = /^([+-]<[^<>]+>)(?=$|[\s,])/.exec(rest);
+    if (!match?.[1]) {
+      invalid = true;
+      break;
+    }
+    filters.push(match[1]);
+    i += match[1].length;
+  }
+
+  if (invalid) {
+    diagnostics.push({
+      severity: "error",
+      code: "unsupported-option",
+      envName,
+      message: `[env:${envName}] has invalid build_src_filter "${trimmed}" (expected +<pattern> or -<pattern> tokens).`,
+    });
+    return [];
+  }
+
+  return filters;
+}
+
+function measureLineIndent(rawLine: string): number {
+  let indent = 0;
+  for (let i = 0; i < rawLine.length; i += 1) {
+    const ch = rawLine[i]!;
+    if (ch === " ") indent += 1;
+    else if (ch === "\t") indent += 4;
+    else break;
+  }
+  return indent;
 }
 
 export function tokenizeBuildFlags(raw: string): string[] {
@@ -826,6 +995,7 @@ export function parsePlatformIOIni(
   const sectionOrder: string[] = [];
   let currentSection: string | null = null;
   let currentKey: string | null = null;
+  let currentKeyIndent: number | null = null;
 
   for (const rawLine of cleanedText.split(/\r?\n/)) {
     const trimmedRaw = rawLine.trim();
@@ -841,6 +1011,7 @@ export function parsePlatformIOIni(
       const sectionName = sectionMatch[1].trim();
       currentSection = sectionName;
       currentKey = null;
+      currentKeyIndent = null;
       if (!rawSections.has(sectionName)) {
         rawSections.set(sectionName, {});
         sectionOrder.push(sectionName);
@@ -851,8 +1022,8 @@ export function parsePlatformIOIni(
     if (!currentSection) continue;
     const sectionObj = rawSections.get(currentSection)!;
 
-    const isIndented = line[0] === " " || line[0] === "\t";
-    if (isIndented && currentKey !== null) {
+    const lineIndent = measureLineIndent(line);
+    if (currentKey !== null && currentKeyIndent !== null && lineIndent > currentKeyIndent) {
       const existing = sectionObj[currentKey] ?? "";
       sectionObj[currentKey] = existing.length > 0 ? `${existing}\n${trimmed}` : trimmed;
       continue;
@@ -867,6 +1038,7 @@ export function parsePlatformIOIni(
       if (key.length > 0) {
         sectionObj[key] = val;
         currentKey = key;
+        currentKeyIndent = lineIndent;
       }
     }
   }
@@ -883,37 +1055,53 @@ export function parsePlatformIOIni(
     return sectionLookup.get(name.toLowerCase()) ?? null;
   };
 
-  const resolvedCache = new Map<string, Record<string, string>>();
-  const resolveSectionOptions = (
+  interface ResolvedSectionData {
+    options: Record<string, string>;
+    extendsErrors: string[];
+  }
+
+  const resolvedCache = new Map<string, ResolvedSectionData>();
+  const resolveSectionData = (
     sectionName: string,
     visiting = new Set<string>(),
-  ): Record<string, string> => {
+  ): ResolvedSectionData => {
     const canonical = findSectionName(sectionName);
-    if (!canonical) return {};
+    if (!canonical) return { options: {}, extendsErrors: [] };
     const cached = resolvedCache.get(canonical);
     if (cached) return cached;
-    if (visiting.has(canonical)) return {};
+    if (visiting.has(canonical)) return { options: {}, extendsErrors: [] };
 
     const nextVisiting = new Set(visiting);
     nextVisiting.add(canonical);
 
     const own = rawSections.get(canonical) ?? {};
     const merged: Record<string, string> = {};
+    const extendsErrors: string[] = [];
 
     const isEnvSection = canonical.toLowerCase().startsWith("env:");
     if (isEnvSection) {
       const baseEnvSection = findSectionName("env");
       if (baseEnvSection && baseEnvSection !== canonical) {
-        Object.assign(merged, resolveSectionOptions(baseEnvSection, nextVisiting));
+        const baseData = resolveSectionData(baseEnvSection, nextVisiting);
+        Object.assign(merged, baseData.options);
+        extendsErrors.push(...baseData.extendsErrors);
       }
     }
 
     if (own.extends) {
       for (const parentRef of splitListValue(own.extends, true)) {
         const parentSection = findSectionName(parentRef);
-        if (parentSection && parentSection !== canonical) {
-          Object.assign(merged, resolveSectionOptions(parentSection, nextVisiting));
+        if (!parentSection) {
+          extendsErrors.push(`[${canonical}] extends missing section "${parentRef}".`);
+          continue;
         }
+        if (parentSection === canonical || nextVisiting.has(parentSection)) {
+          extendsErrors.push(`[${canonical}] has cyclic extends reference to "${parentRef}".`);
+          continue;
+        }
+        const parentData = resolveSectionData(parentSection, nextVisiting);
+        Object.assign(merged, parentData.options);
+        extendsErrors.push(...parentData.extendsErrors);
       }
     }
 
@@ -922,17 +1110,34 @@ export function parsePlatformIOIni(
       merged[k] = v;
     }
 
-    resolvedCache.set(canonical, merged);
-    return merged;
+    const result: ResolvedSectionData = { options: merged, extendsErrors };
+    resolvedCache.set(canonical, result);
+    return result;
+  };
+
+  const pushDiagnosticUnique = (
+    out: PlatformIODiagnostic[],
+    seen: Set<string>,
+    diag: PlatformIODiagnostic,
+  ) => {
+    const key = `${diag.envName ?? ""}:${diag.code}:${diag.severity}:${diag.message}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(diag);
   };
 
   const interpolateOption = (
     sectionName: string,
     optionKey: string,
+    rootSection: string,
+    rootOption: string,
+    diagsOut: PlatformIODiagnostic[],
+    diagSeen: Set<string>,
+    envName?: string,
     visited = new Set<string>(),
     depth = 0,
   ): string | undefined => {
-    const resolved = resolveSectionOptions(sectionName);
+    const resolved = resolveSectionData(sectionName).options;
     const raw = resolved[optionKey];
     if (raw === undefined) return undefined;
     if (depth >= 16) return raw;
@@ -942,25 +1147,72 @@ export function parsePlatformIOIni(
 
     const nextVisited = new Set(visited);
     nextVisited.add(visitKey);
-    return interpolateString(raw, sectionName, nextVisited, depth + 1);
+    return interpolateString(
+      raw,
+      sectionName,
+      rootSection,
+      rootOption,
+      diagsOut,
+      diagSeen,
+      envName,
+      nextVisited,
+      depth + 1,
+    );
   };
 
   const interpolateString = (
     raw: string,
     currentSection: string,
-    visited: Set<string>,
-    depth: number,
+    rootSection: string,
+    rootOption: string,
+    diagsOut: PlatformIODiagnostic[],
+    diagSeen: Set<string>,
+    envName?: string,
+    visited: Set<string> = new Set(),
+    depth = 0,
   ): string => {
-    if (depth >= 16 || !raw.includes("${")) return raw;
+    const severity: PlatformIODiagnosticSeverity = BUILD_AFFECTING_INI_OPTIONS.has(
+      rootOption.toLowerCase(),
+    )
+      ? "error"
+      : "warning";
+
+    if (depth >= 16) {
+      pushDiagnosticUnique(diagsOut, diagSeen, {
+        severity,
+        code: "unresolved-interpolation",
+        ...(envName ? { envName } : {}),
+        message: `[${rootSection}] option "${rootOption}" exceeded interpolation depth limit.`,
+      });
+      return raw;
+    }
+    if (!raw.includes("${")) return raw;
+
+    const recordUnresolved = (ref: string, detail?: string) => {
+      pushDiagnosticUnique(diagsOut, diagSeen, {
+        severity,
+        code: "unresolved-interpolation",
+        ...(envName ? { envName } : {}),
+        message: `[${rootSection}] option "${rootOption}" references unresolved ${ref}${detail ? ` (${detail})` : ""}.`,
+      });
+    };
+
     return raw.replace(/\$\{([^}]+)\}/g, (fullMatch, expr: string) => {
       const dotIdx = expr.indexOf(".");
-      if (dotIdx <= 0 || dotIdx >= expr.length - 1) return fullMatch;
+      if (dotIdx <= 0 || dotIdx >= expr.length - 1) {
+        recordUnresolved(fullMatch, "expected ${section.option}");
+        return fullMatch;
+      }
 
       const targetSectionRaw = expr.slice(0, dotIdx).trim();
       const targetOption = expr.slice(dotIdx + 1).trim().toLowerCase();
-      if (!targetSectionRaw || !targetOption) return fullMatch;
+      if (!targetSectionRaw || !targetOption) {
+        recordUnresolved(fullMatch, "expected ${section.option}");
+        return fullMatch;
+      }
 
       if (targetSectionRaw.toLowerCase() === "sysenv") {
+        recordUnresolved(fullMatch, "environment variables are unavailable in offline browser builds");
         return "";
       }
 
@@ -968,21 +1220,62 @@ export function parsePlatformIOIni(
         targetSectionRaw.toLowerCase() === "this"
           ? currentSection
           : findSectionName(targetSectionRaw);
-      if (!targetSection) return fullMatch;
+      if (!targetSection) {
+        recordUnresolved(fullMatch, `section "${targetSectionRaw}" not found`);
+        return fullMatch;
+      }
 
       const targetVisitKey = `${targetSection.toLowerCase()}.${targetOption}`;
-      if (visited.has(targetVisitKey)) return fullMatch;
+      if (visited.has(targetVisitKey)) {
+        recordUnresolved(fullMatch, "cyclic reference");
+        return fullMatch;
+      }
 
-      const resolved = interpolateOption(targetSection, targetOption, visited, depth);
-      return resolved !== undefined ? resolved : fullMatch;
+      const resolved = interpolateOption(
+        targetSection,
+        targetOption,
+        rootSection,
+        rootOption,
+        diagsOut,
+        diagSeen,
+        envName,
+        visited,
+        depth,
+      );
+      if (resolved === undefined) {
+        recordUnresolved(fullMatch, `option "${targetOption}" not found in [${targetSection}]`);
+        return fullMatch;
+      }
+      return resolved;
     });
   };
 
-  const resolveAllInterpolated = (sectionName: string): Record<string, string> => {
-    const resolved = resolveSectionOptions(sectionName);
+  const resolveAllInterpolated = (
+    sectionName: string,
+    diagsOut: PlatformIODiagnostic[],
+    diagSeen: Set<string>,
+    envName?: string,
+  ): Record<string, string> => {
+    const data = resolveSectionData(sectionName);
+    for (const msg of data.extendsErrors) {
+      pushDiagnosticUnique(diagsOut, diagSeen, {
+        severity: "error",
+        code: "missing-extends",
+        ...(envName ? { envName } : {}),
+        message: msg,
+      });
+    }
     const out: Record<string, string> = {};
-    for (const key of Object.keys(resolved)) {
-      const val = interpolateOption(sectionName, key);
+    for (const key of Object.keys(data.options)) {
+      const val = interpolateOption(
+        sectionName,
+        key,
+        sectionName,
+        key,
+        diagsOut,
+        diagSeen,
+        envName,
+      );
       if (val !== undefined) {
         out[key] = val;
       }
@@ -991,9 +1284,12 @@ export function parsePlatformIOIni(
   };
 
   const parseDiagnostics: PlatformIODiagnostic[] = [];
+  const parseDiagSeen = new Set<string>();
 
   const pioSectionName = findSectionName("platformio");
-  const pioOptions = pioSectionName ? resolveAllInterpolated(pioSectionName) : {};
+  const pioOptions = pioSectionName
+    ? resolveAllInterpolated(pioSectionName, parseDiagnostics, parseDiagSeen)
+    : {};
   const defaultEnvs = splitListValue(pioOptions.default_envs, true);
   const srcDir = normalizeRelativeProjectDir(
     pioOptions.src_dir,
@@ -1013,6 +1309,12 @@ export function parsePlatformIOIni(
     "lib_dir",
     parseDiagnostics,
   );
+  const libdepsDir = normalizeRelativeProjectDir(
+    pioOptions.libdeps_dir,
+    ".pio/libdeps",
+    "libdeps_dir",
+    parseDiagnostics,
+  );
 
   const environments: PlatformIOEnvironment[] = [];
   for (const sectionName of sectionOrder) {
@@ -1020,17 +1322,61 @@ export function parsePlatformIOIni(
     const envName = sectionName.slice(4).trim();
     if (!envName) continue;
 
-    const opts = resolveAllInterpolated(sectionName);
+    const envDiagnostics: PlatformIODiagnostic[] = [];
+    const envDiagSeen = new Set<string>();
+    const opts = resolveAllInterpolated(sectionName, envDiagnostics, envDiagSeen, envName);
     const frameworks = (opts.framework ?? "")
       .split(/[\s,]+/)
       .map((item) => item.trim().toLowerCase())
       .filter(Boolean);
 
     const buildFlags = opts.build_flags ? tokenizeBuildFlags(opts.build_flags) : [];
+    const buildSrcFilter = parseBuildSrcFilter(
+      opts.build_src_filter ?? opts.src_filter,
+      envName,
+      envDiagnostics,
+    );
+
     const libDeps = splitListValue(opts.lib_deps, true);
-    const libExtraDirs = splitListValue(opts.lib_extra_dirs, true)
-      .map((dir) => dir.replace(/\\/g, "/").replace(/\/+$/, ""))
-      .filter(Boolean);
+    const localLibDeps: PlatformIOLocalLibDep[] = [];
+    for (const dep of libDeps) {
+      const localSpec = parseLocalLibDepSpec(dep);
+      if (!localSpec) continue;
+      const contained = resolveWorkspaceContainedPath(projectDir, localSpec.targetPath);
+      if (!contained) {
+        envDiagnostics.push({
+          severity: "error",
+          code: "invalid-lib-path",
+          envName,
+          message: `[env:${envName}] local lib_deps entry "${dep}" resolves outside the workspace.`,
+        });
+        continue;
+      }
+      localLibDeps.push({
+        path: toProjectRelativePath(projectDir, contained),
+        ...(localSpec.alias ? { alias: localSpec.alias } : {}),
+        raw: dep,
+      });
+    }
+
+    const libExtraDirs: string[] = [];
+    for (const rawDir of splitListValue(opts.lib_extra_dirs, true)) {
+      const cleaned = rawDir.replace(/\\/g, "/").replace(/\/+$/, "");
+      if (!cleaned) continue;
+      const contained = resolveWorkspaceContainedPath(projectDir, cleaned);
+      if (!contained) {
+        envDiagnostics.push({
+          severity: "error",
+          code: "invalid-lib-path",
+          envName,
+          message: `[env:${envName}] lib_extra_dirs entry "${rawDir}" must resolve inside the workspace.`,
+        });
+        continue;
+      }
+      libExtraDirs.push(toProjectRelativePath(projectDir, contained));
+    }
+
+    const libIgnore = splitListValue(opts.lib_ignore, true);
 
     environments.push({
       name: envName,
@@ -1040,9 +1386,13 @@ export function parsePlatformIOIni(
       monitorSpeed: parsePositiveInt(opts.monitor_speed),
       uploadSpeed: parsePositiveInt(opts.upload_speed),
       buildFlags,
+      buildSrcFilter,
       libDeps,
+      localLibDeps,
       libExtraDirs,
+      libIgnore,
       rawOptions: opts,
+      envDiagnostics,
     });
   }
 
@@ -1074,6 +1424,7 @@ export function parsePlatformIOIni(
       srcDir,
       includeDir,
       libDir,
+      libdepsDir,
     },
     environments,
     defaultEnvName,
@@ -1158,21 +1509,43 @@ export function mapPlatformIOBoardToFqbn(
   const looksEsp32 =
     platformFamily === "esp32" || (normalizedBoard !== undefined && normalizedBoard.includes("esp32"));
   if (looksEsp32) {
-    const fqbn = normalizedBoard?.includes("s3")
-      ? "esp32:esp32:esp32s3"
-      : normalizedBoard?.includes("c3")
-        ? "esp32:esp32:esp32c3"
-        : "esp32:esp32:esp32";
-    const label = formatBoardLabel(fqbn);
+    let fqbn: string | null = null;
+    if (!normalizedBoard) {
+      fqbn = "esp32:esp32:esp32";
+    } else if (/(?:^|[-_])esp32[-_]?s3(?:$|[-_])/.test(normalizedBoard)) {
+      fqbn = "esp32:esp32:esp32s3";
+    } else if (/(?:^|[-_])esp32[-_]?c3(?:$|[-_])/.test(normalizedBoard)) {
+      fqbn = "esp32:esp32:esp32c3";
+    } else if (
+      /(?:^|[-_])esp32(?:$|[-_])/.test(normalizedBoard) &&
+      !/(?:^|[-_])(?:s2|c2|c5|c6|h2|p4|s31)(?:$|[-_])/.test(normalizedBoard) &&
+      !/esp32(?:s2|c2|c5|c6|h2|p4|s31)/.test(normalizedBoard)
+    ) {
+      fqbn = "esp32:esp32:esp32";
+    }
+
+    if (fqbn === null && board) {
+      return {
+        fqbn: null,
+        label: board.trim(),
+        family: "esp32",
+        exact: false,
+        isPreset: false,
+        reason: `Unknown ESP32 board "${board}" does not identify a bundled SoC (esp32, esp32s3, esp32c3). Select a Target Board override if compatible.`,
+      };
+    }
+
+    const resolvedFqbn = fqbn ?? "esp32:esp32:esp32";
+    const label = formatBoardLabel(resolvedFqbn);
     return {
-      fqbn,
+      fqbn: resolvedFqbn,
       label,
       family: "esp32",
       exact: false,
-      isPreset: PRESET_FQBN_SET.has(fqbn),
+      isPreset: PRESET_FQBN_SET.has(resolvedFqbn),
       reason: board
-        ? `PlatformIO board "${board}" is not explicitly mapped; falling back to "${label}" (${fqbn}).`
-        : `No board specified for espressif32; defaulting to "${label}" (${fqbn}).`,
+        ? `PlatformIO board "${board}" is not explicitly mapped; falling back to "${label}" (${resolvedFqbn}).`
+        : `No board specified for espressif32; defaulting to "${label}" (${resolvedFqbn}).`,
     };
   }
 
@@ -1212,17 +1585,19 @@ export function mapPlatformIOBoardToFqbn(
   };
 }
 
-function extractLibDepCandidateNames(spec: string): { isLocal: boolean; names: string[] } {
-  const trimmed = spec.trim();
-  const eqIdx = trimmed.indexOf("=");
-  const alias =
-    eqIdx > 0 && !trimmed.slice(0, eqIdx).includes(" ") && !trimmed.slice(0, eqIdx).includes("/")
-      ? trimmed.slice(0, eqIdx).trim()
-      : null;
-  const target = alias ? trimmed.slice(eqIdx + 1).trim() : trimmed;
+export function extractLibDepCandidateNames(spec: string): { isLocal: boolean; names: string[] } {
+  const { alias, target } = splitLibDepAlias(spec);
 
-  if (/^(?:file|symlink):\/\//i.test(target)) {
-    return { isLocal: true, names: [] };
+  const localUriMatch = /^(?:file:\/\/|symlink:\/\/|symlink:)(.+)$/i.exec(target);
+  if (localUriMatch || /^(?:\.\.?[/\\]|\/workspace(?:[/\\]|$))/.test(target)) {
+    const names = new Set<string>();
+    if (alias) names.add(alias.toLowerCase());
+    const rawPath = (localUriMatch?.[1] ?? target).trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    const base = rawPath.split("/").pop();
+    if (base && base !== "." && base !== "..") {
+      names.add(base.toLowerCase());
+    }
+    return { isLocal: true, names: [...names] };
   }
 
   const names = new Set<string>();
@@ -1243,7 +1618,7 @@ function extractLibDepCandidateNames(spec: string): { isLocal: boolean; names: s
   return { isLocal: false, names: [...names] };
 }
 
-function isBuiltinLibraryName(name: string, family: "avr" | "esp32" | null): boolean {
+export function isBuiltinLibraryName(name: string, family: "avr" | "esp32" | null): boolean {
   const lower = name.toLowerCase();
   if (family === "avr") return AVR_BUILTIN_LIBS.has(lower);
   if (family === "esp32") return ESP32_BUILTIN_LIBS.has(lower);
@@ -1252,9 +1627,12 @@ function isBuiltinLibraryName(name: string, family: "avr" | "esp32" | null): boo
 
 export function analyzePlatformIOEnvironment(
   env: PlatformIOEnvironment,
-  options?: { localLibraryNames?: Iterable<string> },
+  options?: {
+    localLibraryNames?: Iterable<string>;
+    installedLibdepNames?: Iterable<string>;
+  },
 ): PlatformIOEnvAnalysis {
-  const diagnostics: PlatformIODiagnostic[] = [];
+  const diagnostics: PlatformIODiagnostic[] = [...(env.envDiagnostics ?? [])];
   const boardMapping = mapPlatformIOBoardToFqbn(env.board, env.platform);
 
   let isArduinoFramework = true;
@@ -1299,6 +1677,18 @@ export function analyzePlatformIOEnvironment(
       localNames.add(name.toLowerCase());
     }
   }
+  if (options?.installedLibdepNames) {
+    for (const name of options.installedLibdepNames) {
+      localNames.add(name.toLowerCase());
+    }
+  }
+  for (const localDep of env.localLibDeps ?? []) {
+    if (localDep.alias) localNames.add(localDep.alias.toLowerCase());
+    const base = localDep.path.split("/").pop();
+    if (base && base !== "." && base !== "..") {
+      localNames.add(base.toLowerCase());
+    }
+  }
 
   const externalLibDeps: string[] = [];
   for (const dep of env.libDeps) {
@@ -1315,18 +1705,20 @@ export function analyzePlatformIOEnvironment(
 
   if (externalLibDeps.length > 0) {
     diagnostics.push({
-      severity: "warning",
+      severity: "info",
       code: "external-lib-deps",
       envName: env.name,
-      message: `Offline mode cannot download external lib_deps (${externalLibDeps.join(", ")}). Vendor libraries under lib/ or use built-in core libraries.`,
+      message: `Will resolve lib_deps (${externalLibDeps.join(", ")}) automatically on build (or vendor under lib/).`,
     });
   }
+
+  const hasFatalError = diagnostics.some((diag) => diag.severity === "error");
 
   return {
     env,
     boardMapping,
     isArduinoFramework,
-    canCompileOffline: isArduinoFramework && boardMapping.fqbn !== null,
+    canCompileOffline: isArduinoFramework && boardMapping.fqbn !== null && !hasFatalError,
     externalLibDeps,
     diagnostics,
   };
@@ -1435,40 +1827,13 @@ function flattenWorkspaceFilePaths(entries: readonly WorkspaceEntry[]): string[]
   return out;
 }
 
-function resolveWorkspaceRelativeDir(projectDir: string, relOrAbs: string): string | null {
-  const cleaned = relOrAbs.trim().replace(/\\/g, "/");
-  if (!cleaned) return null;
-  let joined: string;
-  if (cleaned.startsWith("/workspace/")) {
-    joined = cleaned.slice("/workspace".length);
-  } else if (cleaned === "/workspace") {
-    joined = "/";
-  } else if (cleaned.startsWith("/")) {
-    joined = cleaned;
-  } else {
-    joined = projectDir === "/" ? `/${cleaned}` : `${projectDir}/${cleaned}`;
-  }
-
-  const out: string[] = [];
-  for (const seg of joined.split("/")) {
-    if (!seg || seg === ".") continue;
-    if (seg === "..") {
-      if (out.length === 0) return null;
-      out.pop();
-    } else {
-      out.push(seg);
-    }
-  }
-  return `/${out.join("/")}`;
-}
-
 export function selectInitialWorkspaceFile(
   entries: readonly WorkspaceEntry[],
   pioProject?: PlatformIOProject | null,
 ): string | null {
   if (pioProject) {
     const srcRoot =
-      resolveWorkspaceRelativeDir(pioProject.projectDir, pioProject.platformio.srcDir) ?? "/src";
+      resolveWorkspaceContainedPath(pioProject.projectDir, pioProject.platformio.srcDir) ?? "/src";
     const allFiles = flattenWorkspaceFilePaths(entries);
     const srcFiles = allFiles.filter((filePath) =>
       srcRoot === "/" ? filePath.startsWith("/") : filePath.startsWith(`${srcRoot}/`),
@@ -1542,12 +1907,13 @@ export function collectLocalLibraryNames(
   projectDir: string,
   libDir: string,
   libExtraDirs?: readonly string[],
+  localLibDeps?: readonly PlatformIOLocalLibDep[],
 ): Set<string> {
   const names = new Set<string>();
   const candidateRoots = [libDir, ...(libExtraDirs ?? [])];
 
   for (const rawDir of candidateRoots) {
-    const resolved = resolveWorkspaceRelativeDir(projectDir, rawDir);
+    const resolved = resolveWorkspaceContainedPath(projectDir, rawDir);
     if (!resolved) continue;
     const dirEntry = findDirectoryEntry(entries, resolved);
     if (!dirEntry?.children) continue;
@@ -1555,6 +1921,15 @@ export function collectLocalLibraryNames(
       if (child.type === "dir" && !child.name.startsWith(".")) {
         names.add(child.name);
       }
+    }
+  }
+
+  for (const localDep of localLibDeps ?? []) {
+    if (localDep.alias) names.add(localDep.alias);
+    const resolved = resolveWorkspaceContainedPath(projectDir, localDep.path);
+    const base = resolved?.split("/").pop();
+    if (base && base !== "." && !base.startsWith(".")) {
+      names.add(base);
     }
   }
 

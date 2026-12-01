@@ -1,7 +1,7 @@
 import {
-  hasIgnoredDirSegment,
   hasProtectedGitSegment,
   IGNORED_FILE_NAMES,
+  isIgnoredImportDirPath,
   MAX_IMPORTED_FILES,
   MAX_SINGLE_FILE_IMPORT_BYTES,
   normalizeWorkspacePath,
@@ -47,7 +47,7 @@ export function indexImportedFolderFiles(
     const fileName = parts[parts.length - 1]!;
     if (
       hasProtectedGitSegment(parts) ||
-      hasIgnoredDirSegment(dirParts) ||
+      isIgnoredImportDirPath(dirParts) ||
       IGNORED_FILE_NAMES.has(fileName)
     ) {
       skippedCount += 1;

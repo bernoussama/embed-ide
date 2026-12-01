@@ -1,4 +1,5 @@
 import type { KernelHandle } from "unkernel/web";
+import type { PlatformIOLocalLibDep } from "./platformio.ts";
 
 export interface BoardPreset {
   fqbn: string;
@@ -160,8 +161,13 @@ export interface PlatformIOCompileOptions {
   srcDir: string;
   includeDir: string;
   libDir: string;
+  libdepsDir?: string;
   libExtraDirs?: readonly string[];
+  localLibDeps?: readonly PlatformIOLocalLibDep[];
+  cachedLibDirs?: readonly string[];
   buildFlags?: readonly string[];
+  buildSrcFilter?: readonly string[];
+  libIgnore?: readonly string[];
   uploadSpeed?: number;
 }
 
@@ -188,6 +194,8 @@ export interface CommandOutcome {
   exitCode: number;
   durationMs: number;
   buildPath: string;
+  stagedFileMap?: Record<string, string>;
+  hasRealSketchIno?: boolean;
 }
 
 export interface BuildMemoryUsage {
@@ -213,7 +221,12 @@ export interface CompilerProblemRemapOptions {
   srcDir?: string;
   includeDir?: string;
   libDir?: string;
+  libdepsDir?: string;
+  envName?: string;
   libExtraDirs?: readonly string[];
+  localLibDeps?: readonly PlatformIOLocalLibDep[];
+  hasRealSketchIno?: boolean;
+  stagedFileMap?: Readonly<Record<string, string>>;
 }
 
 export function parseArduinoMemoryUsage(logText: string): BuildMemoryUsage | null {
@@ -281,9 +294,54 @@ function resolveGuestRelativePath(guestProjectDir: string, relOrAbs: string): st
   return normalizePosixPath(`${base}/${cleaned}`);
 }
 
+export function resolveWorkspaceGuestPath(
+  guestProjectDir: string,
+  relOrAbs: string,
+): string | null {
+  const cleaned = relOrAbs.trim().replace(/\\/g, "/");
+  if (!cleaned || /^[A-Za-z]:/.test(cleaned) || cleaned === "~" || cleaned.startsWith("~/")) {
+    return null;
+  }
+
+  let joined: string;
+  if (cleaned === "/workspace" || cleaned.startsWith("/workspace/")) {
+    joined = cleaned;
+  } else if (cleaned.startsWith("/")) {
+    return null;
+  } else {
+    const base =
+      guestProjectDir === "/workspace" ? "/workspace" : guestProjectDir.replace(/\/+$/, "");
+    joined = `${base}/${cleaned}`;
+  }
+
+  const normalized = normalizePosixPath(joined);
+  if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) {
+    return null;
+  }
+  return normalized;
+}
+
 export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapOptions): string {
   if (!rawFile) return "/";
   let file = /^[A-Za-z]:/.test(rawFile) ? rawFile : normalizePosixPath(rawFile);
+
+  if (remap?.stagedFileMap) {
+    const exactMapped = remap.stagedFileMap[file];
+    if (exactMapped) {
+      return exactMapped;
+    }
+    let bestPrefix = "";
+    let bestTarget = "";
+    for (const [prefix, target] of Object.entries(remap.stagedFileMap)) {
+      if (prefix.endsWith("/") && file.startsWith(prefix) && prefix.length > bestPrefix.length) {
+        bestPrefix = prefix;
+        bestTarget = target;
+      }
+    }
+    if (bestPrefix) {
+      return `${bestTarget}${file.slice(bestPrefix.length)}`;
+    }
+  }
 
   const projectPrefix =
     !remap?.projectDir || remap.projectDir === "/"
@@ -296,6 +354,7 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
   const effectiveProjectPrefix = projectPrefix === "/" ? "" : projectPrefix;
   const srcRel = (remap?.srcDir ?? "src").replace(/^\/+|\/+$/g, "") || "src";
   const libRel = (remap?.libDir ?? "lib").replace(/^\/+|\/+$/g, "") || "lib";
+  const libdepsRel = (remap?.libdepsDir ?? ".pio/libdeps").replace(/^\/+|\/+$/g, "") || ".pio/libdeps";
   const toProjectPath = (rel: string, subPath: string): string => {
     const base =
       rel === "."
@@ -318,27 +377,49 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
       remapped = true;
     } else if (file.startsWith(sketchPrefix)) {
       const rest = file.slice(sketchPrefix.length);
-      if (!rest.includes("/") && rest.toLowerCase().endsWith(".ino") && rest !== "sketch.ino") {
+      if (
+        !rest.includes("/") &&
+        rest.toLowerCase().endsWith(".ino") &&
+        rest !== "__embed_ide_pio_deps.ino" &&
+        (rest !== "sketch.ino" || remap.hasRealSketchIno === true)
+      ) {
         file = toProjectPath(srcRel, rest);
         remapped = true;
       }
     } else if (file.startsWith(libsPrefix)) {
-      const libMatch = /^(\d+)(?:\/(.*))?$/.exec(file.slice(libsPrefix.length));
-      if (libMatch) {
-        const idx = Number(libMatch[1]!);
-        const rest = libMatch[2] ?? "";
-        if (idx === 0) {
+      const restAfterLibs = file.slice(libsPrefix.length);
+      const bucketMatch = /^([^/]+)(?:\/(.*))?$/.exec(restAfterLibs);
+      if (bucketMatch) {
+        const bucket = bucketMatch[1]!;
+        const rest = bucketMatch[2] ?? "";
+        const guestProjectRoot = effectiveProjectPrefix
+          ? `/workspace${effectiveProjectPrefix}`
+          : "/workspace";
+
+        if (bucket === "lib" || bucket === "0") {
           file = toProjectPath(libRel, rest);
           remapped = true;
+        } else if (bucket === "libdeps") {
+          const libdepsPath = remap.envName ? `${libdepsRel}/${remap.envName}` : libdepsRel;
+          file = toProjectPath(libdepsPath, rest);
+          remapped = true;
+        } else if (bucket === "workspace-libraries") {
+          file = rest ? `/libraries/${rest}` : "/libraries";
+          remapped = true;
         } else {
-          const extraDir = remap.libExtraDirs?.[idx - 1];
-          if (extraDir) {
-            const guestProjectRoot = effectiveProjectPrefix
-              ? `/workspace${effectiveProjectPrefix}`
-              : "/workspace";
-            const resolvedExtra = resolveGuestRelativePath(guestProjectRoot, extraDir);
-            file = rest ? `${resolvedExtra}/${rest}` : resolvedExtra;
-            remapped = true;
+          const extraNameMatch = /^(?:extra-)?(\d+)$/.exec(bucket);
+          if (extraNameMatch) {
+            const idx = bucket.startsWith("extra-")
+              ? Number(extraNameMatch[1]!)
+              : Number(extraNameMatch[1]!) - 1;
+            const extraDir = idx >= 0 ? remap.libExtraDirs?.[idx] : undefined;
+            if (extraDir) {
+              const resolvedExtra = resolveWorkspaceGuestPath(guestProjectRoot, extraDir);
+              if (resolvedExtra) {
+                file = rest ? `${resolvedExtra}/${rest}` : resolvedExtra;
+                remapped = true;
+              }
+            }
           }
         }
       }
@@ -351,10 +432,13 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
       file = toProjectPath(srcRel, fallbackSrcMatch[1] ?? "");
     } else {
       const fallbackInoMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/sketch\/([^/]+\.ino)$/.exec(file);
-      if (fallbackInoMatch?.[1] && fallbackInoMatch[1] !== "sketch.ino") {
+      if (
+        fallbackInoMatch?.[1] &&
+        (fallbackInoMatch[1] !== "sketch.ino" || remap?.hasRealSketchIno === true)
+      ) {
         file = toProjectPath(srcRel, fallbackInoMatch[1]);
       } else {
-        const fallbackLibMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/libs\/0(?:\/(.*))?$/.exec(file);
+        const fallbackLibMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/libs\/(?:lib|0)(?:\/(.*))?$/.exec(file);
         if (fallbackLibMatch) {
           file = toProjectPath(libRel, fallbackLibMatch[1] ?? "");
         }
@@ -509,6 +593,7 @@ interface CategorizedBuildFlags {
   cppFlags: string[];
   sFlags: string[];
   ldFlags: string[];
+  ldLibs: string[];
 }
 
 const CXX_ONLY_FLAG_RE =
@@ -524,6 +609,7 @@ function categorizePlatformIOBuildFlags(
   const cppFlags: string[] = [];
   const sFlags: string[] = [];
   const ldFlags: string[] = [];
+  const ldLibs: string[] = [];
 
   for (let i = 0; i < flags.length; i += 1) {
     const flag = flags[i]!;
@@ -612,11 +698,15 @@ function categorizePlatformIOBuildFlags(
     }
     if (flag === "-l" && next !== undefined) {
       i += 1;
-      ldFlags.push(`-l${next}`);
+      ldLibs.push(`-l${next}`);
       continue;
     }
     if (flag.startsWith("-l") && flag.length > 2) {
-      ldFlags.push(flag);
+      ldLibs.push(flag);
+      continue;
+    }
+    if (!flag.startsWith("-") && flag.endsWith(".a")) {
+      ldLibs.push(resolveGuestRelativePath(guestProjectDir, flag));
       continue;
     }
     if (flag === "-u" && next !== undefined) {
@@ -642,14 +732,14 @@ function categorizePlatformIOBuildFlags(
     cppFlags.push(flag);
   }
 
-  return { cFlags, cppFlags, sFlags, ldFlags };
+  return { cFlags, cppFlags, sFlags, ldFlags, ldLibs };
 }
 
 function buildCoreSeedSnippet(fqbn: string, buildPath: string): string {
   const cacheSlug = sanitizeKey(fqbn);
   return `mkdir -p ${shellQuote(buildPath)}
 if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ]; then
-  echo "[embed-ide] Seeding pre-compiled core cache for ${fqbn}..."
+  printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
   cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ${shellQuote(`${buildPath}/core`)}
   find ${shellQuote(`${buildPath}/core`)} -exec touch {} +
 fi`;
@@ -663,12 +753,34 @@ function buildPlatformIOCompileScript(
   const jobs = Math.max(1, req.cpus ?? 1);
   const verboseFlag = req.verbose ? " -v" : "";
   const guestProjectDir = resolveGuestSketchPath(pio.projectDir);
-  const guestSrcDir = resolveGuestRelativePath(guestProjectDir, pio.srcDir);
-  const guestIncludeDir = resolveGuestRelativePath(guestProjectDir, pio.includeDir);
-  const guestLibDir = resolveGuestRelativePath(guestProjectDir, pio.libDir);
-  const guestExtraLibDirs = (pio.libExtraDirs ?? []).map((dir) =>
-    resolveGuestRelativePath(guestProjectDir, dir),
-  );
+  const guestSrcDir = resolveWorkspaceGuestPath(guestProjectDir, pio.srcDir) ?? `${guestProjectDir}/src`;
+  const guestIncludeDir =
+    resolveWorkspaceGuestPath(guestProjectDir, pio.includeDir) ?? `${guestProjectDir}/include`;
+  const guestLibDir = resolveWorkspaceGuestPath(guestProjectDir, pio.libDir) ?? `${guestProjectDir}/lib`;
+  const guestLibdepsRoot =
+    resolveWorkspaceGuestPath(guestProjectDir, pio.libdepsDir ?? ".pio/libdeps") ??
+    `${guestProjectDir}/.pio/libdeps`;
+  const guestLibdepsEnvDir = `${guestLibdepsRoot}/${pio.envName}`;
+
+  const extraLibEntries: Array<{ bucket: string; dir: string }> = [];
+  const stagedRootsSeen = new Set<string>([guestLibDir, guestLibdepsEnvDir]);
+  (pio.libExtraDirs ?? []).forEach((dir, idx) => {
+    const resolved = resolveWorkspaceGuestPath(guestProjectDir, dir);
+    if (!resolved || stagedRootsSeen.has(resolved)) return;
+    stagedRootsSeen.add(resolved);
+    extraLibEntries.push({ bucket: `extra-${idx}`, dir: resolved });
+  });
+
+  const localLibEntries: Array<{ name: string; dir: string }> = [];
+  const seenLocalDirs = new Set<string>();
+  for (const dep of pio.localLibDeps ?? []) {
+    const resolved = resolveWorkspaceGuestPath(guestProjectDir, dep.path);
+    if (!resolved || seenLocalDirs.has(resolved)) continue;
+    seenLocalDirs.add(resolved);
+    const baseName = dep.alias?.trim() || resolved.split("/").pop() || "local_lib";
+    localLibEntries.push({ name: baseName, dir: resolved });
+  }
+
   const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, pio.envName);
 
   const categorized = categorizePlatformIOBuildFlags(pio.buildFlags ?? [], guestProjectDir);
@@ -676,45 +788,35 @@ function buildPlatformIOCompileScript(
   const cppUserFlags = categorized.cppFlags.map(formatArduinoPropertyArg).join(" ");
   const sUserFlags = categorized.sFlags.map(formatArduinoPropertyArg).join(" ");
   const ldUserFlags = categorized.ldFlags.map(formatArduinoPropertyArg).join(" ");
+  const ldUserLibs = categorized.ldLibs.map(formatArduinoPropertyArg).join(" ");
 
-  const stagedRootsSeen = new Set<string>([guestLibDir]);
-  const extraLibStageLines: string[] = [];
-  guestExtraLibDirs.forEach((dir, idx) => {
-    if (stagedRootsSeen.has(dir)) return;
-    stagedRootsSeen.add(dir);
-    extraLibStageLines.push(`stage_pio_lib_root ${shellQuote(dir)} "$STAGE_LIBS/${idx + 1}"`);
-  });
-  if (!stagedRootsSeen.has("/workspace/libraries")) {
-    extraLibStageLines.push(
-      `stage_pio_lib_root /workspace/libraries "$STAGE_LIBS/${guestExtraLibDirs.length + 1}"`,
-    );
-  }
+  const buildSrcFilter = pio.buildSrcFilter ?? [];
+  const stageConfig = {
+    stageRoot,
+    srcDir: guestSrcDir,
+    includeDir: guestIncludeDir,
+    libDir: guestLibDir,
+    libdepsDir: guestLibdepsEnvDir,
+    localLibDirs: localLibEntries,
+    cachedLibDirs: pio.cachedLibDirs ?? [],
+    extraLibDirs: extraLibEntries,
+    hasWorkspaceLibraries: !stagedRootsSeen.has("/workspace/libraries"),
+    buildSrcFilter,
+    libIgnore: pio.libIgnore ?? [],
+  };
 
-  return `
-set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
-${buildCoreSeedSnippet(req.fqbn, buildPath)}
-PIO_SRC_DIR=${shellQuote(guestSrcDir)}
-PIO_INCLUDE_DIR=${shellQuote(guestIncludeDir)}
-PIO_LIB_DIR=${shellQuote(guestLibDir)}
-if [ ! -d "$PIO_SRC_DIR" ]; then
-  echo "[embed-ide] PlatformIO src_dir not found: $PIO_SRC_DIR" >&2
-  exit 1
-fi
-STAGE_ROOT=${shellQuote(stageRoot)}
-STAGE_SKETCH="$STAGE_ROOT/sketch"
-STAGE_LIBS="$STAGE_ROOT/libs"
-rm -rf "$STAGE_ROOT"
-mkdir -p "$STAGE_SKETCH" "$STAGE_LIBS"
-has_ino=0
+  const sourceStageSnippet =
+    buildSrcFilter.length === 0
+      ? `has_ino=0
 for f in "$PIO_SRC_DIR"/*.ino; do
   [ -e "$f" ] || continue
   has_ino=1
   break
 done
 if [ "$has_ino" = "1" ]; then
-  if [ ! -e "$PIO_SRC_DIR/sketch.ino" ]; then
+  if [ -e "$PIO_SRC_DIR/sketch.ino" ]; then
+    printf 'SKETCH_INO\\t%s\\n' "$PIO_SRC_DIR/sketch.ino" >> "$STAGE_ROOT/remap.tsv"
+  else
     : > "$STAGE_SKETCH/sketch.ino"
   fi
   for item in "$PIO_SRC_DIR"/*; do
@@ -731,66 +833,394 @@ if [ "$has_ino" = "1" ]; then
 else
   : > "$STAGE_SKETCH/sketch.ino"
   ln -sfn "$PIO_SRC_DIR" "$STAGE_SKETCH/src"
+fi`
+      : ": # Sources filtered and staged by Python helper below";
+
+  return `
+set -eu
+${TOOLCHAIN_ENV}
+${TOOLCHAIN_DATA_SHIM}
+${buildCoreSeedSnippet(req.fqbn, buildPath)}
+PIO_SRC_DIR=${shellQuote(guestSrcDir)}
+PIO_INCLUDE_DIR=${shellQuote(guestIncludeDir)}
+if [ ! -d "$PIO_SRC_DIR" ]; then
+  printf '[embed-ide] PlatformIO src_dir not found: %s\\n' "$PIO_SRC_DIR" >&2
+  exit 1
 fi
+STAGE_ROOT=${shellQuote(stageRoot)}
+STAGE_SKETCH="$STAGE_ROOT/sketch"
+STAGE_LIBS="$STAGE_ROOT/libs"
+rm -rf "$STAGE_ROOT"
+mkdir -p "$STAGE_SKETCH" "$STAGE_LIBS"
+: > "$STAGE_ROOT/remap.tsv"
+: > "$STAGE_ROOT/lib-buckets.txt"
+: > "$STAGE_ROOT/extra-includes.txt"
+${sourceStageSnippet}
+/opt/toolchains/bin/python3 - ${shellQuote(JSON.stringify(stageConfig))} <<'PY'
+import fnmatch
+import json
+import os
+import posixpath
+import re
+import sys
+
+cfg = json.loads(sys.argv[1])
+stage_root = cfg["stageRoot"]
+stage_sketch = os.path.join(stage_root, "sketch")
+stage_libs = os.path.join(stage_root, "libs")
+remap_lines = []
+extra_includes = []
+buckets = []
+seen_lib_names = set()
+ignore_set = {x.strip().lower() for x in cfg.get("libIgnore", []) if x.strip()}
+
+def match_pio_pattern(rel_posix, pat):
+    pat = pat.strip().lstrip("/")
+    if not pat:
+        return False
+    if pat in ("*", "**"):
+        return True
+    is_dir = pat.endswith("/")
+    core = pat[:-1] if is_dir else pat
+    # Translate **/, **, *, ? to regex
+    i = 0
+    rx = ["^"]
+    n = len(core)
+    while i < n:
+        if core.startswith("**/", i):
+            rx.append("(?:.+/)?")
+            i += 3
+        elif core.startswith("**", i):
+            rx.append(".*")
+            i += 2
+        elif core[i] == "*":
+            rx.append("[^/]*")
+            i += 1
+        elif core[i] == "?":
+            rx.append("[^/]")
+            i += 1
+        else:
+            rx.append(re.escape(core[i]))
+            i += 1
+    if is_dir:
+        rx.append("(?:/.*)?$")
+    else:
+        rx.append("$")
+    return re.match("".join(rx), rel_posix) is not None
+
+filters = cfg.get("buildSrcFilter") or []
+if filters:
+    src_dir = cfg["srcDir"]
+    has_plus = any(r.startswith("+<") for r in filters)
+    all_files = []
+    for root, dirnames, filenames in os.walk(src_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in (".git", ".svn", ".pio"))
+        for fname in sorted(filenames):
+            if fname.startswith("."):
+                continue
+            full = os.path.join(root, fname)
+            rel = os.path.relpath(full, src_dir).replace(os.sep, "/")
+            all_files.append((rel, full))
+
+    has_real_sketch_ino = False
+    for rel, full in all_files:
+        included = not has_plus
+        for rule in filters:
+            op = rule[0]
+            pat = rule[2:-1]
+            if match_pio_pattern(rel, pat):
+                included = (op == "+")
+        if not included:
+            continue
+        if "/" not in rel and rel.lower().endswith(".ino"):
+            dst = os.path.join(stage_sketch, rel)
+            os.symlink(full, dst)
+            if rel == "sketch.ino":
+                has_real_sketch_ino = True
+                remap_lines.append(f"SKETCH_INO\\t{full}")
+        else:
+            dst = os.path.join(stage_sketch, "src", rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.symlink(full, dst)
+
+    if not has_real_sketch_ino and not os.path.exists(os.path.join(stage_sketch, "sketch.ino")):
+        open(os.path.join(stage_sketch, "sketch.ino"), "wb").close()
+
+def read_prop_name(lib_entry):
+    prop_file = os.path.join(lib_entry, "library.properties")
+    if not os.path.isfile(prop_file):
+        return None
+    try:
+        with open(prop_file, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.lower().startswith("name="):
+                    val = line.split("=", 1)[1].strip()
+                    if val:
+                        return val
+    except OSError:
+        pass
+    return None
+
+def symlink_merged_tree(tree_root, dst_root, overwrite, record_remap):
+    for root, dirnames, filenames in os.walk(tree_root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        rel_dir = os.path.relpath(root, tree_root)
+        target_dir = dst_root if rel_dir == "." else os.path.join(dst_root, rel_dir)
+        os.makedirs(target_dir, exist_ok=True)
+        for fname in sorted(filenames):
+            if fname.startswith("."):
+                continue
+            src_file = os.path.join(root, fname)
+            dst_file = os.path.join(target_dir, fname)
+            if os.path.lexists(dst_file):
+                if not overwrite:
+                    continue
+                os.unlink(dst_file)
+            os.symlink(src_file, dst_file)
+            if record_remap:
+                remap_lines.append(f"FILE\\t{dst_file}\\t{src_file}")
+
+staged_libs_info = []
+
+def stage_single_lib(lib_entry, lib_name, bucket_dir, record_prefix=False):
+    clean_name = re.sub(r"[\\r\\n/\\\\]+", "_", lib_name).strip() or "lib"
+    prop_name = read_prop_name(lib_entry)
+    check_keys = {clean_name.lower(), os.path.basename(lib_entry).lower()}
+    if prop_name:
+        check_keys.add(prop_name.lower())
+    if any(k in ignore_set for k in check_keys):
+        return False
+    dedup_key = (prop_name or clean_name).lower()
+    if dedup_key in seen_lib_names:
+        return False
+    seen_lib_names.add(dedup_key)
+
+    has_src = os.path.isdir(os.path.join(lib_entry, "src"))
+    has_inc = os.path.isdir(os.path.join(lib_entry, "include"))
+    has_props = os.path.isfile(os.path.join(lib_entry, "library.properties"))
+    dst_lib = os.path.join(bucket_dir, clean_name)
+
+    if has_src and (has_inc or not has_props):
+        os.makedirs(dst_lib, exist_ok=True)
+        for entry in sorted(os.scandir(lib_entry), key=lambda e: e.name):
+            if entry.name.startswith("."):
+                continue
+            if has_inc and entry.name in ("src", "include"):
+                continue
+            os.symlink(entry.path, os.path.join(dst_lib, entry.name))
+        if has_inc:
+            merged_src = os.path.join(dst_lib, "src")
+            symlink_merged_tree(os.path.join(lib_entry, "src"), merged_src, True, record_prefix)
+            symlink_merged_tree(os.path.join(lib_entry, "include"), merged_src, False, True)
+            if record_prefix:
+                remap_lines.append(f"PREFIX\\t{dst_lib}/\\t{lib_entry}/")
+        elif record_prefix:
+            remap_lines.append(f"PREFIX\\t{dst_lib}/\\t{lib_entry}/")
+        if not has_props:
+            safe_lib_name = clean_name.replace("\\r", " ").replace("\\n", " ")
+            with open(os.path.join(dst_lib, "library.properties"), "w", encoding="utf-8") as f:
+                f.write(
+                    f"name={safe_lib_name}\\nversion=0.0.0\\nauthor=local\\n"
+                    "maintainer=local\\nsentence=Local PlatformIO library\\n"
+                    "paragraph=\\ncategory=Uncategorized\\nurl=\\narchitectures=*\\n"
+                )
+    else:
+        os.symlink(lib_entry, dst_lib)
+        if record_prefix:
+            remap_lines.append(f"PREFIX\\t{dst_lib}/\\t{lib_entry}/")
+
+    if not has_src and has_inc:
+        inc_path = os.path.join(lib_entry, "include")
+        extra_includes.append(f"-I{inc_path}")
+
+    staged_libs_info.append({
+        "dst_lib": dst_lib,
+        "has_src": has_src,
+    })
+    return True
+
+def stage_root_bucket(root_dir, bucket_name):
+    if not root_dir or not os.path.isdir(root_dir):
+        return
+    bucket_dir = os.path.join(stage_libs, bucket_name)
+    os.makedirs(bucket_dir, exist_ok=True)
+    added = False
+    for entry in sorted(os.scandir(root_dir), key=lambda e: e.name):
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        if stage_single_lib(entry.path, entry.name, bucket_dir, record_prefix=False):
+            added = True
+    if added:
+        buckets.append(bucket_dir)
+
+stage_root_bucket(cfg.get("libDir"), "lib")
+stage_root_bucket(cfg.get("libdepsDir"), "libdeps")
+
+local_entries = cfg.get("localLibDirs") or []
+if local_entries:
+    local_bucket = os.path.join(stage_libs, "local")
+    os.makedirs(local_bucket, exist_ok=True)
+    added = False
+    for item in local_entries:
+        ldir = item.get("dir")
+        if ldir and os.path.isdir(ldir):
+            if stage_single_lib(ldir, item.get("name") or os.path.basename(ldir), local_bucket, record_prefix=True):
+                added = True
+    if added:
+        buckets.append(local_bucket)
+
+cached_dirs = cfg.get("cachedLibDirs") or []
+if cached_dirs:
+    cached_bucket = os.path.join(stage_libs, "cached")
+    os.makedirs(cached_bucket, exist_ok=True)
+    added = False
+    for cdir in cached_dirs:
+        if cdir and os.path.isdir(cdir):
+            cname = read_prop_name(cdir) or os.path.basename(cdir)
+            if stage_single_lib(cdir, cname, cached_bucket, record_prefix=False):
+                added = True
+    if added:
+        buckets.append(cached_bucket)
+
+for extra in cfg.get("extraLibDirs") or []:
+    stage_root_bucket(extra.get("dir"), extra.get("bucket"))
+
+if cfg.get("hasWorkspaceLibraries"):
+    stage_root_bucket("/workspace/libraries", "workspace-libraries")
+
+# arduino-cli only indexes headers directly in <lib>/src/*.h; synthesize a 0-byte
+# top-level marker header + #include trigger for libraries whose public headers live
+# in subdirectories like <lib>/src/Foo/api.h (or <lib>/include/Foo/api.h).
+HEADER_EXTS = (".h", ".hpp", ".hh", ".hxx")
+CODE_EXTS = (".ino", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".hh", ".hxx", ".s")
+INCLUDE_RE = re.compile(r'^\\s*#\\s*include\\s*[<"]([^>"]+)[">]', re.MULTILINE)
+
+def collect_nested_headers(src_root):
+    nested = set()
+    if not os.path.isdir(src_root):
+        return nested
+    for root, dirnames, filenames in os.walk(src_root, followlinks=True):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        rel_dir = os.path.relpath(root, src_root).replace(os.sep, "/")
+        if rel_dir == ".":
+            continue
+        for fname in filenames:
+            if fname.lower().endswith(HEADER_EXTS):
+                nested.add(f"{rel_dir}/{fname}")
+    return nested
+
+def scan_includes(tree_root):
+    incs = set()
+    if not tree_root or not os.path.isdir(tree_root):
+        return incs
+    for root, dirnames, filenames in os.walk(tree_root, followlinks=True):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for fname in filenames:
+            if not fname.lower().endswith(CODE_EXTS):
+                continue
+            fpath = os.path.join(root, fname)
+            try:
+                with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                    for m in INCLUDE_RE.finditer(f.read()):
+                        inc = m.group(1).replace("\\\\", "/").strip()
+                        if "/" in inc:
+                            incs.add(inc)
+            except OSError:
+                pass
+    return incs
+
+def materialize_stage_dir(dir_path):
+    abs_path = os.path.abspath(dir_path)
+    abs_stage_libs = os.path.abspath(stage_libs)
+    if not abs_path.startswith(abs_stage_libs + os.sep):
+        raise RuntimeError(f"Refusing to materialize path outside staging dir: {abs_path}")
+    if os.path.islink(abs_path):
+        real_target = os.path.realpath(abs_path)
+        os.unlink(abs_path)
+        os.makedirs(abs_path, exist_ok=True)
+        for entry in sorted(os.scandir(real_target), key=lambda e: e.name):
+            if entry.name.startswith("."):
+                continue
+            os.symlink(entry.path, os.path.join(abs_path, entry.name))
+    elif not os.path.isdir(abs_path):
+        os.makedirs(abs_path, exist_ok=True)
+
+nested_lib_candidates = []
+for lib_info in staged_libs_info:
+    if not lib_info["has_src"]:
+        continue
+    nested = collect_nested_headers(os.path.join(lib_info["dst_lib"], "src"))
+    if nested:
+        nested_lib_candidates.append((lib_info["dst_lib"], nested))
+
+if nested_lib_candidates:
+    discovered_incs = scan_includes(stage_sketch)
+    if cfg.get("includeDir") and os.path.isdir(cfg["includeDir"]):
+        discovered_incs |= scan_includes(cfg["includeDir"])
+    triggered_indices = set()
+    changed = True
+    while changed:
+        changed = False
+        for idx, (dst_lib, nested_set) in enumerate(nested_lib_candidates):
+            if idx in triggered_indices:
+                continue
+            if discovered_incs & nested_set:
+                triggered_indices.add(idx)
+                discovered_incs |= scan_includes(os.path.join(dst_lib, "src"))
+                changed = True
+
+    if triggered_indices:
+        dep_lines = []
+        for idx in sorted(triggered_indices):
+            dst_lib, _ = nested_lib_candidates[idx]
+            materialize_stage_dir(dst_lib)
+            dst_src = os.path.join(dst_lib, "src")
+            materialize_stage_dir(dst_src)
+            marker_name = f"__embed_ide_pio_lib_{idx}.h"
+            open(os.path.join(dst_src, marker_name), "wb").close()
+            dep_lines.append(f"#include <{marker_name}>")
+        with open(os.path.join(stage_sketch, "__embed_ide_pio_deps.ino"), "w", encoding="utf-8") as f:
+            f.write("\\n".join(dep_lines) + "\\n")
+
+with open(os.path.join(stage_root, "remap.tsv"), "a", encoding="utf-8") as f:
+    for line in remap_lines:
+        f.write(line + "\\n")
+
+with open(os.path.join(stage_root, "lib-buckets.txt"), "w", encoding="utf-8") as f:
+    for b in buckets:
+        f.write(b + "\\n")
+
+def fmt_tok(tok):
+    if not tok:
+        return '""'
+    if not any(c.isspace() or c in ('"', chr(39), chr(92)) for c in tok):
+        return tok
+    if "'" not in tok:
+        return f"'{tok}'"
+    if '"' not in tok:
+        return f'"{tok}"'
+    sep = '"' + "'" + '"'
+    return sep.join(f"'{p}'" for p in tok.split("'"))
+
+with open(os.path.join(stage_root, "extra-includes.txt"), "w", encoding="utf-8") as f:
+    f.write(" ".join(fmt_tok(x) for x in extra_includes))
+PY
 LIB_ARGS=()
-EXTRA_LIB_INCLUDES=""
-stage_pio_lib_root() {
-  local root_dir="$1"
-  local bucket_dir="$2"
-  [ -d "$root_dir" ] || return 0
-  mkdir -p "$bucket_dir"
-  local added=0
-  for lib_entry in "$root_dir"/*; do
-    [ -d "$lib_entry" ] || continue
-    local lib_name
-    lib_name="$(basename "$lib_entry")"
-    case "$lib_name" in .*) continue ;; esac
-    if [ -d "$lib_entry/src" ] && [ ! -f "$lib_entry/library.properties" ]; then
-      mkdir -p "$bucket_dir/$lib_name"
-      for item in "$lib_entry"/*; do
-        [ -e "$item" ] || continue
-        ln -sfn "$item" "$bucket_dir/$lib_name/$(basename "$item")"
-      done
-      if [ -d "$lib_entry/include" ]; then
-        rm -f "$bucket_dir/$lib_name/src"
-        mkdir -p "$bucket_dir/$lib_name/src"
-        for src_item in "$lib_entry/src"/*; do
-          [ -e "$src_item" ] || continue
-          ln -sfn "$src_item" "$bucket_dir/$lib_name/src/$(basename "$src_item")"
-        done
-        for inc_item in "$lib_entry/include"/*; do
-          [ -e "$inc_item" ] || continue
-          inc_base="$(basename "$inc_item")"
-          if [ ! -e "$bucket_dir/$lib_name/src/$inc_base" ]; then
-            ln -sfn "$inc_item" "$bucket_dir/$lib_name/src/$inc_base"
-          fi
-        done
-      fi
-      printf 'name=%s\\nversion=0.0.0\\nauthor=local\\nmaintainer=local\\nsentence=Local PlatformIO library\\nparagraph=\\ncategory=Uncategorized\\nurl=\\narchitectures=*\\n' "$lib_name" > "$bucket_dir/$lib_name/library.properties"
-    else
-      ln -sfn "$lib_entry" "$bucket_dir/$lib_name"
-    fi
-    if [ ! -d "$lib_entry/src" ] && [ -d "$lib_entry/include" ]; then
-      inc_raw="-I$lib_entry/include"
-      EXTRA_LIB_INCLUDES="$EXTRA_LIB_INCLUDES '${"${inc_raw//\"'\"/\"'\\\\''\"}"}'"
-    fi
-    added=1
-  done
-  if [ "$added" = "1" ]; then
-    LIB_ARGS+=(--libraries "$bucket_dir")
-  fi
-}
-stage_pio_lib_root "$PIO_LIB_DIR" "$STAGE_LIBS/0"
-${extraLibStageLines.join("\n")}
+while IFS= read -r bucket; do
+  [ -n "$bucket" ] || continue
+  LIB_ARGS+=(--libraries "$bucket")
+done < "$STAGE_ROOT/lib-buckets.txt"
+EXTRA_LIB_INCLUDES="$(cat "$STAGE_ROOT/extra-includes.txt")"
 INC_FLAGS=${shellQuote(formatArduinoPropertyArg(`-I${guestSrcDir}`))}
 if [ -d "$PIO_INCLUDE_DIR" ]; then
   INC_FLAGS="$INC_FLAGS "${shellQuote(formatArduinoPropertyArg(`-I${guestIncludeDir}`))}
 fi
-BASE_INCLUDES="${"${INC_FLAGS}${EXTRA_LIB_INCLUDES}"}"
+BASE_INCLUDES="${"${INC_FLAGS}${EXTRA_LIB_INCLUDES:+ $EXTRA_LIB_INCLUDES}"}"
 CPP_USER_FLAGS=${shellQuote(cppUserFlags)}
 C_USER_FLAGS=${shellQuote(cUserFlags)}
 S_USER_FLAGS=${shellQuote(sUserFlags)}
 LD_USER_FLAGS=${shellQuote(ldUserFlags)}
+LD_USER_LIBS=${shellQuote(ldUserLibs)}
 PROP_ARGS=()
 PROP_ARGS+=(--build-property "compiler.cpp.extra_flags=${"${BASE_INCLUDES}${CPP_USER_FLAGS:+ $CPP_USER_FLAGS}"}")
 PROP_ARGS+=(--build-property "compiler.c.extra_flags=${"${BASE_INCLUDES}${C_USER_FLAGS:+ $C_USER_FLAGS}"}")
@@ -799,6 +1229,38 @@ if [ -n "$S_USER_FLAGS" ]; then
 fi
 if [ -n "$LD_USER_FLAGS" ]; then
   PROP_ARGS+=(--build-property "compiler.c.elf.extra_flags=$LD_USER_FLAGS")
+fi
+if [ -n "$LD_USER_LIBS" ]; then
+  COMBINE_PATTERN=$(/opt/toolchains/bin/python3 - ${shellQuote(req.fqbn)} "$STAGE_SKETCH" "$LD_USER_LIBS" <<'PY'
+import subprocess
+import sys
+
+fqbn, sketch_dir, ld_libs = sys.argv[1], sys.argv[2], sys.argv[3]
+out = subprocess.check_output(
+    ["/opt/toolchains/bin/arduino-cli", "compile", "--show-properties=unexpanded", "--fqbn", fqbn, sketch_dir],
+    text=True,
+    stderr=subprocess.DEVNULL,
+)
+pattern = ""
+for line in out.splitlines():
+    if line.startswith("recipe.c.combine.pattern="):
+        pattern = line.split("=", 1)[1]
+        break
+if pattern:
+    if "-Wl,--end-group" in pattern:
+        pattern = pattern.replace("-Wl,--end-group", f"{ld_libs} -Wl,--end-group", 1)
+    elif '"{build.path}/{archive_file}"' in pattern:
+        pattern = pattern.replace('"{build.path}/{archive_file}"', f'{ld_libs} "{{build.path}}/{{archive_file}}"', 1)
+    elif "{object_files}" in pattern:
+        pattern = pattern.replace("{object_files}", f"{{object_files}} {ld_libs}", 1)
+    else:
+        pattern = f"{pattern} {ld_libs}"
+    print(pattern, end="")
+PY
+  )
+  if [ -n "$COMBINE_PATTERN" ]; then
+    PROP_ARGS+=(--build-property "recipe.c.combine.pattern=$COMBINE_PATTERN")
+  fi
 fi
 /opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --build-path ${shellQuote(buildPath)} ${"${LIB_ARGS[@]+\"${LIB_ARGS[@]}\"}"} ${"${PROP_ARGS[@]+\"${PROP_ARGS[@]}\"}"} "$STAGE_SKETCH"
 `;
@@ -852,6 +1314,30 @@ ${TOOLCHAIN_DATA_SHIM}
 `;
 }
 
+export function parseStageRemapTsv(raw: string): {
+  stagedFileMap: Record<string, string>;
+  hasRealSketchIno: boolean;
+} {
+  const stagedFileMap: Record<string, string> = {};
+  let hasRealSketchIno = false;
+
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    if (!line) continue;
+    const parts = line.split("\t");
+    if (parts[0] === "SKETCH_INO") {
+      hasRealSketchIno = true;
+      continue;
+    }
+    if ((parts[0] === "FILE" || parts[0] === "PREFIX") && parts[1] && parts[2]) {
+      const origin = parts[2].replace(/^\/workspace(?=\/|$)/, "") || "/";
+      stagedFileMap[parts[1]] = origin;
+    }
+  }
+
+  return { stagedFileMap, hasRealSketchIno };
+}
+
 export class ArduinoCliAdapter implements ToolchainAdapter {
   readonly id = "arduino-cli";
 
@@ -869,10 +1355,29 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
     const script = buildCompileScript(req, buildPath);
 
     const exitCode = await runStreamingBash(vm, script, req.onLog);
+    let stagedFileMap: Record<string, string> | undefined;
+    let hasRealSketchIno: boolean | undefined;
+
+    if (req.platformio) {
+      const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, req.platformio.envName);
+      try {
+        const remapRes = await vm.exec("cat", [`${stageRoot}/remap.tsv`]);
+        if (remapRes.exitCode === 0 && remapRes.stdout) {
+          const parsed = parseStageRemapTsv(remapRes.stdout);
+          stagedFileMap = parsed.stagedFileMap;
+          hasRealSketchIno = parsed.hasRealSketchIno;
+        }
+      } catch {
+        // Ignore remap read failures on aborted early failures.
+      }
+    }
+
     return {
       exitCode,
       durationMs: Math.round(performance.now() - start),
       buildPath,
+      ...(stagedFileMap ? { stagedFileMap } : {}),
+      ...(hasRealSketchIno !== undefined ? { hasRealSketchIno } : {}),
     };
   }
 
