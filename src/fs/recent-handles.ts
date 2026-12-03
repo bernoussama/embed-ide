@@ -1,3 +1,5 @@
+import type { LinkedPlatformIOConfig } from "./local-directory-fs.ts";
+
 const DB_NAME = "embed-ide-db";
 const DB_VERSION = 1;
 const HANDLES_STORE = "handles";
@@ -8,6 +10,7 @@ export interface SavedWorkspaceRecord {
   id: string;
   name: string;
   handle: FileSystemDirectoryHandle;
+  platformIOConfig?: LinkedPlatformIOConfig;
   updatedAt: number;
 }
 
@@ -35,7 +38,10 @@ function openDb(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function saveRecentDirectory(handle: FileSystemDirectoryHandle): Promise<void> {
+export async function saveRecentDirectory(
+  handle: FileSystemDirectoryHandle,
+  platformIOConfig?: LinkedPlatformIOConfig,
+): Promise<void> {
   const db = await openDb();
   if (!db) return;
   try {
@@ -45,6 +51,7 @@ export async function saveRecentDirectory(handle: FileSystemDirectoryHandle): Pr
         id: LAST_HANDLE_KEY,
         name: handle.name,
         handle,
+        platformIOConfig,
         updatedAt: Date.now(),
       };
       tx.objectStore(HANDLES_STORE).put(record);

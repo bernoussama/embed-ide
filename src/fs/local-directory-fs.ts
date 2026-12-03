@@ -173,7 +173,13 @@ class WritableLocalFile implements FsFile {
   }
 }
 
+export interface LinkedPlatformIOConfig {
+  path: string;
+  handle: FileSystemFileHandle;
+}
+
 export interface LocalDirectoryFsOptions {
+  platformIOConfig?: LinkedPlatformIOConfig;
   id?: string;
   label?: string;
 }
@@ -184,14 +190,26 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
   readonly isLocal = true;
   readonly fs: Fs;
   readonly #root: FileSystemDirectoryHandle;
+  #platformIOConfig?: LinkedPlatformIOConfig;
   readonly #encoder = new TextEncoder();
   readonly #internalListeners = new Set<(paths: string[]) => void>();
 
   constructor(root: FileSystemDirectoryHandle, opts: LocalDirectoryFsOptions = {}) {
     this.#root = root;
+    this.#platformIOConfig = opts.platformIOConfig;
     this.id = opts.id ?? `local:${root.name}`;
     this.label = opts.label ?? root.name;
     this.fs = this;
+  }
+
+  async linkPlatformIOConfig(handle: FileSystemFileHandle): Promise<LinkedPlatformIOConfig> {
+    const parts = await this.#root.resolve(handle);
+    if (!parts?.length || parts.at(-1)?.toLowerCase() !== "platformio.ini" || isProtectedGitParts(parts)) {
+      throw new Error("Select platformio.ini inside the mounted folder.");
+    }
+    this.#platformIOConfig = { path: "/" + parts.join("/"), handle };
+    this.#notifyInternal(this.#platformIOConfig.path);
+    return this.#platformIOConfig;
   }
 
   #notifyInternal(path: string): void {
@@ -222,6 +240,9 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
     if (parts.length === 0) return this.#root;
     if (isProtectedGitParts(parts)) {
       throw new FsError("ENOENT", ".git is hidden");
+    }
+    if (this.#platformIOConfig?.path === "/" + parts.join("/")) {
+      return this.#platformIOConfig.handle;
     }
     const parent = await this.#resolveDir(parts.slice(0, -1), false);
     const name = parts[parts.length - 1]!;
@@ -279,6 +300,13 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
     };
   }
 
+  #linkedConfigName(dirParts: readonly string[]): string | undefined {
+    if (!this.#platformIOConfig) return;
+    const parts = splitPath(this.#platformIOConfig.path);
+    const name = parts.pop();
+    if (parts.join("/") === dirParts.join("/")) return name;
+  }
+
   async readdir(rawPath: string): Promise<FsDirEntry[]> {
     const parts = splitPath(rawPath);
     if (isProtectedGitParts(parts)) {
@@ -296,6 +324,10 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
       }
     } catch (err) {
       throw mapDomError(err);
+    }
+    const linkedName = this.#linkedConfigName(parts);
+    if (linkedName && !entries.some((entry) => entry.name === linkedName)) {
+      entries.push({ name: linkedName, type: "file" });
     }
     entries.sort((a, b) => {
       if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
@@ -565,6 +597,11 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
         throw mapDomError(err);
       }
 
+      const linkedName = this.#linkedConfigName(splitPath(dirPath));
+      if (linkedName && !rawEntries.some((entry) => entry.name === linkedName)) {
+        rawEntries.push({ name: linkedName, type: "file", handle: this.#platformIOConfig!.handle });
+      }
+
       rawEntries.sort((a, b) => {
         if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
         return a.name.localeCompare(b.name);
@@ -618,8 +655,11 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
     if (parts.length === 0 || isProtectedGitParts(parts)) {
       throw new FsError("EACCES", ".git is protected");
     }
-    const parent = await this.#resolveDir(parts.slice(0, -1), true);
-    const fileHandle = await parent.getFileHandle(parts[parts.length - 1]!, { create: true });
+    const linked = this.#platformIOConfig;
+    const fileHandle = linked?.path === "/" + parts.join("/")
+      ? linked.handle
+      : await (await this.#resolveDir(parts.slice(0, -1), true))
+          .getFileHandle(parts[parts.length - 1]!, { create: true });
     const writable = await fileHandle.createWritable();
     await writable.write(this.#encoder.encode(content));
     await writable.close();
