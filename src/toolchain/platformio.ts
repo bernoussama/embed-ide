@@ -1800,6 +1800,15 @@ export function inferPlatformIOConfigPath(
   return hasExternalIno ? null : pioPaths[0]!;
 }
 
+export class PlatformIOConfigAccessError extends Error {
+  constructor(path: string, cause: unknown) {
+    super(
+      `The browser blocked access to ${path} in the mounted folder. Use Link platformio.ini to select the original file.`,
+      { cause },
+    );
+  }
+}
+
 export async function readWorkspacePlatformIOProject(
   workspace: Pick<EditableWorkspace, "isLocal" | "readFileText">,
   activePath: string | null,
@@ -1822,10 +1831,7 @@ export async function readWorkspacePlatformIOProject(
           error.message.includes("'getFileHandle'") &&
           error.message.endsWith("Name is not allowed.")
         ) {
-          blockedLookup = new Error(
-            `The browser blocked access to ${path} in the mounted folder. Use Link platformio.ini to select the original file.`,
-            { cause: error },
-          );
+          blockedLookup = new PlatformIOConfigAccessError(path, error);
         } else if (!(error instanceof FsError && error.code === "ENOENT")) {
           throw error;
         }
