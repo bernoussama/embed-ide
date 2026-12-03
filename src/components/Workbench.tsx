@@ -66,6 +66,7 @@ import {
   analyzePlatformIOEnvironment,
   collectLocalLibraryNames,
   inferPlatformIOConfigPath,
+  PlatformIOConfigAccessError,
   readWorkspacePlatformIOProject,
   parsePlatformIOIni,
   resolveWorkspaceContainedPath,
@@ -384,6 +385,11 @@ export function Workbench() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState("");
   const [pioProject, setPioProject] = useState<PlatformIOProject | null>(null);
+  const [configPromptWorkspace, setConfigPromptWorkspace] = useState<EditableWorkspace | null>(null);
+  const [configPromptError, setConfigPromptError] = useState<string | null>(null);
+  const dismissedConfigPrompt = useRef<EditableWorkspace | null>(null);
+  const configDialogRef = useRef<HTMLDialogElement>(null);
+  const showConfigPrompt = configPromptWorkspace === workspace;
   const [selectedPioEnv, setSelectedPioEnv] = useState<string | null>(null);
   const [installedLibdepNames, setInstalledLibdepNames] = useState<Set<string>>(() => new Set());
   const [configRevision, setConfigRevision] = useState(0);
@@ -700,6 +706,13 @@ export function Workbench() {
     });
   }, [workspace, tabs, activePath]);
 
+  useEffect(() => {
+    const dialog = configDialogRef.current;
+    if (!showConfigPrompt || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [showConfigPrompt]);
+
   // Parse active platformio.ini whenever workspace, active path, tree, or saved config changes.
   useEffect(() => {
     if (workspace instanceof RestoringWorkspacePlaceholder) return;
@@ -709,14 +722,20 @@ export function Workbench() {
         const parsed = await readWorkspacePlatformIOProject(workspace, activePath, tree);
         if (cancelled) return;
         if (!parsed) appliedMonitorSpeedKeyRef.current = null;
+        if (parsed) setConfigPromptWorkspace(null);
         setPioProject(parsed);
         setSelectedPioEnv((prev) =>
           prev && parsed?.environments.some((env) => env.name === prev)
             ? prev
             : parsed?.defaultEnvName ?? null,
         );
-      } catch {
+      } catch (error) {
         if (!cancelled) {
+          if (error instanceof PlatformIOConfigAccessError && window.showOpenFilePicker &&
+              dismissedConfigPrompt.current !== workspace) {
+            setConfigPromptError(null);
+            setConfigPromptWorkspace(workspace);
+          }
           setPioProject(null);
           setSelectedPioEnv(null);
         }
@@ -1153,8 +1172,14 @@ export function Workbench() {
     }
   };
 
+  const dismissConfigPrompt = () => {
+    dismissedConfigPrompt.current = workspace;
+    setConfigPromptWorkspace(null);
+  };
+
   const handleLinkPlatformIOConfig = async () => {
     if (!workspace.isLocal || !recentRecord || !window.showOpenFilePicker) return;
+    setConfigPromptError(null);
     try {
       const [[handle], { LocalDirectoryFs }] = await Promise.all([
         window.showOpenFilePicker(),
@@ -1167,10 +1192,13 @@ export function Workbench() {
       await refreshTreeAndOpenTabs(workspace);
       await saveRecentDirectory(recentRecord.handle, platformIOConfig);
       setRecentRecord({ ...recentRecord, platformIOConfig });
+      setConfigPromptWorkspace(null);
       setStatusNotice(`Linked ${platformIOConfig.path} in the mounted folder.`);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
-      setStatusNotice(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      if (showConfigPrompt) setConfigPromptError(message);
+      else setStatusNotice(message);
     }
   };
 
@@ -2436,6 +2464,39 @@ export function Workbench() {
           }
         }}
       />
+
+      <dialog
+        ref={configDialogRef}
+        aria-labelledby="platformio-config-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          dismissConfigPrompt();
+        }}
+        className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-lg border border-[#3c3c3c] bg-[#252526] p-5 text-[#cccccc] shadow-xl backdrop:bg-black/60"
+      >
+        <h2 id="platformio-config-title" className="text-base font-semibold text-white">
+          Link PlatformIO config
+        </h2>
+        <p className="mt-2 text-sm">
+          The browser blocked the check for platformio.ini. If this is a PlatformIO project,
+          select its original config file to keep working in the mounted folder.
+        </p>
+        {configPromptError && (
+          <p role="alert" className="mt-3 text-sm text-[#f48771]">{configPromptError}</p>
+        )}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={dismissConfigPrompt} className="rounded px-3 py-1.5 text-sm hover:bg-[#3c3c3c]">
+            Later
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleLinkPlatformIOConfig()}
+            className="rounded bg-[#0078d4] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#026ec1]"
+          >
+            Select platformio.ini
+          </button>
+        </div>
+      </dialog>
 
       <UnkernelSettingsModal
         open={settingsOpen}
