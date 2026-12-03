@@ -943,7 +943,7 @@ export function Workbench() {
             const { LocalDirectoryFs } = await import("../fs/local-directory-fs.ts");
             if (!active) return;
             if (!isWorkspaceBackend(workspaceRef.current)) {
-              const localWs = new LocalDirectoryFs(recent.handle);
+              const localWs = new LocalDirectoryFs(recent.handle, { platformIOConfig: recent.platformIOConfig });
               setWorkspace(localWs);
               bootWorkspace = localWs;
             } else {
@@ -1153,6 +1153,27 @@ export function Workbench() {
     }
   };
 
+  const handleLinkPlatformIOConfig = async () => {
+    if (!workspace.isLocal || !recentRecord || !window.showOpenFilePicker) return;
+    try {
+      const [[handle], { LocalDirectoryFs }] = await Promise.all([
+        window.showOpenFilePicker(),
+        import("../fs/local-directory-fs.ts"),
+      ]);
+      if (!handle || !(workspace instanceof LocalDirectoryFs) || workspaceRef.current !== workspace) return;
+      const platformIOConfig = await workspace.linkPlatformIOConfig(handle);
+      configRevisionRef.current += 1;
+      setConfigRevision(configRevisionRef.current);
+      await refreshTreeAndOpenTabs(workspace);
+      await saveRecentDirectory(recentRecord.handle, platformIOConfig);
+      setRecentRecord({ ...recentRecord, platformIOConfig });
+      setStatusNotice(`Linked ${platformIOConfig.path} in the mounted folder.`);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setStatusNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const handleReconnectRecent = async () => {
     if (!recentRecord) return;
     const [granted, { LocalDirectoryFs }] = await Promise.all([
@@ -1167,7 +1188,7 @@ export function Workbench() {
     saveWorkspaceSessionHint({ kind: "local", name: recentRecord.name });
     setNeedsLocalReconnect(false);
     void clearPersistedImportedWorkspace().catch(() => undefined);
-    setWorkspace(new LocalDirectoryFs(recentRecord.handle));
+    setWorkspace(new LocalDirectoryFs(recentRecord.handle, { platformIOConfig: recentRecord.platformIOConfig }));
     setStatusNotice(null);
   };
 
@@ -1782,14 +1803,13 @@ export function Workbench() {
             <span className="hidden sm:inline">Open File</span>
           </button>
 
-          {workspace.isLocal && (
+          {workspace.isLocal && typeof window.showOpenFilePicker === "function" && (
             <button
               type="button"
-              onClick={() => folderInputRef.current?.click()}
+              onClick={() => void handleLinkPlatformIOConfig()}
               className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
-              title="Import a project copy and reload the workbench"
             >
-              Import Folder
+              Link platformio.ini
             </button>
           )}
 

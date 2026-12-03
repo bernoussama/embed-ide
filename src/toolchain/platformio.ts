@@ -1807,6 +1807,7 @@ export async function readWorkspacePlatformIOProject(
 ): Promise<PlatformIOProject | null> {
   const listedPath = inferPlatformIOConfigPath(activePath, entries);
   if (workspace.isLocal) {
+    let blockedLookup: Error | undefined;
     let dir = activePath ? parentDirOf(activePath) : "/";
     for (;;) {
       const path = listedPath && parentDirOf(listedPath) === dir
@@ -1821,16 +1822,18 @@ export async function readWorkspacePlatformIOProject(
           error.message.includes("'getFileHandle'") &&
           error.message.endsWith("Name is not allowed.")
         ) {
-          throw new Error(
-            `The browser blocked access to ${path} in the mounted folder. Use Import Folder to open a copy of the project.`,
+          blockedLookup = new Error(
+            `The browser blocked access to ${path} in the mounted folder. Use Link platformio.ini to select the original file.`,
             { cause: error },
           );
+        } else if (!(error instanceof FsError && error.code === "ENOENT")) {
+          throw error;
         }
-        if (!(error instanceof FsError && error.code === "ENOENT")) throw error;
       }
       if (dir === "/") break;
       dir = parentDirOf(dir);
     }
+    if (blockedLookup) throw blockedLookup;
     if (activePath || listedPath === "/platformio.ini") return null;
   }
   return listedPath

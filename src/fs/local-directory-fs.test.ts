@@ -209,8 +209,34 @@ describe("LocalDirectoryFs", () => {
     };
     const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
     await expect(readWorkspacePlatformIOProject(fs, null, [])).rejects.toThrow(
-      "Use Import Folder to open a copy of the project.",
+      "Use Link platformio.ini to select the original file.",
     );
+  });
+
+  it("reads a linked config in place when mounted directory lookups reject INI files", async () => {
+    const root = makeFixtureRoot();
+    const config = new InMemoryFileHandle("platformio.ini", "[env:uno]");
+    const handle = config as unknown as FileSystemFileHandle;
+    const directory = root as unknown as FileSystemDirectoryHandle;
+    directory.resolve = async (entry) => entry === handle ? ["platformio.ini"] : null;
+    const rejectIni = async () => {
+      throw new TypeError("Failed to execute 'getFileHandle' on 'FileSystemDirectoryHandle': Name is not allowed.");
+    };
+    root.getFileHandle = rejectIni;
+    const src = root.children.get("src") as InMemoryDirHandle;
+    src.getFileHandle = rejectIni;
+    const fs = new LocalDirectoryFs(directory);
+    await expect(fs.linkPlatformIOConfig(new InMemoryFileHandle("platformio.ini", "") as unknown as FileSystemFileHandle))
+      .rejects.toThrow("inside the mounted folder");
+    const linked = await fs.linkPlatformIOConfig(handle);
+
+    const reopened = new LocalDirectoryFs(directory, { platformIOConfig: linked });
+    const tree = await reopened.listTree();
+    expect(tree.some((entry) => entry.path === "/platformio.ini")).toBe(true);
+    const project = await readWorkspacePlatformIOProject(reopened, "/src/main.ino", tree);
+    expect(project?.environments.map((env) => env.name)).toEqual(["uno"]);
+    await reopened.writeFileText("/platformio.ini", "[env:nano]");
+    expect(await (await handle.getFile()).text()).toBe("[env:nano]");
   });
 
   it("keeps root and shallower sibling files when a deep subtree fills the file limit", async () => {

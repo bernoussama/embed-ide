@@ -52,6 +52,7 @@ declare global {
   }
 
   interface Window {
+    showOpenFilePicker?: () => Promise<FileSystemFileHandle[]>;
     showDirectoryPicker?: (options?: DirectoryPickerOptions) => Promise<FileSystemDirectoryHandle>;
     FileSystemObserver?: FileSystemObserverConstructor;
   }
