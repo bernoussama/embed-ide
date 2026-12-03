@@ -1815,6 +1815,17 @@ export async function readWorkspacePlatformIOProject(
       try {
         return parsePlatformIOIni(await workspace.readFileText(path), path);
       } catch (error) {
+        if (
+          error instanceof FsError &&
+          error.code === "EIO" &&
+          error.message.includes("'getFileHandle'") &&
+          error.message.endsWith("Name is not allowed.")
+        ) {
+          throw new Error(
+            `The browser blocked access to ${path} in the mounted folder. Use Import Folder to open a copy of the project.`,
+            { cause: error },
+          );
+        }
         if (!(error instanceof FsError && error.code === "ENOENT")) throw error;
       }
       if (dir === "/") break;

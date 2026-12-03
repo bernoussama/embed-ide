@@ -1069,21 +1069,29 @@ export function Workbench() {
       const gen = persistGenRef.current;
       const id = `imported:${Date.now()}`;
 
+      const persistImport = () => savePersistedImportedWorkspace(
+        { id, label: rootName, files },
+        () => persistGenRef.current !== gen,
+      );
+
+      if (workspace.isLocal) {
+        // The running shell can hold the old mount open. Boot on the imported copy.
+        await persistImport();
+        if (persistGenRef.current !== gen) return;
+        saveWorkspaceSessionHint({ kind: "imported", id, label: rootName });
+        window.location.reload();
+        return;
+      }
+
       saveWorkspaceSessionHint({ kind: "imported", id, label: rootName });
       setNeedsLocalReconnect(false);
-
-      const imported = new ImportedFolderFs({
+      setWorkspace(new ImportedFolderFs({
         id,
         label: rootName,
         files,
         onMutation: makeMutationHandler(gen),
-      });
-      setWorkspace(imported);
-
-      void savePersistedImportedWorkspace(
-        { id, label: rootName, files },
-        () => persistGenRef.current !== gen,
-      ).catch(() => undefined);
+      }));
+      void persistImport().catch(() => undefined);
 
       const details: string[] = [`${files.size} files`];
       if (skippedCount > 0) details.push(`${skippedCount} ignored`);
@@ -1773,6 +1781,17 @@ export function Workbench() {
             <UploadIcon size={13} />
             <span className="hidden sm:inline">Open File</span>
           </button>
+
+          {workspace.isLocal && (
+            <button
+              type="button"
+              onClick={() => folderInputRef.current?.click()}
+              className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
+              title="Import a project copy and reload the workbench"
+            >
+              Import Folder
+            </button>
+          )}
 
           {recentRecord && !workspace.isLocal && !needsLocalReconnect && (
             <button
