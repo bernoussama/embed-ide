@@ -200,6 +200,19 @@ describe("LocalDirectoryFs", () => {
     expect(project?.environments.map((env) => env.name)).toEqual(["uno"]);
   });
 
+  it("reports how to open a PlatformIO project when Chromium rejects the INI filename", async () => {
+    const root = makeFixtureRoot();
+    root.getFileHandle = async () => {
+      throw new TypeError(
+        "Failed to execute 'getFileHandle' on 'FileSystemDirectoryHandle': Name is not allowed.",
+      );
+    };
+    const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
+    await expect(readWorkspacePlatformIOProject(fs, null, [])).rejects.toThrow(
+      "Use Import Folder to open a copy of the project.",
+    );
+  });
+
   it("keeps root and shallower sibling files when a deep subtree fills the file limit", async () => {
     const root = makeFixtureRoot();
     const lib = new InMemoryDirHandle("lib");
