@@ -1279,11 +1279,39 @@ set -eu
 ${TOOLCHAIN_ENV}
 ${TOOLCHAIN_DATA_SHIM}
 ${buildCoreSeedSnippet(req.fqbn, buildPath)}
+${arduinoSketchPaths(guestSketch, buildPath)}
+if [ "$SKETCH" != "$ORIGINAL_SKETCH" ]; then
+  rm -rf "$SKETCH"
+  mkdir -p "$SKETCH"
+  cp -R "$ORIGINAL_SKETCH/." "$SKETCH"
+  : > "$SKETCH/$(basename "$SKETCH").ino"
+fi
 LIB_FLAG=""
 if [ -d /workspace/libraries ]; then
   LIB_FLAG="--libraries /workspace/libraries"
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --build-path ${shellQuote(buildPath)} $LIB_FLAG ${shellQuote(guestSketch)}
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --build-path ${shellQuote(buildPath)} $LIB_FLAG "$SKETCH"
+`;
+}
+
+function stagedArduinoSketchPath(guestSketch: string, buildPath: string): string {
+  const name = normalizePosixPath(guestSketch).split("/").at(-1) || "sketch";
+  return `${buildPath}-arduino-sketch/${name}`;
+}
+
+// Arduino CLI requires a primary sketch file with the same name as its directory.
+function arduinoSketchPaths(guestSketch: string, buildPath: string): string {
+  return `
+ORIGINAL_SKETCH=${shellQuote(guestSketch)}
+SKETCH="$ORIGINAL_SKETCH"
+MAIN="$SKETCH/$(basename "$SKETCH")"
+if [ ! -e "$MAIN.ino" ] && [ ! -L "$MAIN.ino" ] && [ ! -f "$MAIN.pde" ]; then
+  for source in "$SKETCH"/*.ino "$SKETCH"/*.pde; do
+    [ -f "$source" ] || continue
+    SKETCH=${shellQuote(stagedArduinoSketchPath(guestSketch, buildPath))}
+    break
+  done
+fi
 `;
 }
 
@@ -1310,7 +1338,8 @@ mkdir -p ${shellQuote(stageSketch)}
 set -eu
 ${TOOLCHAIN_ENV}
 ${TOOLCHAIN_DATA_SHIM}
-/opt/toolchains/bin/arduino-cli upload --fqbn ${shellQuote(req.fqbn)} -p ${shellQuote(port)} --input-dir ${shellQuote(buildPath)} ${shellQuote(guestSketch)}
+${arduinoSketchPaths(guestSketch, buildPath)}
+/opt/toolchains/bin/arduino-cli upload --fqbn ${shellQuote(req.fqbn)} -p ${shellQuote(port)} --input-dir ${shellQuote(buildPath)} "$SKETCH"
 `;
 }
 
@@ -1370,6 +1399,10 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
       } catch {
         // Ignore remap read failures on aborted early failures.
       }
+    } else {
+      const guestSketch = resolveGuestSketchPath(req.sketchPath);
+      const workspacePath = guestSketch.replace(/^\/workspace(?=\/|$)/, "").replace(/\/$/, "");
+      stagedFileMap = { [`${stagedArduinoSketchPath(guestSketch, buildPath)}/`]: `${workspacePath}/` };
     }
 
     return {

@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { cloudflare } from "@cloudflare/vite-plugin";
@@ -169,6 +169,18 @@ function embedIdeAssetsPlugin(): Plugin {
     },
     generateBundle() {
       if (!this.environment || this.environment.name === "client") {
+        for (const fileName of [
+          "pwa-sw.js",
+          "pwa/manifest.webmanifest",
+          "pwa/icon-192.png",
+          "pwa/icon-512.png",
+        ]) {
+          this.emitFile({
+            type: "asset",
+            fileName,
+            source: readFileSync(path.join(publicDir, fileName)),
+          });
+        }
         this.emitFile({
           type: "asset",
           fileName: "_headers",

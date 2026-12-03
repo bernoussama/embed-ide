@@ -535,15 +535,16 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
   async listTree(): Promise<WorkspaceEntry[]> {
     let remaining = MAX_IMPORTED_FILES;
 
-    const walk = async (
-      dirHandle: FileSystemDirectoryHandle,
-      dirPath: string,
-      depth: number,
-    ): Promise<WorkspaceEntry[]> => {
-      if (depth >= MAX_TREE_DEPTH || remaining <= 0) {
-        return [];
-      }
+    const root: WorkspaceEntry[] = [];
+    const queue: Array<{
+      dirHandle: FileSystemDirectoryHandle;
+      dirPath: string;
+      depth: number;
+      children: WorkspaceEntry[];
+    }> = [{ dirHandle: this.#root, dirPath: "/", depth: 0, children: root }];
 
+    for (let i = 0; i < queue.length && remaining > 0; i += 1) {
+      const { dirHandle, dirPath, depth, children } = queue[i]!;
       const rawEntries: Array<{
         name: string;
         type: "dir" | "file";
@@ -569,34 +570,33 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
         return a.name.localeCompare(b.name);
       });
 
-      const result: WorkspaceEntry[] = [];
       for (const entry of rawEntries) {
         if (remaining <= 0) break;
         const childPath = dirPath === "/" ? `/${entry.name}` : `${dirPath}/${entry.name}`;
         if (entry.type === "dir") {
-          const children =
-            depth + 1 < MAX_TREE_DEPTH
-              ? await walk(entry.handle as FileSystemDirectoryHandle, childPath, depth + 1)
-              : [];
-          result.push({
+          const subdirectory: WorkspaceEntry[] = [];
+          children.push({
             path: childPath,
             name: entry.name,
             type: "dir",
-            children,
+            children: subdirectory,
           });
+          if (depth + 1 < MAX_TREE_DEPTH) {
+            queue.push({
+              dirHandle: entry.handle as FileSystemDirectoryHandle,
+              dirPath: childPath,
+              depth: depth + 1,
+              children: subdirectory,
+            });
+          }
         } else {
           remaining -= 1;
-          result.push({
-            path: childPath,
-            name: entry.name,
-            type: "file",
-          });
+          children.push({ path: childPath, name: entry.name, type: "file" });
         }
       }
-      return result;
-    };
+    }
 
-    return walk(this.#root, "/", 0);
+    return root;
   }
 
   async readFileText(rawPath: string): Promise<string> {
