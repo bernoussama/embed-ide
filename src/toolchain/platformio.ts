@@ -1,4 +1,5 @@
-import type { WorkspaceEntry } from "../fs/workspace.ts";
+import { FsError } from "unkernel/web";
+import type { EditableWorkspace, WorkspaceEntry } from "../fs/workspace.ts";
 import { BOARD_PRESETS } from "./arduino-cli.ts";
 
 export type PlatformIODiagnosticSeverity = "error" | "warning" | "info";
@@ -1797,6 +1798,33 @@ export function inferPlatformIOConfigPath(
     (inoDir) => !pioDirs.some((pioDir) => isUnderDir(inoDir, pioDir)),
   );
   return hasExternalIno ? null : pioPaths[0]!;
+}
+
+export async function readWorkspacePlatformIOProject(
+  workspace: Pick<EditableWorkspace, "isLocal" | "readFileText">,
+  activePath: string | null,
+  entries: readonly WorkspaceEntry[],
+): Promise<PlatformIOProject | null> {
+  const listedPath = inferPlatformIOConfigPath(activePath, entries);
+  if (workspace.isLocal) {
+    let dir = activePath ? parentDirOf(activePath) : "/";
+    for (;;) {
+      const path = listedPath && parentDirOf(listedPath) === dir
+        ? listedPath
+        : dir === "/" ? "/platformio.ini" : `${dir}/platformio.ini`;
+      try {
+        return parsePlatformIOIni(await workspace.readFileText(path), path);
+      } catch (error) {
+        if (!(error instanceof FsError && error.code === "ENOENT")) throw error;
+      }
+      if (dir === "/") break;
+      dir = parentDirOf(dir);
+    }
+    if (activePath || listedPath === "/platformio.ini") return null;
+  }
+  return listedPath
+    ? parsePlatformIOIni(await workspace.readFileText(listedPath), listedPath)
+    : null;
 }
 
 function findFirstFileByExt(entries: readonly WorkspaceEntry[], preferredExt: string): string | null {

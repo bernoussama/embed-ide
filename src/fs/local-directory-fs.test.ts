@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { FsError } from "unkernel/web";
 import { LocalDirectoryFs } from "./local-directory-fs.ts";
-import { MAX_EDITOR_FILE_BYTES } from "./workspace.ts";
+import { inferPlatformIOConfigPath, readWorkspacePlatformIOProject } from "../toolchain/platformio.ts";
+import { MAX_EDITOR_FILE_BYTES, MAX_IMPORTED_FILES } from "./workspace.ts";
 
 class InMemoryFileHandle {
   readonly kind = "file" as const;
@@ -183,6 +184,39 @@ describe("LocalDirectoryFs", () => {
     await fs.remove("/include/helper.h", false);
     await fs.remove("/include", true);
     expect((await fs.readdir("/")).map((e) => e.name)).toEqual(["src", "README.md"]);
+  });
+
+  it("detects the mounted PlatformIO project when the sidebar omits its config", async () => {
+    const root = makeFixtureRoot();
+    root.children.set(
+      "platformio.ini",
+      new InMemoryFileHandle("platformio.ini", "[env:uno]\nplatform = atmelavr\nboard = uno\nframework = arduino\n"),
+    );
+    const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
+    const tree = (await fs.listTree()).filter((entry) => entry.name !== "platformio.ini");
+    expect(inferPlatformIOConfigPath("/src/main.cpp", tree)).toBeNull();
+    const project = await readWorkspacePlatformIOProject(fs, "/src/main.cpp", tree);
+    expect(project?.configPath).toBe("/platformio.ini");
+    expect(project?.environments.map((env) => env.name)).toEqual(["uno"]);
+  });
+
+  it("keeps root and shallower sibling files when a deep subtree fills the file limit", async () => {
+    const root = makeFixtureRoot();
+    const lib = new InMemoryDirHandle("lib");
+    const vendor = new InMemoryDirHandle("vendor");
+    lib.children.set("vendor", vendor);
+    for (let i = 0; i < MAX_IMPORTED_FILES; i += 1) {
+      const name = `header-${i}.h`;
+      vendor.children.set(name, new InMemoryFileHandle(name, ""));
+    }
+    root.children.set("lib", lib);
+    root.children.set("platformio.ini", new InMemoryFileHandle("platformio.ini", "[env:uno]"));
+    const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
+    const tree = await fs.listTree();
+    expect(inferPlatformIOConfigPath("/src/main.cpp", tree)).toBe("/platformio.ini");
+    expect(tree.find((entry) => entry.path === "/src")?.children).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: "/src/main.ino" })]),
+    );
   });
 
   it("skips ignored build directories in listTree and guards readFileText on binary/oversized files", async () => {

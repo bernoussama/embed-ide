@@ -66,6 +66,7 @@ import {
   analyzePlatformIOEnvironment,
   collectLocalLibraryNames,
   inferPlatformIOConfigPath,
+  readWorkspacePlatformIOProject,
   parsePlatformIOIni,
   resolveWorkspaceContainedPath,
   selectInitialWorkspaceFile,
@@ -394,7 +395,6 @@ export function Workbench() {
   tabsRef.current = tabs;
 
   const sketchDir = useMemo(() => inferSketchDirectory(activePath, tree), [activePath, tree]);
-  const pioConfigPath = useMemo(() => inferPlatformIOConfigPath(activePath, tree), [activePath, tree]);
   const activePioEnv = useMemo(() => {
     if (!pioProject) return null;
     if (selectedPioEnv) {
@@ -440,8 +440,7 @@ export function Workbench() {
   const boardResolutionTargetKey = `${boardPrefKey}:${configRevision}`;
   const isBoardResolving =
     !(workspace instanceof RestoringWorkspacePlaceholder) &&
-    (resolvedBoardKey !== boardResolutionTargetKey ||
-      Boolean(pioConfigPath && pioProject?.configPath !== pioConfigPath));
+    resolvedBoardKey !== boardResolutionTargetKey;
   const buildBlockedReason = useMemo(() => {
     if (isBoardResolving) {
       return "Resolving target board configuration...";
@@ -704,23 +703,17 @@ export function Workbench() {
   // Parse active platformio.ini whenever workspace, active path, tree, or saved config changes.
   useEffect(() => {
     if (workspace instanceof RestoringWorkspacePlaceholder) return;
-    if (!pioConfigPath) {
-      setPioProject(null);
-      setSelectedPioEnv(null);
-      appliedMonitorSpeedKeyRef.current = null;
-      return;
-    }
     let cancelled = false;
     void (async () => {
       try {
-        const iniText = await workspace.readFileText(pioConfigPath);
+        const parsed = await readWorkspacePlatformIOProject(workspace, activePath, tree);
         if (cancelled) return;
-        const parsed = parsePlatformIOIni(iniText, pioConfigPath);
+        if (!parsed) appliedMonitorSpeedKeyRef.current = null;
         setPioProject(parsed);
         setSelectedPioEnv((prev) =>
-          prev && parsed.environments.some((env) => env.name === prev)
+          prev && parsed?.environments.some((env) => env.name === prev)
             ? prev
-            : parsed.defaultEnvName,
+            : parsed?.defaultEnvName ?? null,
         );
       } catch {
         if (!cancelled) {
@@ -732,7 +725,7 @@ export function Workbench() {
     return () => {
       cancelled = true;
     };
-  }, [workspace, pioConfigPath, tree, configRevision]);
+  }, [workspace, activePath, tree, configRevision]);
 
   // Scan installed libraries in .pio/libdeps/<envName> for diagnostic accuracy.
   useEffect(() => {
@@ -1300,13 +1293,11 @@ export function Workbench() {
 
   const resolveFreshBuildSnapshot = useCallback(
     async (nextRevision: number): Promise<BuildSnapshot> => {
-      const currentPioConfigPath = inferPlatformIOConfigPath(activePath, tree);
+      const freshPio = await readWorkspacePlatformIOProject(workspace, activePath, tree);
       const currentSketchDir = inferSketchDirectory(activePath, tree);
       const liveUsbInfo = portManagerRef.current?.board?.usbInfo ?? boardInfo?.usbInfo;
 
-      if (currentPioConfigPath) {
-        const iniText = await workspace.readFileText(currentPioConfigPath);
-        const freshPio = parsePlatformIOIni(iniText, currentPioConfigPath);
+      if (freshPio) {
         setPioProject(freshPio);
 
         const freshEnv =
@@ -1526,7 +1517,7 @@ export function Workbench() {
 
         const baseRemap =
           snapshot.pioCompileOptions ? buildBaseRemap(snapshot, snapshot.pioCompileOptions) : undefined;
-        if (baseRemap && (outcome.stagedFileMap || outcome.hasRealSketchIno !== undefined)) {
+        if (outcome.stagedFileMap || outcome.hasRealSketchIno !== undefined) {
           setLastBuildRemap({
             ...baseRemap,
             hasRealSketchIno: outcome.hasRealSketchIno,
@@ -1543,6 +1534,10 @@ export function Workbench() {
           `\n[embed-ide] Build ${ok ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
         );
         return { ok, snapshot };
+      } catch (error) {
+        appendBuildLog(`\n[embed-ide] Cannot build: ${error instanceof Error ? error.message : String(error)}\n`);
+        setLastBuildSummary({ ok: false, durationMs: 0 });
+        return { ok: false, snapshot };
       } finally {
         if (!(ok && options?.keepBusyOnSuccess)) {
           setBusyAction(null);

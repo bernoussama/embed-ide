@@ -14,3 +14,9 @@ createRoot(rootEl).render(
     <RouterProvider router={router} />
   </StrictMode>,
 );
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("/pwa-sw.js").catch((error: unknown) => {
+    console.warn("Could not register the embed-ide service worker", error);
+  });
+}
