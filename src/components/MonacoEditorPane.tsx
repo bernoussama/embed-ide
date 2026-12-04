@@ -1,4 +1,6 @@
 import { lazy, Suspense } from "react";
+import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
+import type { KernelHandle } from "unkernel/web";
 import { Button, cx, IconButton } from "../ui/primitives.tsx";
 import { CheckIcon, ChevronRightIcon, CloseIcon, DownloadIcon, fileExtensionBadge, PlayIcon, SaveIcon } from "./icons.tsx";
 
@@ -17,6 +19,11 @@ interface MonacoEditorPaneProps {
   activePath: string | null;
   workspaceLabel: string;
   arduinoProjectDir: string | null;
+  cppProject: CppProjectContext;
+  getSourceAccess: () => CppSourceAccess;
+  getKernel: () => KernelHandle | null;
+  getTargetFamily: () => "avr" | "esp32" | null;
+  onStatus?: (message: string) => void;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onChangeContent: (path: string, value: string) => void;
@@ -59,6 +66,11 @@ export function MonacoEditorPane({
   activePath,
   workspaceLabel,
   arduinoProjectDir,
+  cppProject,
+  getSourceAccess,
+  getKernel,
+  getTargetFamily,
+  onStatus,
   onSelectTab,
   onCloseTab,
   onChangeContent,
@@ -198,6 +210,11 @@ export function MonacoEditorPane({
             activePath={activePath}
             hasActiveTab={activeTab !== null}
             arduinoProjectDir={arduinoProjectDir}
+            cppProject={cppProject}
+            getSourceAccess={getSourceAccess}
+            getKernel={getKernel}
+            getTargetFamily={getTargetFamily}
+            onStatus={onStatus}
             onChangeContent={onChangeContent}
             onSaveFile={onSaveFile}
             onCursorChange={onCursorChange}

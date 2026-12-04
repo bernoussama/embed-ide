@@ -81,6 +81,7 @@ import { findMissingLibrary } from "../toolchain/library-suggestions.ts";
 import { installArduinoLibrary, type LibrarySearchResult } from "../toolchain/library-manager.ts";
 import { upsertPlatformIOLibrary } from "../toolchain/platformio-library-config.ts";
 import { detectLanguageLabel } from "../editor/languages.ts";
+import { shellQuote } from "../lsp/paths.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
@@ -437,6 +438,42 @@ export function Workbench() {
         : undefined,
     [tree, pioProject, activePioEnv],
   );
+  const cppProject = useMemo(() => {
+    const includeDirs: string[] = [];
+    const libraryRoots: string[] = [];
+    const add = (list: string[], path: string | null | undefined) => {
+      if (!path || list.includes(path)) return;
+      list.push(path);
+    };
+    if (pioProject) {
+      const projectDir = pioProject.projectDir;
+      add(includeDirs, resolveWorkspaceContainedPath(projectDir, pioProject.platformio.includeDir));
+      add(includeDirs, resolveWorkspaceContainedPath(projectDir, pioProject.platformio.srcDir));
+      add(libraryRoots, resolveWorkspaceContainedPath(projectDir, pioProject.platformio.libDir));
+      add(libraryRoots, projectDir === "/" ? "/libraries" : `${projectDir}/libraries`);
+      if (activePioEnv) {
+        for (const extra of activePioEnv.libExtraDirs) {
+          add(libraryRoots, resolveWorkspaceContainedPath(projectDir, extra));
+        }
+        for (const dep of activePioEnv.localLibDeps) {
+          add(libraryRoots, resolveWorkspaceContainedPath(projectDir, dep.path));
+        }
+        const libdepsRoot = resolveWorkspaceContainedPath(projectDir, pioProject.platformio.libdepsDir);
+        if (libdepsRoot) {
+          add(libraryRoots, libdepsRoot === "/" ? `/${activePioEnv.name}` : `${libdepsRoot}/${activePioEnv.name}`);
+        }
+      }
+    }
+    if (sketchDir) {
+      add(includeDirs, sketchDir);
+      add(libraryRoots, sketchDir === "/" ? "/libraries" : `${sketchDir}/libraries`);
+    }
+    return {
+      cacheKey: `${workspace.id}:${pioProject?.projectDir ?? sketchDir}:${activePioEnv?.name ?? ""}`,
+      includeDirs,
+      libraryRoots,
+    };
+  }, [workspace.id, pioProject, activePioEnv, sketchDir]);
   const activePioAnalysis = useMemo(
     () =>
       activePioEnv
@@ -536,6 +573,14 @@ export function Workbench() {
     [],
   );
 
+  const readGuestText = async (filePath: string): Promise<string | null> => {
+    const vm = runtimeRef.current?.vm;
+    if (!vm || !filePath.startsWith("/") || filePath.includes("\n") || filePath.includes("\0")) return null;
+    const result = await vm.exec("bash", ["-lc", `cat ${shellQuote(filePath)}`], { maxBuffer: 2 * 1024 * 1024 });
+    if (result.exitCode !== 0) return null;
+    return result.stdout;
+  };
+
   const openFile = useCallback(
     async (filePath: string, wsOverride?: EditableWorkspace) => {
       const ws = wsOverride ?? workspace;
@@ -545,7 +590,14 @@ export function Workbench() {
         return;
       }
       try {
-        const content = await ws.readFileText(filePath);
+        let content: string;
+        try {
+          content = await ws.readFileText(filePath);
+        } catch (err) {
+          const guest = await readGuestText(filePath);
+          if (guest == null) throw err;
+          content = guest;
+        }
         const name = filePath.split("/").pop() ?? filePath;
         setTabs((prev) => [
           ...prev,
@@ -564,6 +616,33 @@ export function Workbench() {
     },
     [workspace],
   );
+  const openFileRef = useRef(openFile);
+  openFileRef.current = openFile;
+  const getSourceAccess = useCallback(() => ({
+    async readText(path: string) {
+      try {
+        return await workspaceRef.current.readFileText(path);
+      } catch {
+        return readGuestText(path);
+      }
+    },
+    async listDir(path: string) {
+      const current = workspaceRef.current;
+      if (!isWorkspaceBackend(current)) return [];
+      try {
+        const entries = await current.fs.readdir(path);
+        return entries.map((entry) => ({
+          name: entry.name,
+          type: entry.type === "dir" ? "dir" as const : "file" as const,
+        }));
+      } catch {
+        return [];
+      }
+    },
+    openFile(path: string) {
+      return openFileRef.current(path);
+    },
+  }), []);
 
   const closeTab = useCallback(
     (filePath: string) => {
@@ -2165,6 +2244,17 @@ export function Workbench() {
               activePath={activePath}
               workspaceLabel={workspace.label}
               arduinoProjectDir={activePioAnalysis?.isArduinoFramework ? pioProject?.projectDir ?? null : null}
+              cppProject={cppProject}
+              getSourceAccess={getSourceAccess}
+              getKernel={() => runtimeRef.current?.vm ?? null}
+              getTargetFamily={() => {
+                if (activePioAnalysis?.boardMapping.family) return activePioAnalysis.boardMapping.family;
+                const fqbn = boardResolution.fqbn ?? "";
+                if (fqbn.includes("esp32")) return "esp32";
+                if (fqbn.includes("avr")) return "avr";
+                return null;
+              }}
+              onStatus={(message) => setStatusNotice(message)}
               onSelectTab={setActivePath}
               onCloseTab={closeTab}
               onChangeContent={(filePath, value) => {
