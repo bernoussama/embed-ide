@@ -74,6 +74,7 @@ export interface EnsurePlatformIOLibDepsOptions {
   fetchImpl?: typeof fetch;
   cacheStorage?: CacheStorage | null;
   preloadedIndex?: CompiledArduinoIndex;
+  strictTransitives?: boolean;
 }
 
 export interface EnsureLibDepsResult {
@@ -474,7 +475,7 @@ export async function loadArduinoLibraryIndex(options?: {
   return loader;
 }
 
-function selectBestMatchingVersion(
+export function selectBestMatchingVersion(
   candidates: readonly ArduinoIndexEntry[],
   constraint?: string,
 ): ArduinoIndexEntry | null {
@@ -584,6 +585,21 @@ async function lookupPlatformIORegistryFallback(
   return null;
 }
 
+export async function findResolvableRegistryEntries(
+  spec: Extract<ParsedLibDepSpec, { kind: "registry" }>,
+  index: CompiledArduinoIndex,
+  fetchFn: typeof fetch = globalThis.fetch,
+): Promise<ArduinoIndexEntry[]> {
+  let entries = findMatchingIndexEntries(index, { owner: spec.owner, name: spec.name });
+  if (entries.length === 0) {
+    const meta = await lookupPlatformIORegistryFallback(spec, fetchFn);
+    if (meta) entries = findMatchingIndexEntries(index, {
+      owner: spec.owner ?? meta.owner, name: meta.name ?? spec.name, githubRepo: meta.githubRepo,
+    });
+  }
+  return entries;
+}
+
 async function resolveSingleTarget(
   spec: ParsedLibDepSpec,
   index: CompiledArduinoIndex | null,
@@ -624,21 +640,7 @@ async function resolveSingleTarget(
     };
   }
 
-  let entries = findMatchingIndexEntries(index, {
-    owner: spec.owner,
-    name: spec.name,
-  });
-
-  if (entries.length === 0) {
-    const pioMeta = await lookupPlatformIORegistryFallback(spec, fetchFn);
-    if (pioMeta) {
-      entries = findMatchingIndexEntries(index, {
-        owner: spec.owner ?? pioMeta.owner,
-        name: pioMeta.name ?? spec.name,
-        githubRepo: pioMeta.githubRepo,
-      });
-    }
-  }
+  const entries = await findResolvableRegistryEntries(spec, index, fetchFn);
 
   const picked = selectBestMatchingVersion(entries, spec.versionConstraint);
   if (!picked) return null;
@@ -803,6 +805,7 @@ export async function ensurePlatformIOLibDeps(
     fetchImpl,
     cacheStorage,
     preloadedIndex,
+    strictTransitives,
   } = options;
 
   const satisfiedLocal = new Set<string>();
@@ -874,7 +877,7 @@ export async function ensurePlatformIOLibDeps(
     const item = queue.shift()!;
     const target = await resolveSingleTarget(item.spec, index, fetchFn);
     if (!target) {
-      if (item.isRoot) unresolvedDeps.push(item.spec.raw);
+      if (item.isRoot || strictTransitives) unresolvedDeps.push(item.spec.raw);
       continue;
     }
 
@@ -909,8 +912,12 @@ export async function ensurePlatformIOLibDeps(
           isRoot: false,
         });
       }
+    } else if (strictTransitives && target.dependencies.length > 0) {
+      unresolvedDeps.push(...target.dependencies.map((dep) => dep.name));
     }
   }
+
+  if (strictTransitives && queue.length > 0) unresolvedDeps.push(...queue.map((item) => item.spec.raw));
 
   if (resolvedTargets.length === 0) {
     return { cachedLibDirs: [], unresolvedDeps };
