@@ -16,6 +16,7 @@ interface MonacoEditorPaneProps {
   tabs: readonly EditorTab[];
   activePath: string | null;
   workspaceLabel: string;
+  arduinoProjectDir: string | null;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onChangeContent: (path: string, value: string) => void;
@@ -57,6 +58,7 @@ export function MonacoEditorPane({
   tabs,
   activePath,
   workspaceLabel,
+  arduinoProjectDir,
   onSelectTab,
   onCloseTab,
   onChangeContent,
@@ -195,6 +197,7 @@ export function MonacoEditorPane({
             tabs={tabs}
             activePath={activePath}
             hasActiveTab={activeTab !== null}
+            arduinoProjectDir={arduinoProjectDir}
             onChangeContent={onChangeContent}
             onSaveFile={onSaveFile}
             onCursorChange={onCursorChange}

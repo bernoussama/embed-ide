@@ -1,5 +1,6 @@
 import "monaco-editor/features/codicon/register.js";
 import "monaco-editor/features/find/register.js";
+import "monaco-editor/features/hover/register.js";
 import "monaco-editor/editor/browser/coreCommands.js";
 import "monaco-editor/editor/browser/widget/codeEditor/codeEditorWidget.js";
 import "monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js";
@@ -32,6 +33,7 @@ import * as monaco from "monaco-editor/editor/editor.api.js";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import { useEffect, useRef } from "react";
+import { registerArduinoLanguage } from "../editor/arduino-providers.ts";
 import { detectLanguageId } from "../editor/languages.ts";
 import { registerTomlLanguage } from "../editor/toml-language.ts";
 import type { EditorTab } from "./MonacoEditorPane.tsx";
@@ -80,6 +82,7 @@ interface MonacoCanvasProps {
   tabs: readonly EditorTab[];
   activePath: string | null;
   hasActiveTab: boolean;
+  arduinoProjectDir: string | null;
   onChangeContent: (path: string, value: string) => void;
   onSaveFile: (path: string) => void;
   onCursorChange?: (pos: { line: number; column: number }) => void;
@@ -89,6 +92,7 @@ export default function MonacoCanvas({
   tabs,
   activePath,
   hasActiveTab,
+  arduinoProjectDir,
   onChangeContent,
   onSaveFile,
   onCursorChange,
@@ -97,16 +101,22 @@ export default function MonacoCanvas({
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const suppressingChangeRef = useRef(false);
+  // Values already sent to React. A render can echo an older one while the user is still typing;
+  // writing that back into the model resets the cursor and cancels completion.
+  const emittedContentRef = useRef<Map<string, string[]>>(new Map());
   const activePathRef = useRef<string | null>(activePath);
+  const arduinoProjectDirRef = useRef(arduinoProjectDir);
   const callbacksRef = useRef({ onChangeContent, onSaveFile, onCursorChange });
 
   activePathRef.current = activePath;
+  arduinoProjectDirRef.current = arduinoProjectDir;
   callbacksRef.current = { onChangeContent, onSaveFile, onCursorChange };
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     ensureMonacoEnvironment();
+    const arduinoProviders = registerArduinoLanguage(monaco, () => arduinoProjectDirRef.current);
 
     const editor = monaco.editor.create(el, {
       theme: "embed-dark-modern",
@@ -135,7 +145,11 @@ export default function MonacoCanvas({
       const model = editor.getModel();
       const path = activePathRef.current;
       if (model && path) {
-        callbacksRef.current.onChangeContent(path, model.getValue());
+        const value = model.getValue();
+        const emitted = emittedContentRef.current.get(path) ?? [];
+        emitted.push(value);
+        emittedContentRef.current.set(path, emitted);
+        callbacksRef.current.onChangeContent(path, value);
       }
     });
 
@@ -149,6 +163,7 @@ export default function MonacoCanvas({
     return () => {
       contentDisp.dispose();
       cursorDisp.dispose();
+      for (const provider of arduinoProviders) provider.dispose();
       editor.dispose();
       editorRef.current = null;
       for (const model of modelsRef.current.values()) {
@@ -165,6 +180,7 @@ export default function MonacoCanvas({
       if (!openPaths.has(path)) {
         model.dispose();
         models.delete(path);
+        emittedContentRef.current.delete(path);
       }
     }
 
@@ -172,7 +188,7 @@ export default function MonacoCanvas({
       const targetLang = detectLanguageId(tab.path);
       let model = models.get(tab.path);
       if (!model) {
-        const uri = monaco.Uri.parse(`inmemory://workspace${tab.path}`);
+        const uri = monaco.Uri.from({ scheme: "inmemory", authority: "workspace", path: tab.path });
         model =
           monaco.editor.getModel(uri) ??
           monaco.editor.createModel(tab.content, targetLang, uri);
@@ -184,10 +200,14 @@ export default function MonacoCanvas({
         if (model.getLanguageId() !== targetLang) {
           monaco.editor.setModelLanguage(model, targetLang);
         }
-        if (model.getValue() !== tab.content) {
+        const emitted = emittedContentRef.current.get(tab.path);
+        const echoIndex = emitted?.lastIndexOf(tab.content) ?? -1;
+        if (emitted && echoIndex >= 0) emitted.splice(0, echoIndex + 1);
+        if (model.getValue() !== tab.content && echoIndex < 0) {
           suppressingChangeRef.current = true;
           model.setValue(tab.content);
           suppressingChangeRef.current = false;
+          emittedContentRef.current.set(tab.path, []);
         }
       }
     }

@@ -2018,6 +2018,7 @@ export function Workbench() {
               tabs={tabs}
               activePath={activePath}
               workspaceLabel={workspace.label}
+              arduinoProjectDir={activePioAnalysis?.isArduinoFramework ? pioProject?.projectDir ?? null : null}
               onSelectTab={setActivePath}
               onCloseTab={closeTab}
               onChangeContent={(filePath, value) => {
