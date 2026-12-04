@@ -2,6 +2,10 @@
 
 Browser-based, cross-platform embedded IDE powered by `unkernel` (Linux in WebAssembly with Web Serial / WebUSB passthrough).
 
+## UI design system
+
+Read `docs/design-system.md` before any UI change. Style only with the tokens in `src/styles.css` and the primitives in `src/ui/primitives.tsx`. No raw hex or default Tailwind palette classes; `src/ui/design-system.test.ts` enforces this.
+
 ## Agent skills
 
 ### Issue tracker

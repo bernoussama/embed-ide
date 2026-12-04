@@ -15,7 +15,21 @@ import {
   type PlatformIOEnvironment,
   type PlatformIOProject,
 } from "../toolchain/platformio.ts";
-import { CheckIcon, CloseIcon, PlayIcon } from "./icons.tsx";
+import {
+  Badge,
+  Button,
+  Callout,
+  IconButton,
+  Meter,
+  PropertyRow,
+  Section,
+  Select,
+  StatTile,
+  StatusDot,
+  ViewHeader,
+  type Tone,
+} from "../ui/primitives.tsx";
+import { ChipIcon, CheckIcon, CloseIcon, PlayIcon, SettingsIcon } from "./icons.tsx";
 
 export interface HardwareInspectorPlatformIOProps {
   project: PlatformIOProject;
@@ -93,6 +107,21 @@ export function HardwareInspectorPane({
   const storageMode = caps?.opfsBlockedReason ? "IndexedDB fallback" : "OPFS persistent";
   const hasPresetMatch = BOARD_PRESETS.some((preset) => preset.fqbn === boardResolution.fqbn);
   const customBoardLabel = formatBoardLabel(boardResolution.fqbn);
+  const boardName =
+    BOARD_PRESETS.find((preset) => preset.fqbn === boardResolution.fqbn)?.name ??
+    customBoardLabel;
+  const canFlash = Boolean(caps?.canFlashHardware);
+  const bridgeName = boardInfo ? identifyUsbBridge(boardInfo.usbInfo)?.chipName : undefined;
+  const usbIds = boardInfo ? formatUsbIds(boardInfo.usbInfo) : null;
+  const transportLabel = boardInfo
+    ? boardInfo.transport === "webusb"
+      ? `Direct USB · ${boardInfo.driverName ?? "usbserial"}`
+      : "Web Serial"
+    : "";
+  const connectionTone: Tone = !canFlash ? "warn" : boardInfo ? "ok" : "neutral";
+  const connectionLabel = !canFlash ? "Unavailable" : boardInfo ? "Attached" : "Disconnected";
+  const vmTone: Tone =
+    runtimeState.status === "ready" ? "ok" : runtimeState.status === "error" ? "err" : "warn";
   const pioDiagnostics = platformio
     ? [
         ...platformio.project.parseDiagnostics,
@@ -109,172 +138,42 @@ export function HardwareInspectorPane({
     : sketchDir;
 
   return (
-    <aside className="flex h-full min-h-0 w-[272px] shrink-0 flex-col border-l border-[#2b2b2b] bg-[#181818]">
-      <div className="flex h-[35px] shrink-0 items-center justify-between border-b border-[#2b2b2b] px-3 text-[11px] font-semibold tracking-wider text-[#cccccc]">
-        <span>HARDWARE INSPECTOR</span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded p-1 text-[#8b949e] hover:bg-[#2a2d2e] hover:text-white"
-          title="Close Hardware Inspector (Ctrl/⌘+Alt+B)"
-        >
-          <CloseIcon size={13} />
-        </button>
-      </div>
+    <div className="flex h-full min-h-0 flex-col">
+      <ViewHeader
+        title="Hardware"
+        actions={
+          <>
+            {onOpenSettings && (
+              <IconButton label="Settings" onClick={onOpenSettings}>
+                <SettingsIcon size={14} />
+              </IconButton>
+            )}
+            <IconButton label="Close Hardware Inspector (Ctrl/⌘+Alt+B)" onClick={onClose}>
+              <CloseIcon size={13} />
+            </IconButton>
+          </>
+        }
+      />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2.5">
-        {/* 1. Primary Build & Flash Actions */}
-        <div className="grid grid-cols-[1fr_1.4fr] gap-2">
-          <button
-            type="button"
-            disabled={!isVmReady || busyAction !== null || Boolean(buildBlockedReason)}
-            onClick={onBuild}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-semibold text-white hover:bg-[#373a3d] disabled:opacity-40"
-            title={buildBlockedReason ?? "Verify / Build Sketch (Ctrl/⌘+Shift+B)"}
-          >
-            <CheckIcon size={13} className="text-[#4ec9b0]" />
-            <span>{busyAction === "build" ? "Building..." : "Verify"}</span>
-          </button>
-          <button
-            type="button"
-            disabled={
-              !isVmReady ||
-              busyAction !== null ||
-              !caps?.canFlashHardware ||
-              Boolean(buildBlockedReason)
-            }
-            onClick={onBuildAndFlash}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded bg-[#0078d4] text-xs font-semibold text-white hover:bg-[#1c8ae6] disabled:opacity-40"
-            title={
-              buildBlockedReason
-                ? buildBlockedReason
-                : !caps?.canFlashHardware
-                  ? `USB flashing unavailable: ${caps?.serialBlockedReason ?? caps?.usbBlockedReason ?? "unsupported browser"}`
-                  : "Compile and flash connected board"
-            }
-          >
-            <PlayIcon size={11} />
-            <span>{busyAction === "flash" ? "Flashing..." : "Build & Flash"}</span>
-          </button>
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-2.5">
+        <div className="flex items-center gap-3 px-3.5">
+          <div className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-accent/12 text-accent">
+            <ChipIcon size={26} />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-fg-bright">{boardName}</div>
+            <div className="truncate font-mono text-xs text-fg-muted">
+              {boardResolution.fqbn}
+              {platformio && pioActiveEnv ? ` · env:${pioActiveEnv.name}` : ""}
+            </div>
+          </div>
         </div>
 
-        {platformio && (
-          <section className="flex flex-col gap-2 rounded border border-[#2b2b2b] bg-[#222222] p-2.5">
-            <div className="flex items-center justify-between text-[10.5px] font-semibold tracking-wider text-[#8b949e] uppercase">
-              <span>PlatformIO</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium normal-case ${
-                  platformio.analysis
-                    ? platformio.analysis.isArduinoFramework
-                      ? "bg-[#2ea043]/20 text-[#7ee787]"
-                      : "bg-rose-500/20 text-rose-300"
-                    : "bg-[#2b2b2b] text-[#cccccc]"
-                }`}
-              >
-                {platformio.analysis
-                  ? platformio.analysis.isArduinoFramework
-                    ? "Arduino"
-                    : "Unsupported"
-                  : "platformio.ini"}
-              </span>
-            </div>
-
-            {platformio.project.environments.length > 0 && (
-              <select
-                value={pioActiveEnv?.name ?? ""}
-                disabled={busyAction !== null}
-                onChange={(e) => platformio.onSelectEnv(e.target.value)}
-                className="h-7 w-full rounded border border-[#3c3c3c] bg-[#252526] px-2 text-xs text-white outline-none focus:border-[#0078d4] disabled:opacity-50"
-                title="Select active PlatformIO [env:*] environment"
-              >
-                {platformio.project.environments.map((env) => (
-                  <option key={env.name} value={env.name}>
-                    env:{env.name}
-                    {env.board ? ` (${env.board})` : ""}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {pioActiveEnv && (
-              <div className="flex flex-col gap-1 text-[11px] text-[#8b949e]">
-                <div className="flex items-center justify-between gap-2">
-                  <span>Framework</span>
-                  <span className="truncate font-mono text-[#cccccc]">
-                    {pioActiveEnv.frameworks.join(", ") || "unspecified"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span>Board ID</span>
-                  <span className="truncate font-mono text-[#cccccc]">
-                    {pioActiveEnv.board ?? "unspecified"}
-                  </span>
-                </div>
-                {pioActiveEnv.monitorSpeed !== undefined && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Monitor</span>
-                    <span className="font-mono text-[#cccccc]">
-                      {pioActiveEnv.monitorSpeed} baud
-                    </span>
-                  </div>
-                )}
-                {pioActiveEnv.uploadSpeed !== undefined && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Upload</span>
-                    <span className="font-mono text-[#cccccc]">
-                      {pioActiveEnv.uploadSpeed} baud
-                    </span>
-                  </div>
-                )}
-                {pioActiveEnv.buildFlags.length > 0 && (
-                  <div
-                    className="flex items-center justify-between gap-2"
-                    title={pioActiveEnv.buildFlags.join(" ")}
-                  >
-                    <span>Build Flags</span>
-                    <span className="font-mono text-[#cccccc]">
-                      {pioActiveEnv.buildFlags.length} flag
-                      {pioActiveEnv.buildFlags.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {pioDiagnostics.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                {pioDiagnostics.map((diag, idx) => (
-                  <div
-                    key={`${diag.code}:${diag.envName ?? ""}:${idx}`}
-                    className={`rounded border px-2 py-1.5 text-[11px] leading-snug ${
-                      diag.severity === "error"
-                        ? "border-rose-500/30 bg-rose-950/35 text-rose-200"
-                        : diag.severity === "warning"
-                          ? "border-amber-500/30 bg-amber-950/30 text-amber-200"
-                          : "border-[#3c3c3c] bg-[#252526] text-[#cccccc]"
-                    }`}
-                  >
-                    {diag.message}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* 2. Target Board Card */}
-        <section className="flex flex-col gap-2 rounded border border-[#2b2b2b] bg-[#222222] p-2.5">
-          <div className="flex items-center justify-between text-[10.5px] font-semibold tracking-wider text-[#8b949e] uppercase">
-            <span>Target Board</span>
-            <span className="rounded-full bg-[#0078d4]/15 px-2 py-0.5 text-[10px] font-medium text-[#6cb6ff] normal-case">
-              {boardResolution.source}
-            </span>
-          </div>
-
-          <select
+        <div className="flex items-center gap-2 px-3">
+          <Select
             value={boardResolution.fqbn}
             onChange={(e) => onChangeBoard(e.target.value)}
-            className="h-7 w-full rounded border border-[#3c3c3c] bg-[#252526] px-2 text-xs text-white outline-none focus:border-[#0078d4]"
+            className="min-w-0 flex-1"
           >
             {!hasPresetMatch && (
               <option value={boardResolution.fqbn}>
@@ -288,280 +187,313 @@ export function HardwareInspectorPane({
                 {preset.name} ({preset.fqbn})
               </option>
             ))}
-          </select>
+          </Select>
+          <Badge tone="accent">{boardResolution.source}</Badge>
+        </div>
 
-          {platformio ? (
-            <div className="flex flex-col gap-1 text-[11px] text-[#8b949e]">
-              <div className="flex items-center justify-between gap-2">
-                <span>Project</span>
-                <span className="truncate font-mono text-[#cccccc]">
-                  {platformio.project.projectDir}
+        <div className="flex gap-1.5 px-3">
+          <Button
+            variant="secondary"
+            className="flex-1"
+            icon={<CheckIcon size={13} className="text-ok" />}
+            disabled={!isVmReady || busyAction !== null || Boolean(buildBlockedReason)}
+            onClick={onBuild}
+            title={buildBlockedReason ?? "Verify / Build Sketch (Ctrl/⌘+Shift+B)"}
+          >
+            {busyAction === "build" ? "Building..." : "Verify"}
+          </Button>
+          <Button
+            variant="primary"
+            className="flex-1"
+            icon={<PlayIcon size={11} />}
+            disabled={!isVmReady || busyAction !== null || !canFlash || Boolean(buildBlockedReason)}
+            onClick={onBuildAndFlash}
+            title={
+              buildBlockedReason
+                ? buildBlockedReason
+                : !canFlash
+                  ? `USB flashing unavailable: ${caps?.serialBlockedReason ?? caps?.usbBlockedReason ?? "unsupported browser"}`
+                  : "Compile and flash connected board"
+            }
+          >
+            {busyAction === "flash" ? "Flashing..." : "Build & Flash"}
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 px-3">
+          <StatTile
+            label="Flash"
+            value={memoryUsage ? `${memoryUsage.flashPercent}%` : "—"}
+            detail={
+              memoryUsage
+                ? `${formatBytesCompact(memoryUsage.flashUsedBytes)} / ${formatBytesCompact(memoryUsage.flashMaxBytes)}`
+                : "Not built"
+            }
+          >
+            {memoryUsage && <Meter percent={memoryUsage.flashPercent} />}
+          </StatTile>
+          <StatTile
+            label="SRAM"
+            value={memoryUsage?.ramPercent !== undefined ? `${memoryUsage.ramPercent}%` : "—"}
+            detail={
+              memoryUsage?.ramUsedBytes !== undefined && memoryUsage.ramMaxBytes !== undefined
+                ? `${formatBytesCompact(memoryUsage.ramUsedBytes)} / ${formatBytesCompact(memoryUsage.ramMaxBytes)}`
+                : "Not built"
+            }
+          >
+            {memoryUsage?.ramPercent !== undefined && <Meter percent={memoryUsage.ramPercent} />}
+          </StatTile>
+          <StatTile
+            label="Port"
+            value={
+              boardInfo ? (
+                <span className="flex items-center gap-1.5">
+                  <StatusDot tone="ok" />
+                  <span className="truncate font-mono text-sm">{boardInfo.portPath}</span>
                 </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span>src</span>
-                <span className="truncate font-mono text-[#cccccc]">{pioSrcDisplay}</span>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[#8b949e]">
-              <span>Sketch</span>
-              <span className="truncate font-mono text-[#cccccc]">{sketchDir}</span>
-            </div>
-          )}
+              ) : (
+                "None"
+              )
+            }
+            detail={
+              boardInfo
+                ? [transportLabel, bridgeName].filter(Boolean).join(" · ")
+                : canFlash
+                  ? "Not connected"
+                  : "USB unavailable"
+            }
+          />
+          <StatTile
+            label="Last build"
+            value={lastBuildSummary ? `${(lastBuildSummary.durationMs / 1000).toFixed(1)} s` : "—"}
+            valueClassName={
+              lastBuildSummary ? (lastBuildSummary.ok ? "text-ok" : "text-err") : undefined
+            }
+            detail={lastBuildSummary ? (lastBuildSummary.ok ? "passed" : "failed") : "Not built"}
+          />
+        </div>
 
-          {platformio ? (
-            platformio.onResetBoardToPlatformIO && (
-              <button
-                type="button"
-                onClick={platformio.onResetBoardToPlatformIO}
-                className="h-7 w-full rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-medium text-[#cccccc] hover:bg-[#373a3d] hover:text-white"
-                title="Clear manual preset override and use board from platformio.ini"
-              >
-                Reset to platformio.ini
-              </button>
-            )
-          ) : (
-            <button
-              type="button"
-              onClick={onSaveSketchYaml}
-              className="h-7 w-full rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-medium text-[#cccccc] hover:bg-[#373a3d] hover:text-white"
-              title="Write sketch.yaml into active sketch directory"
-            >
-              Save sketch.yaml
-            </button>
-          )}
-        </section>
-
-        {/* 3. USB & Serial Drivers Card */}
-        <section className="flex flex-col gap-2 rounded border border-[#2b2b2b] bg-[#222222] p-2.5">
-          <div className="flex items-center justify-between text-[10.5px] font-semibold tracking-wider text-[#8b949e] uppercase">
-            <span>USB &amp; Serial Drivers</span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-medium normal-case ${
-                !caps?.canFlashHardware
-                  ? "bg-amber-500/15 text-amber-300"
-                  : boardInfo
-                    ? "bg-[#2ea043]/20 text-[#7ee787]"
-                    : "bg-[#2b2b2b] text-[#8b949e]"
-              }`}
-            >
-              {!caps?.canFlashHardware
-                ? "Unavailable"
-                : boardInfo
-                  ? "Attached"
-                  : "Disconnected"}
-            </span>
-          </div>
-
-          {boardInfo ? (
-            <div className="flex flex-col gap-0.5 text-[11.5px]">
-              <div className="font-medium text-white">{boardInfo.label}</div>
-              <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-[#4ec9b0]">
-                <span>{boardInfo.portPath}</span>
-                <span className="rounded bg-[#252526] px-1.5 py-0.5 text-[10px] text-[#9cdcfe]">
-                  {boardInfo.transport === "webusb"
-                    ? `Direct USB · ${boardInfo.driverName ?? "usbserial"}`
-                    : "Web Serial"}
-                </span>
-              </div>
-              {(identifyUsbBridge(boardInfo.usbInfo) || formatUsbIds(boardInfo.usbInfo)) && (
-                <div className="font-mono text-[10.5px] text-[#8b949e]">
-                  {[
-                    identifyUsbBridge(boardInfo.usbInfo)?.chipName,
-                    formatUsbIds(boardInfo.usbInfo),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+        <div>
+          <Section title="Connection" meta={<Badge tone={connectionTone}>{connectionLabel}</Badge>}>
+            <div className="flex flex-col gap-2">
+              {boardInfo ? (
+                <div className="flex flex-col gap-0.5 px-3 text-ui">
+                  <div className="font-medium text-fg-bright">{boardInfo.label}</div>
+                  {usbIds && <div className="font-mono text-xs text-fg-muted">{usbIds}</div>}
+                </div>
+              ) : (
+                <div className="px-3 text-xs text-fg-muted">
+                  {!canFlash
+                    ? (caps?.serialBlockedReason ?? caps?.usbBlockedReason ?? "USB flashing unavailable.")
+                    : "No board attached. Use Direct USB for driverless CH340 / CP210x / FTDI / PL2303."}
                 </div>
               )}
-            </div>
-          ) : (
-            <div className="text-[11.5px] text-[#8b949e]">
-              {!caps?.canFlashHardware
-                ? caps?.serialBlockedReason ?? caps?.usbBlockedReason ?? "USB flashing unavailable."
-                : "No board attached. Use Direct USB for driverless CH340 / CP210x / FTDI / PL2303."}
-            </div>
-          )}
 
-          {boardInfo ? (
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                disabled={busyAction !== null || isConnectingBoard}
-                onClick={onConnectBoard}
-                className="h-7 rounded border border-[#2ea043]/40 bg-[#2ea043]/15 text-xs font-medium text-[#7ee787] transition hover:bg-[#2ea043]/25 disabled:opacity-40"
-              >
-                Disconnect
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSerialMonitor}
-                className="h-7 rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-medium text-[#cccccc] hover:bg-[#373a3d] hover:text-white"
-              >
-                Serial Monitor
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  disabled={!caps?.canUseWebSerial || busyAction !== null || isConnectingBoard}
-                  onClick={onConnectBoard}
-                  className="h-7 rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-medium text-[#cccccc] transition hover:bg-[#373a3d] hover:text-white disabled:opacity-40"
-                  title={
-                    caps?.serialBlockedReason ??
-                    "Connect via host OS serial driver (/dev/ttyACM0)"
-                  }
-                >
-                  Web Serial
-                </button>
-                <button
-                  type="button"
-                  disabled={!caps?.canUseWebUsb || !isVmReady || busyAction !== null || isConnectingBoard}
-                  onClick={onConnectUsb}
-                  className="h-7 rounded border border-[#0078d4]/40 bg-[#0078d4]/15 text-xs font-medium text-[#6cb6ff] transition hover:bg-[#0078d4]/25 hover:text-white disabled:opacity-40"
-                  title={
-                    caps?.usbBlockedReason ??
-                    (!isVmReady
-                      ? "Wait for unkernel Linux VM to finish booting"
-                      : isConnectingBoard
-                        ? "Connecting USB board..."
-                        : "Pass raw USB device directly to unkernel built-in ch341, cp210x, ftdi_sio, pl2303 drivers (/dev/ttyUSB0)")
-                  }
-                >
-                  {isConnectingBoard ? "Connecting..." : "Direct USB"}
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenSerialMonitor}
-                className="h-7 w-full rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-medium text-[#cccccc] hover:bg-[#373a3d] hover:text-white"
-              >
-                Serial Monitor
-              </button>
-            </div>
-          )}
-
-          <div className="text-[10px] text-[#6e7681]">
-            Built-in VM drivers: ch341 · cp210x · ftdi_sio · pl2303
-          </div>
-        </section>
-
-        {/* 4. Memory Footprint Card */}
-        <section className="flex flex-col gap-2 rounded border border-[#2b2b2b] bg-[#222222] p-2.5">
-          <div className="flex items-center justify-between text-[10.5px] font-semibold tracking-wider text-[#8b949e] uppercase">
-            <span>Memory Footprint</span>
-            {lastBuildSummary ? (
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold normal-case ${
-                  lastBuildSummary.ok
-                    ? "bg-[#2ea043]/20 text-[#7ee787]"
-                    : "bg-rose-500/20 text-rose-300"
-                }`}
-              >
-                {lastBuildSummary.ok ? "PASS" : "FAIL"} {(lastBuildSummary.durationMs / 1000).toFixed(1)}s
-              </span>
-            ) : (
-              <span className="text-[10px] text-[#6e7681] normal-case">Not built</span>
-            )}
-          </div>
-
-          {memoryUsage ? (
-            <div className="flex flex-col gap-2.5 text-[11px]">
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between text-[#cccccc]">
-                  <span>Flash Storage</span>
-                  <span className="font-mono text-[10.5px]">
-                    {formatBytesCompact(memoryUsage.flashUsedBytes)} /{" "}
-                    {formatBytesCompact(memoryUsage.flashMaxBytes)} ({memoryUsage.flashPercent}%)
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#181818]">
-                  <div
-                    className="h-full rounded-full bg-[#4ec9b0] transition-all duration-300"
-                    style={{ width: `${Math.min(100, Math.max(2, memoryUsage.flashPercent))}%` }}
-                  />
-                </div>
+              <div className="flex flex-col gap-1.5 px-3">
+                {boardInfo ? (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      disabled={busyAction !== null || isConnectingBoard}
+                      onClick={onConnectBoard}
+                    >
+                      Disconnect
+                    </Button>
+                    <Button onClick={onOpenSerialMonitor}>Serial Monitor</Button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Button
+                        disabled={!caps?.canUseWebSerial || busyAction !== null || isConnectingBoard}
+                        onClick={onConnectBoard}
+                        title={
+                          caps?.serialBlockedReason ??
+                          "Connect via host OS serial driver (/dev/ttyACM0)"
+                        }
+                      >
+                        Web Serial
+                      </Button>
+                      <Button
+                        disabled={
+                          !caps?.canUseWebUsb || !isVmReady || busyAction !== null || isConnectingBoard
+                        }
+                        onClick={onConnectUsb}
+                        title={
+                          caps?.usbBlockedReason ??
+                          (!isVmReady
+                            ? "Wait for unkernel Linux VM to finish booting"
+                            : isConnectingBoard
+                              ? "Connecting USB board..."
+                              : "Pass raw USB device directly to unkernel built-in ch341, cp210x, ftdi_sio, pl2303 drivers (/dev/ttyUSB0)")
+                        }
+                      >
+                        {isConnectingBoard ? "Connecting..." : "Direct USB"}
+                      </Button>
+                    </div>
+                    <Button onClick={onOpenSerialMonitor}>Serial Monitor</Button>
+                  </>
+                )}
               </div>
 
-              {memoryUsage.ramUsedBytes !== undefined &&
-                memoryUsage.ramMaxBytes !== undefined &&
-                memoryUsage.ramPercent !== undefined && (
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-[#cccccc]">
-                      <span>Dynamic SRAM</span>
-                      <span className="font-mono text-[10.5px]">
-                        {formatBytesCompact(memoryUsage.ramUsedBytes)} /{" "}
-                        {formatBytesCompact(memoryUsage.ramMaxBytes)} ({memoryUsage.ramPercent}%)
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#181818]">
-                      <div
-                        className="h-full rounded-full bg-[#0078d4] transition-all duration-300"
-                        style={{ width: `${Math.min(100, Math.max(2, memoryUsage.ramPercent))}%` }}
-                      />
-                    </div>
+              <div className="px-3 text-[11px] text-fg-dim">
+                Built-in VM drivers: ch341 · cp210x · ftdi_sio · pl2303
+              </div>
+            </div>
+          </Section>
+
+          {platformio ? (
+            <Section
+              title="PlatformIO"
+              meta={
+                <Badge
+                  tone={
+                    platformio.analysis
+                      ? platformio.analysis.isArduinoFramework
+                        ? "ok"
+                        : "err"
+                      : "neutral"
+                  }
+                >
+                  {platformio.analysis
+                    ? platformio.analysis.isArduinoFramework
+                      ? "Arduino"
+                      : "Unsupported"
+                    : "platformio.ini"}
+                </Badge>
+              }
+            >
+              <div className="flex flex-col gap-2">
+                {platformio.project.environments.length > 0 && (
+                  <div className="px-3">
+                    <Select
+                      value={pioActiveEnv?.name ?? ""}
+                      disabled={busyAction !== null}
+                      onChange={(e) => platformio.onSelectEnv(e.target.value)}
+                      title="Select active PlatformIO [env:*] environment"
+                    >
+                      {platformio.project.environments.map((env) => (
+                        <option key={env.name} value={env.name}>
+                          env:{env.name}
+                          {env.board ? ` (${env.board})` : ""}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
                 )}
-            </div>
+
+                <div>
+                  {pioActiveEnv && (
+                    <>
+                      <PropertyRow
+                        label="Framework"
+                        value={pioActiveEnv.frameworks.join(", ") || "unspecified"}
+                      />
+                      <PropertyRow label="Board ID" value={pioActiveEnv.board ?? "unspecified"} />
+                      {pioActiveEnv.monitorSpeed !== undefined && (
+                        <PropertyRow label="Monitor" value={`${pioActiveEnv.monitorSpeed} baud`} />
+                      )}
+                      {pioActiveEnv.uploadSpeed !== undefined && (
+                        <PropertyRow label="Upload" value={`${pioActiveEnv.uploadSpeed} baud`} />
+                      )}
+                      {pioActiveEnv.buildFlags.length > 0 && (
+                        <PropertyRow
+                          label="Build Flags"
+                          title={pioActiveEnv.buildFlags.join(" ")}
+                          value={`${pioActiveEnv.buildFlags.length} flag${pioActiveEnv.buildFlags.length === 1 ? "" : "s"}`}
+                        />
+                      )}
+                    </>
+                  )}
+                  <PropertyRow label="Project" value={platformio.project.projectDir} />
+                  <PropertyRow label="src" value={pioSrcDisplay} />
+                </div>
+
+                {pioDiagnostics.length > 0 && (
+                  <div className="flex flex-col gap-1.5 px-3">
+                    {pioDiagnostics.map((diag, idx) => (
+                      <Callout
+                        key={`${diag.code}:${diag.envName ?? ""}:${idx}`}
+                        tone={
+                          diag.severity === "error"
+                            ? "err"
+                            : diag.severity === "warning"
+                              ? "warn"
+                              : "neutral"
+                        }
+                      >
+                        {diag.message}
+                      </Callout>
+                    ))}
+                  </div>
+                )}
+
+                {platformio.onResetBoardToPlatformIO && (
+                  <div className="px-3">
+                    <Button
+                      className="w-full"
+                      onClick={platformio.onResetBoardToPlatformIO}
+                      title="Clear manual preset override and use board from platformio.ini"
+                    >
+                      Reset to platformio.ini
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </Section>
           ) : (
-            <div className="text-[11.5px] text-[#8b949e]">
-              Run Verify or Build &amp; Flash to measure Flash and SRAM usage.
-            </div>
+            <Section title="Sketch">
+              <div className="flex flex-col gap-2">
+                <PropertyRow label="Sketch" value={sketchDir} />
+                <div className="px-3">
+                  <Button
+                    className="w-full"
+                    onClick={onSaveSketchYaml}
+                    title="Write sketch.yaml into active sketch directory"
+                  >
+                    Save sketch.yaml
+                  </Button>
+                </div>
+              </div>
+            </Section>
           )}
-        </section>
 
-        {/* 5. Unkernel Linux VM Telemetry */}
-        <section className="flex flex-col gap-2 rounded border border-[#2b2b2b] bg-[#222222] p-2.5">
-          <div className="flex items-center justify-between text-[10.5px] font-semibold tracking-wider text-[#8b949e] uppercase">
-            <span>Unkernel Linux VM</span>
-            <span className="flex items-center gap-1.5 text-[10px] font-medium text-[#cccccc] normal-case">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  runtimeState.status === "ready"
-                    ? "bg-[#3fb950]"
-                    : runtimeState.status === "error"
-                      ? "bg-rose-500"
-                      : "animate-pulse bg-amber-400"
-                }`}
-              />
-              <span>{runtimeState.status}</span>
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-0.5 text-[11.5px] text-[#cccccc]">
-            <div>
-              {runtimeState.status === "ready"
-                ? `Debian arm64 · ${runtimeState.cpus} vCPU · ${formatMemoryMiB(runtimeState.memoryMiB)}`
-                : runtimeState.stageLabel}
+          <Section
+            title="Linux VM"
+            defaultOpen={false}
+            meta={
+              <>
+                <StatusDot tone={vmTone} pulse={vmTone === "warn"} />
+                <span>{runtimeState.status}</span>
+              </>
+            }
+          >
+            <div className="flex flex-col gap-2">
+              <div>
+                {runtimeState.status === "ready" ? (
+                  <>
+                    <PropertyRow label="vCPU" value={runtimeState.cpus} />
+                    <PropertyRow label="Memory" value={formatMemoryMiB(runtimeState.memoryMiB)} />
+                    <PropertyRow label="Storage" value={storageMode} />
+                    <PropertyRow label="Toolchains" value="/opt/toolchains (EROFS)" />
+                  </>
+                ) : (
+                  <div className="px-3 text-xs text-fg-muted">{runtimeState.stageLabel}</div>
+                )}
+              </div>
+              <div className="flex gap-1.5 px-3">
+                <Button className="flex-1" onClick={onOpenShell}>
+                  Open Shell
+                </Button>
+                {onOpenSettings && (
+                  <Button className="flex-1" onClick={onOpenSettings}>
+                    Settings
+                  </Button>
+                )}
+              </div>
             </div>
-            <div className="text-[11px] text-[#8b949e]">
-              {storageMode} · /opt/toolchains (EROFS)
-            </div>
-          </div>
-
-          <div className={onOpenSettings ? "grid grid-cols-2 gap-1.5" : ""}>
-            <button
-              type="button"
-              onClick={onOpenShell}
-              className="h-7 w-full rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-medium text-[#cccccc] hover:bg-[#373a3d] hover:text-white"
-            >
-              Open Shell
-            </button>
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="h-7 w-full rounded border border-[#3c3c3c] bg-[#2a2d2e] text-xs font-medium text-[#cccccc] hover:bg-[#373a3d] hover:text-white"
-              >
-                Settings
-              </button>
-            )}
-          </div>
-        </section>
+          </Section>
+        </div>
       </div>
-    </aside>
+    </div>
   );
 }

@@ -89,16 +89,15 @@ import {
   FolderOpenIcon,
   PanelBottomIcon,
   PlugIcon,
-  RemoteIcon,
   SearchIcon,
   SidebarLeftIcon,
   SidebarRightIcon,
-  TerminalIcon,
   UploadIcon,
   WarningIcon,
 } from "./icons.tsx";
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
+import { Button, cx, IconButton, Panel, StatusDot } from "../ui/primitives.tsx";
 
 function flattenFiles(entries: readonly WorkspaceEntry[]): string[] {
   const out: string[] = [];
@@ -1797,107 +1796,87 @@ export function Workbench() {
 
   const activeFileName = activePath ? activePath.split("/").pop() ?? activePath : "No file";
 
+  const vmTone = runtimeState.status === "ready" ? "ok" : runtimeState.status === "error" ? "err" : "warn";
+  const statusChip =
+    "inline-flex h-5 items-center gap-1.5 rounded-ctl px-1.5 whitespace-nowrap hover:bg-white/8 hover:text-fg-bright";
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[#181818] text-[#cccccc]">
-      {/* 35px VS Code Dark Modern Title Bar */}
-      <header className="grid h-[35px] shrink-0 grid-cols-[1fr_minmax(220px,440px)_1fr] items-center gap-2 border-b border-[#2b2b2b] bg-[#181818] px-2.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="flex items-center gap-1.5 pr-1 text-xs font-semibold text-white">
-            <ChipIcon size={15} className="text-[#3794ff]" />
+    <div className="flex h-screen flex-col overflow-hidden bg-chrome text-ui text-fg">
+      {/* 40px title bar */}
+      <header className="grid h-10 shrink-0 grid-cols-[1fr_minmax(220px,440px)_1fr] items-center gap-2 bg-chrome px-2.5">
+        <div className="flex min-w-0 items-center gap-1">
+          <span className="flex items-center gap-1.5 pr-2 text-ui font-semibold text-fg-bright">
+            <ChipIcon size={16} className="text-accent-fg" />
             <span>embed-ide</span>
           </span>
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            icon={<FolderOpenIcon size={13} />}
             onClick={() => void handleOpenLocalFolder()}
-            className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
             title={
               caps?.hasDirectoryPicker
                 ? "Mount a local project folder (live disk sync)"
                 : "Import a project folder from your computer"
             }
           >
-            <FolderOpenIcon size={13} />
-            <span>Open Folder</span>
-          </button>
+            Open Folder
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            icon={<UploadIcon size={13} />}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-6 items-center gap-1 rounded px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
             title="Import one or more files from your computer into the workspace"
           >
-            <UploadIcon size={13} />
             <span className="hidden sm:inline">Open File</span>
-          </button>
+          </Button>
 
           {workspace.isLocal && typeof window.showOpenFilePicker === "function" && (
-            <button
-              type="button"
-              onClick={() => void handleLinkPlatformIOConfig()}
-              className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
-            >
+            <Button variant="ghost" onClick={() => void handleLinkPlatformIOConfig()}>
               Link platformio.ini
-            </button>
+            </Button>
           )}
 
           {recentRecord && !workspace.isLocal && !needsLocalReconnect && (
-            <button
-              type="button"
-              onClick={() => void handleReconnectRecent()}
-              className="h-6 truncate rounded border border-[#0078d4]/40 bg-[#0078d4]/15 px-2 text-xs text-[#6cb6ff] hover:bg-[#0078d4]/25"
-            >
+            <Button variant="secondary" className="truncate" onClick={() => void handleReconnectRecent()}>
               Reconnect {recentRecord.name}
-            </button>
+            </Button>
           )}
 
           {(workspace.isLocal || workspace.id.startsWith("imported:")) && (
-            <button
-              type="button"
-              onClick={() => void handleSwitchToStarter()}
-              className="h-6 rounded border border-[#3c3c3c] bg-[#222222] px-2 text-xs text-[#cccccc] hover:bg-[#2a2d2e]"
-            >
+            <Button variant="ghost" onClick={() => void handleSwitchToStarter()}>
               Starter
-            </button>
+            </Button>
           )}
         </div>
 
-        {/* Centered Command Center */}
+        {/* Centered command center */}
         <button
           type="button"
           onClick={() => {
             setQuickQuery("");
             setQuickOpen(true);
           }}
-          className="flex h-6 w-full items-center justify-center gap-2 rounded-md border border-[#3c3c3c] bg-[#222222] px-3 text-xs text-[#8b949e] hover:border-[#0078d4] hover:bg-[#272727] hover:text-[#cccccc]"
+          className="flex h-7 w-full items-center justify-center gap-2 rounded-md border border-border-strong bg-white/[0.03] px-3 text-xs text-fg-muted transition-colors hover:bg-white/[0.06]"
           title="Quick Open File (Ctrl/⌘+P)"
         >
           <SearchIcon size={12} />
           <span className="truncate">
-            {workspace.label} — <strong className="font-medium text-[#cccccc]">{activeFileName}</strong>
+            {workspace.label} — <strong className="font-medium text-fg">{activeFileName}</strong>
           </span>
-          <kbd className="rounded border border-[#3c3c3c] px-1 font-mono text-[10px] text-[#8b949e]">
-            ⌘P
-          </kbd>
+          <kbd className="rounded-ctl border border-border-strong px-1 font-mono text-[10px] text-fg-muted">⌘P</kbd>
         </button>
 
-        {/* Right VM Telemetry + Layout Toggles */}
+        {/* VM telemetry + layout toggles */}
         <div className="flex items-center justify-end gap-1">
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex h-6 items-center gap-1.5 rounded border border-[#2b2b2b] bg-[#222526] px-2 text-[11px] text-[#cccccc] transition hover:border-[#0078d4] hover:bg-[#2a2d2e] hover:text-white"
+            className="flex h-7 items-center gap-1.5 rounded-ctl px-2 text-xs text-fg transition-colors hover:bg-white/8 hover:text-fg-bright"
             title="Configure unkernel VM settings (CPUs, Memory, JIT)"
           >
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                runtimeState.status === "ready"
-                  ? "bg-[#3fb950]"
-                  : runtimeState.status === "error"
-                    ? "bg-rose-500"
-                    : "animate-pulse bg-amber-400"
-              }`}
-            />
+            <StatusDot tone={vmTone} pulse={vmTone === "warn"} />
             <span className="truncate">
               {runtimeState.status === "ready"
                 ? `Debian ${runtimeState.cpus}x · ${formatMemoryMiB(runtimeState.memoryMiB)}`
@@ -1905,74 +1884,49 @@ export function Workbench() {
             </span>
           </button>
 
-          <button
-            type="button"
+          <IconButton
+            label="Toggle Primary Sidebar (Ctrl/⌘+B)"
+            active={showPrimarySidebar}
             onClick={() => setShowPrimarySidebar((v) => !v)}
-            className={`grid h-6 w-6 place-items-center rounded transition ${
-              showPrimarySidebar
-                ? "bg-[#2a2d2e] text-white"
-                : "text-[#8b949e] hover:bg-[#2a2d2e] hover:text-white"
-            }`}
-            title="Toggle Primary Sidebar (Ctrl/⌘+B)"
           >
             <SidebarLeftIcon size={15} />
-          </button>
-
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            label="Toggle Bottom Panel (Ctrl/⌘+J)"
+            active={showBottomPanel}
             onClick={() => setShowBottomPanel((v) => !v)}
-            className={`grid h-6 w-6 place-items-center rounded transition ${
-              showBottomPanel
-                ? "bg-[#2a2d2e] text-white"
-                : "text-[#8b949e] hover:bg-[#2a2d2e] hover:text-white"
-            }`}
-            title="Toggle Bottom Panel (Ctrl/⌘+J)"
           >
             <PanelBottomIcon size={15} />
-          </button>
-
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            label="Toggle Hardware Inspector (Ctrl/⌘+Alt+B)"
+            active={showRightInspector}
             onClick={() => setShowRightInspector((v) => !v)}
-            className={`grid h-6 w-6 place-items-center rounded transition ${
-              showRightInspector
-                ? "bg-[#2a2d2e] text-white"
-                : "text-[#8b949e] hover:bg-[#2a2d2e] hover:text-white"
-            }`}
-            title="Toggle Hardware Inspector (Ctrl/⌘+Alt+B)"
           >
             <SidebarRightIcon size={15} />
-          </button>
+          </IconButton>
         </div>
       </header>
 
       {needsLocalReconnect && recentRecord && !workspace.isLocal && (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#0078d4]/30 bg-[#0d2844] px-3 py-1.5 text-xs text-[#d0e7ff]">
+        <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs text-fg">
           <span>
-            Local folder <strong className="font-semibold text-white">{recentRecord.name}</strong>{" "}
+            Local folder <strong className="font-semibold text-fg-bright">{recentRecord.name}</strong>{" "}
             needs permission to remount after refresh.
           </span>
           <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleReconnectRecent()}
-              className="rounded bg-[#0078d4] px-2.5 py-0.5 font-medium text-white hover:bg-[#1c8ae6]"
-            >
+            <Button variant="primary" className="h-6" onClick={() => void handleReconnectRecent()}>
               Reconnect {recentRecord.name}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSwitchToStarter()}
-              className="rounded border border-[#3c3c3c] bg-[#222222] px-2 py-0.5 text-[#cccccc] hover:bg-[#2a2d2e]"
-            >
+            </Button>
+            <Button variant="secondary" className="h-6" onClick={() => void handleSwitchToStarter()}>
               Use Starter
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
       {caps && (!caps.support.ok || !caps.canFlashHardware || caps.serialBlockedReason) && (
-        <div className="shrink-0 border-b border-amber-500/25 bg-[#2b2416] px-3 py-1 text-[11.5px] text-amber-200">
+        <div className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
           {!caps.support.ok ? (
             <span>
               Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
@@ -1993,156 +1947,73 @@ export function Workbench() {
       )}
 
       {statusNotice && (
-        <div className="flex shrink-0 items-center justify-between border-b border-[#2b2b2b] bg-[#222222] px-3 py-1 text-xs text-[#cccccc]">
+        <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-border-strong bg-raised px-3 py-1.5 text-xs text-fg">
           <span>{statusNotice}</span>
           <button
             type="button"
             onClick={() => setStatusNotice(null)}
-            className="text-[#8b949e] hover:text-white"
+            className="text-fg-muted hover:text-fg-bright"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Middle Dual-Sidebar Workbench */}
-      <div className="flex min-h-0 flex-1">
-        {/* 48px VS Code Activity Bar */}
-        <nav
-          aria-label="Activity Bar"
-          className="flex w-[48px] shrink-0 flex-col items-center justify-between border-r border-[#2b2b2b] bg-[#181818] py-1"
-        >
-          <div className="flex w-full flex-col">
-            <button
-              type="button"
-              onClick={() => {
-                if (showPrimarySidebar && sidebarMode === "explorer") {
-                  setShowPrimarySidebar(false);
-                } else {
-                  setSidebarMode("explorer");
-                  setShowPrimarySidebar(true);
-                }
-              }}
-              className={`relative grid h-[46px] w-[48px] place-items-center transition ${
-                showPrimarySidebar && sidebarMode === "explorer"
-                  ? "text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2px] before:bg-[#0078d4]"
-                  : "text-[#7d8590] hover:text-white"
-              }`}
-              title="Explorer"
-            >
-              <FilesIcon size={20} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (showPrimarySidebar && sidebarMode === "search") {
-                  setShowPrimarySidebar(false);
-                } else {
-                  setSidebarMode("search");
-                  setShowPrimarySidebar(true);
-                }
-              }}
-              className={`relative grid h-[46px] w-[48px] place-items-center transition ${
-                showPrimarySidebar && sidebarMode === "search"
-                  ? "text-white before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[2px] before:bg-[#0078d4]"
-                  : "text-[#7d8590] hover:text-white"
-              }`}
-              title="Search Workspace"
-            >
-              <SearchIcon size={19} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowRightInspector((v) => !v)}
-              className={`relative grid h-[46px] w-[48px] place-items-center transition ${
-                showRightInspector ? "text-white" : "text-[#7d8590] hover:text-white"
-              }`}
-              title="Toggle Hardware Inspector (Right Sidebar)"
-            >
-              <ChipIcon size={20} />
-              {boardInfo && (
-                <span className="absolute right-1.5 bottom-1.5 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-[#0078d4] px-1 text-[9px] font-bold text-white">
-                  1
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowBottomPanel(true);
-                setBottomTab("serial");
-              }}
-              className={`relative grid h-[46px] w-[48px] place-items-center transition ${
-                showBottomPanel && bottomTab === "serial"
-                  ? "text-white"
-                  : "text-[#7d8590] hover:text-white"
-              }`}
-              title="Open Serial Monitor"
-            >
-              <PlugIcon size={20} />
-              {monitorActive && (
-                <span className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[#3fb950]" />
-              )}
-            </button>
-          </div>
-
-          <div className="flex w-full flex-col">
-            <button
-              type="button"
-              onClick={() => {
-                setShowBottomPanel(true);
-                setBottomTab("shell");
-              }}
-              className={`grid h-[46px] w-[48px] place-items-center transition ${
-                showBottomPanel && bottomTab === "shell"
-                  ? "text-white"
-                  : "text-[#7d8590] hover:text-white"
-              }`}
-              title="Open Linux Shell"
-            >
-              <TerminalIcon size={20} />
-            </button>
-          </div>
-        </nav>
-
-        {/* Left Primary Sidebar */}
+      {/* Body: floating panels on the chrome */}
+      <div className="flex min-h-0 flex-1 gap-1.5 px-1.5">
+        {/* Primary sidebar */}
         {showPrimarySidebar && (
-          <FileTreePane
-            mode={sidebarMode}
-            workspaceId={workspace.id}
-            workspaceKind={
-              workspace.isLocal
-                ? "local"
-                : workspace.id.startsWith("imported:")
-                  ? "imported"
-                  : "starter"
-            }
-            workspaceLabel={workspace.label}
-            entries={tree}
-            openTabs={tabs}
-            activePath={activePath}
-            hasDirectoryPicker={Boolean(caps?.hasDirectoryPicker)}
-            onOpenFolder={() => void handleOpenLocalFolder()}
-            onImportFilesClick={() => fileInputRef.current?.click()}
-            onDropFiles={(files) => void handleImportFiles(files)}
-            onSelectFile={(p) => void openFile(p)}
-            onCloseTab={closeTab}
-            onCreateFile={async (newPath) => {
-              await workspace.createFile(newPath, "");
-              await refreshTreeAndOpenTabs(workspace, [newPath]);
-              await openFile(newPath);
-            }}
-            onRefresh={() => void refreshTreeAndOpenTabs(workspace)}
-            onSearchWorkspace={handleSearchWorkspace}
-          />
+          <Panel className="w-[264px] shrink-0">
+            <div className="flex h-[38px] shrink-0 items-center gap-1 px-2">
+              <IconButton
+                label="Explorer"
+                active={sidebarMode === "explorer"}
+                onClick={() => setSidebarMode("explorer")}
+              >
+                <FilesIcon size={16} />
+              </IconButton>
+              <IconButton
+                label="Search Workspace"
+                active={sidebarMode === "search"}
+                onClick={() => setSidebarMode("search")}
+              >
+                <SearchIcon size={15} />
+              </IconButton>
+            </div>
+            <FileTreePane
+              mode={sidebarMode}
+              workspaceId={workspace.id}
+              workspaceKind={
+                workspace.isLocal
+                  ? "local"
+                  : workspace.id.startsWith("imported:")
+                    ? "imported"
+                    : "starter"
+              }
+              workspaceLabel={workspace.label}
+              entries={tree}
+              openTabs={tabs}
+              activePath={activePath}
+              hasDirectoryPicker={Boolean(caps?.hasDirectoryPicker)}
+              onOpenFolder={() => void handleOpenLocalFolder()}
+              onImportFilesClick={() => fileInputRef.current?.click()}
+              onDropFiles={(files) => void handleImportFiles(files)}
+              onSelectFile={(p) => void openFile(p)}
+              onCloseTab={closeTab}
+              onCreateFile={async (newPath) => {
+                await workspace.createFile(newPath, "");
+                await refreshTreeAndOpenTabs(workspace, [newPath]);
+                await openFile(newPath);
+              }}
+              onRefresh={() => void refreshTreeAndOpenTabs(workspace)}
+              onSearchWorkspace={handleSearchWorkspace}
+            />
+          </Panel>
         )}
 
-        {/* Center Editor + Resizable Bottom Drawer */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1">
+        {/* Center: editor + resizable bottom drawer */}
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <Panel className="min-h-0 flex-1">
             <MonacoEditorPane
               tabs={tabs}
               activePath={activePath}
@@ -2168,7 +2039,7 @@ export function Workbench() {
                   : undefined
               }
             />
-          </div>
+          </Panel>
 
           {showBottomPanel && (
             <BottomDrawer
@@ -2203,66 +2074,68 @@ export function Workbench() {
           )}
         </div>
 
-        {/* Right Secondary Sidebar: Hardware Inspector */}
+        {/* Right: hardware inspector */}
         {showRightInspector && (
-          <HardwareInspectorPane
-            onClose={() => setShowRightInspector(false)}
-            sketchDir={sketchDir}
-            boardResolution={boardResolution}
-            onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
-            onSaveSketchYaml={() => void handleSaveSketchYaml()}
-            caps={caps}
-            boardInfo={boardInfo}
-            onConnectBoard={() => void handleConnectBoard()}
-            onConnectUsb={() => void handleConnectUsb()}
-            onOpenSerialMonitor={() => {
-              setShowBottomPanel(true);
-              setBottomTab("serial");
-            }}
-            isVmReady={isVmReady}
-            isConnectingBoard={isConnectingBoard}
-            busyAction={busyAction}
-            onBuild={() => void handleBuild()}
-            onBuildAndFlash={() => void handleBuildAndFlash()}
-            memoryUsage={memoryUsage}
-            lastBuildSummary={lastBuildSummary}
-            runtimeState={runtimeState}
-            onOpenShell={() => {
-              setShowBottomPanel(true);
-              setBottomTab("shell");
-            }}
-            onOpenSettings={() => setSettingsOpen(true)}
-            platformio={
-              pioProject
-                ? {
-                    project: pioProject,
-                    activeEnv: activePioEnv,
-                    analysis: activePioAnalysis,
-                    onSelectEnv: setSelectedPioEnv,
-                    ...(boardResolution.source === "saved-preference"
-                      ? { onResetBoardToPlatformIO: () => void handleResetBoardToPlatformIO() }
-                      : {}),
-                  }
-                : null
-            }
-            buildBlockedReason={buildBlockedReason}
-          />
+          <Panel className="w-[320px] shrink-0">
+            <HardwareInspectorPane
+              onClose={() => setShowRightInspector(false)}
+              sketchDir={sketchDir}
+              boardResolution={boardResolution}
+              onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
+              onSaveSketchYaml={() => void handleSaveSketchYaml()}
+              caps={caps}
+              boardInfo={boardInfo}
+              onConnectBoard={() => void handleConnectBoard()}
+              onConnectUsb={() => void handleConnectUsb()}
+              onOpenSerialMonitor={() => {
+                setShowBottomPanel(true);
+                setBottomTab("serial");
+              }}
+              isVmReady={isVmReady}
+              isConnectingBoard={isConnectingBoard}
+              busyAction={busyAction}
+              onBuild={() => void handleBuild()}
+              onBuildAndFlash={() => void handleBuildAndFlash()}
+              memoryUsage={memoryUsage}
+              lastBuildSummary={lastBuildSummary}
+              runtimeState={runtimeState}
+              onOpenShell={() => {
+                setShowBottomPanel(true);
+                setBottomTab("shell");
+              }}
+              onOpenSettings={() => setSettingsOpen(true)}
+              platformio={
+                pioProject
+                  ? {
+                      project: pioProject,
+                      activeEnv: activePioEnv,
+                      analysis: activePioAnalysis,
+                      onSelectEnv: setSelectedPioEnv,
+                      ...(boardResolution.source === "saved-preference"
+                        ? { onResetBoardToPlatformIO: () => void handleResetBoardToPlatformIO() }
+                        : {}),
+                    }
+                  : null
+              }
+              buildBlockedReason={buildBlockedReason}
+            />
+          </Panel>
         )}
       </div>
 
-      {/* 22px VS Code Status Bar */}
-      <footer className="flex h-[22px] shrink-0 items-center justify-between border-t border-[#2b2b2b] bg-[#181818] pr-2 text-[11px] text-[#cccccc]">
-        <div className="flex h-full items-center">
+      {/* 24px status bar */}
+      <footer className="flex h-6 shrink-0 items-center justify-between bg-chrome px-1.5 text-xs text-fg-muted">
+        <div className="flex h-full items-center gap-0.5">
           <button
             type="button"
             onClick={() => {
               setShowBottomPanel(true);
               setBottomTab("shell");
             }}
-            className="flex h-full items-center gap-1.5 bg-[#0078d4] px-2.5 font-medium text-white hover:bg-[#1c8ae6]"
+            className={statusChip}
             title={runtimeState.errorMessage ?? runtimeState.stageLabel}
           >
-            <RemoteIcon size={12} />
+            <StatusDot tone={vmTone} pulse={vmTone === "warn"} />
             <span>
               {runtimeState.status === "ready"
                 ? `unkernel arm64 (${runtimeState.cpus}x)`
@@ -2276,7 +2149,7 @@ export function Workbench() {
               setSidebarMode("explorer");
               setShowPrimarySidebar(true);
             }}
-            className="flex h-full items-center px-2 hover:bg-[#2a2d2e]"
+            className={statusChip}
             title={
               pioProject && activePioEnv
                 ? `Active PlatformIO environment (${pioProject.configPath})`
@@ -2292,15 +2165,15 @@ export function Workbench() {
               setShowBottomPanel(true);
               setBottomTab("problems");
             }}
-            className="flex h-full items-center gap-2 px-2 hover:bg-[#2a2d2e]"
+            className={cx(statusChip, "gap-2")}
             title="Show Compiler Problems"
           >
             <span className="inline-flex items-center gap-1">
-              <ErrorCircleIcon size={12} className={errorCount > 0 ? "text-rose-400" : ""} />
+              <ErrorCircleIcon size={12} className={errorCount > 0 ? "text-err" : ""} />
               <span>{errorCount}</span>
             </span>
             <span className="inline-flex items-center gap-1">
-              <WarningIcon size={12} className={warningCount > 0 ? "text-amber-400" : ""} />
+              <WarningIcon size={12} className={warningCount > 0 ? "text-warn" : ""} />
               <span>{warningCount}</span>
             </span>
           </button>
@@ -2312,9 +2185,7 @@ export function Workbench() {
                 setShowBottomPanel(true);
                 setBottomTab("build");
               }}
-              className={`hidden h-full items-center px-2 hover:bg-[#2a2d2e] sm:flex ${
-                lastBuildSummary.ok ? "text-[#4ec9b0]" : "text-rose-400"
-              }`}
+              className={cx(statusChip, "hidden sm:inline-flex", lastBuildSummary.ok ? "text-ok" : "text-err")}
             >
               {lastBuildSummary.ok ? "✓ Built" : "✗ Failed"}{" "}
               {(lastBuildSummary.durationMs / 1000).toFixed(1)}s
@@ -2322,11 +2193,18 @@ export function Workbench() {
           )}
         </div>
 
-        <div className="flex h-full items-center">
+        <div className="flex h-full items-center gap-0.5">
+          <span className="hidden px-1.5 md:inline">
+            Ln {cursorPos.line}, Col {cursorPos.column}
+          </span>
+          <span className="hidden px-1.5 lg:inline">Spaces: 2</span>
+          <span className="hidden px-1.5 lg:inline">UTF-8</span>
+          <span className="px-1.5">{detectLanguageLabel(activePath)}</span>
+
           <button
             type="button"
             onClick={() => setShowRightInspector((v) => !v)}
-            className="flex h-full items-center px-2 hover:bg-[#2a2d2e]"
+            className={statusChip}
             title="Toggle Hardware Inspector"
           >
             {"{ }"} {boardResolution.fqbn}
@@ -2340,18 +2218,23 @@ export function Workbench() {
                 ? handleConnectUsb()
                 : handleConnectBoard())
             }
-            className="hidden h-full items-center px-2 hover:bg-[#2a2d2e] disabled:opacity-40 md:flex"
+            className={cx(
+              "hidden md:inline-flex",
+              statusChip,
+              "disabled:opacity-40",
+              boardInfo && "bg-accent text-fg-bright hover:bg-accent-hover",
+            )}
             title="Connect or disconnect board (Web Serial / Direct USB)"
           >
-            {boardInfo ? `USB: ${boardInfo.portPath}` : "USB: Connect"}
+            {boardInfo ? (
+              <>
+                <PlugIcon size={12} />
+                {boardInfo.portPath}
+              </>
+            ) : (
+              "Connect board"
+            )}
           </button>
-
-          <span className="hidden px-2 md:inline">
-            Ln {cursorPos.line}, Col {cursorPos.column}
-          </span>
-          <span className="hidden px-2 lg:inline">Spaces: 2</span>
-          <span className="hidden px-2 lg:inline">UTF-8</span>
-          <span className="px-2">{detectLanguageLabel(activePath)}</span>
         </div>
       </footer>
 
@@ -2362,11 +2245,11 @@ export function Workbench() {
           onClick={() => setQuickOpen(false)}
         >
           <div
-            className="w-full max-w-lg overflow-hidden rounded-md border border-[#3c3c3c] bg-[#202020] shadow-2xl"
+            className="w-full max-w-lg overflow-hidden rounded-card border border-border-strong bg-raised shadow-popover"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center gap-2 border-b border-[#2b2b2b] px-3 py-2">
-              <SearchIcon size={14} className="text-[#8b949e]" />
+            <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+              <SearchIcon size={14} className="text-fg-muted" />
               <input
                 autoFocus
                 type="text"
@@ -2381,19 +2264,15 @@ export function Workbench() {
                   }
                 }}
                 placeholder="Go to file by name..."
-                className="flex-1 bg-transparent text-xs text-white outline-none"
+                className="flex-1 bg-transparent text-ui text-fg-bright outline-none placeholder:text-fg-dim"
               />
-              <button
-                type="button"
-                onClick={() => setQuickOpen(false)}
-                className="rounded p-0.5 text-[#8b949e] hover:text-white"
-              >
+              <IconButton label="Close" onClick={() => setQuickOpen(false)}>
                 <CloseIcon size={13} />
-              </button>
+              </IconButton>
             </div>
             <div className="max-h-72 overflow-y-auto py-1">
               {quickMatches.length === 0 ? (
-                <div className="px-3 py-2 text-xs text-[#8b949e]">No matching files</div>
+                <div className="px-3 py-2 text-xs text-fg-muted">No matching files</div>
               ) : (
                 <>
                   {quickMatches.slice(0, MAX_QUICK_OPEN_RESULTS).map((p) => {
@@ -2407,22 +2286,22 @@ export function Workbench() {
                           void openFile(p);
                           setQuickOpen(false);
                         }}
-                        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-[#04395e] hover:text-white"
+                        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-list-active hover:text-fg-bright"
                       >
                         <span className="flex items-center gap-2 truncate">
                           <span
-                            className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold leading-none ${badge.className}`}
+                            className={`rounded-ctl px-1 py-0.5 font-mono text-[9px] font-bold leading-none ${badge.className}`}
                           >
                             {badge.label}
                           </span>
                           <span className="truncate font-medium">{name}</span>
                         </span>
-                        <span className="truncate font-mono text-[11px] text-[#8b949e]">{p}</span>
+                        <span className="truncate font-mono text-[11px] text-fg-muted">{p}</span>
                       </button>
                     );
                   })}
                   {quickMatches.length > MAX_QUICK_OPEN_RESULTS && (
-                    <div className="border-t border-[#2b2b2b] px-3 py-1.5 text-[11px] text-[#8b949e]">
+                    <div className="border-t border-border px-3 py-1.5 text-[11px] text-fg-muted">
                       Showing first {MAX_QUICK_OPEN_RESULTS} of {quickMatches.length} matching files
                       — refine your query
                     </div>
@@ -2472,29 +2351,25 @@ export function Workbench() {
           event.preventDefault();
           dismissConfigPrompt();
         }}
-        className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-lg border border-[#3c3c3c] bg-[#252526] p-5 text-[#cccccc] shadow-xl backdrop:bg-black/60"
+        className="m-auto w-[min(26rem,calc(100%-2rem))] rounded-card border border-border-strong bg-raised p-5 text-fg shadow-popover backdrop:bg-black/60"
       >
-        <h2 id="platformio-config-title" className="text-base font-semibold text-white">
+        <h2 id="platformio-config-title" className="text-base font-semibold text-fg-bright">
           Link PlatformIO config
         </h2>
-        <p className="mt-2 text-sm">
+        <p className="mt-2 text-ui">
           The browser blocked the check for platformio.ini. If this is a PlatformIO project,
           select its original config file to keep working in the mounted folder.
         </p>
         {configPromptError && (
-          <p role="alert" className="mt-3 text-sm text-[#f48771]">{configPromptError}</p>
+          <p role="alert" className="mt-3 text-ui text-err">{configPromptError}</p>
         )}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={dismissConfigPrompt} className="rounded px-3 py-1.5 text-sm hover:bg-[#3c3c3c]">
+          <Button variant="ghost" onClick={dismissConfigPrompt}>
             Later
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleLinkPlatformIOConfig()}
-            className="rounded bg-[#0078d4] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#026ec1]"
-          >
+          </Button>
+          <Button variant="primary" onClick={() => void handleLinkPlatformIOConfig()}>
             Select platformio.ini
-          </button>
+          </Button>
         </div>
       </dialog>
 

@@ -36,6 +36,9 @@ import { detectLanguageId } from "../editor/languages.ts";
 import { registerTomlLanguage } from "../editor/toml-language.ts";
 import type { EditorTab } from "./MonacoEditorPane.tsx";
 
+const MONO_FONT_FAMILY =
+  '"Cascadia Code", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace';
+
 let monacoEnvInitialized = false;
 let themeRegistered = false;
 
@@ -109,9 +112,10 @@ export default function MonacoCanvas({
       theme: "embed-dark-modern",
       automaticLayout: true,
       minimap: { enabled: false },
-      fontSize: 13,
-      lineHeight: 20,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      fontSize: 14,
+      lineHeight: 22,
+      // Keep in sync with --font-mono in styles.css.
+      fontFamily: MONO_FONT_FAMILY,
       tabSize: 2,
       scrollBeyondLastLine: false,
       padding: { top: 10 },

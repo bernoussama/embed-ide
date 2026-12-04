@@ -224,6 +224,25 @@ export function DownloadIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+export function SettingsIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...svgProps(size, props)}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+    </svg>
+  );
+}
+
+export function SaveIcon({ size = 14, ...props }: IconProps) {
+  return (
+    <svg {...svgProps(size, props)}>
+      <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+      <polyline points="17 21 17 13 7 13 7 21" />
+      <polyline points="7 3 7 8 15 8" />
+    </svg>
+  );
+}
+
 export interface FileBadgeSpec {
   label: string;
   className: string;
@@ -232,46 +251,46 @@ export interface FileBadgeSpec {
 export function fileExtensionBadge(name: string): FileBadgeSpec {
   const lower = name.toLowerCase();
   if (lower.endsWith(".rs")) {
-    return { label: "RS", className: "bg-[#f97316]/15 text-[#fb923c]" };
+    return { label: "RS", className: "bg-lang-rust/15 text-lang-rust" };
   }
   if (lower.endsWith(".toml") || lower === "cargo.lock") {
-    return { label: "TML", className: "bg-[#c586c0]/15 text-[#d2a8ff]" };
+    return { label: "TML", className: "bg-lang-toml/15 text-lang-toml" };
   }
   if (lower.endsWith(".ino")) {
-    return { label: "INO", className: "bg-[#4ec9b0]/15 text-[#4ec9b0]" };
+    return { label: "INO", className: "bg-lang-ino/15 text-lang-ino" };
   }
   if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx")) {
-    return { label: "C++", className: "bg-[#569cd6]/15 text-[#6cb6ff]" };
+    return { label: "C++", className: "bg-lang-c/15 text-lang-c" };
   }
   if (lower.endsWith(".c")) {
-    return { label: "C", className: "bg-[#569cd6]/15 text-[#6cb6ff]" };
+    return { label: "C", className: "bg-lang-c/15 text-lang-c" };
   }
   if (lower.endsWith(".h") || lower.endsWith(".hpp") || lower.endsWith(".hh")) {
-    return { label: "H", className: "bg-[#9cdcfe]/15 text-[#9cdcfe]" };
+    return { label: "H", className: "bg-lang-header/15 text-lang-header" };
   }
   if (lower.endsWith(".py")) {
-    return { label: "PY", className: "bg-[#dcdcaa]/15 text-[#dcdcaa]" };
+    return { label: "PY", className: "bg-lang-py/15 text-lang-py" };
   }
   if (lower.endsWith(".svd")) {
-    return { label: "SVD", className: "bg-[#4ec9b0]/15 text-[#4ec9b0]" };
+    return { label: "SVD", className: "bg-lang-ino/15 text-lang-ino" };
   }
   if (lower.endsWith(".xml")) {
-    return { label: "XML", className: "bg-[#569cd6]/15 text-[#79c0ff]" };
+    return { label: "XML", className: "bg-lang-markup/15 text-lang-markup" };
   }
   if (lower.endsWith(".yaml") || lower.endsWith(".yml")) {
-    return { label: "YML", className: "bg-[#c586c0]/15 text-[#c586c0]" };
+    return { label: "YML", className: "bg-lang-yaml/15 text-lang-yaml" };
   }
   if (lower.endsWith(".json")) {
-    return { label: "{ }", className: "bg-[#dcdcaa]/15 text-[#dcdcaa]" };
+    return { label: "{ }", className: "bg-lang-json/15 text-lang-json" };
   }
   if (lower.endsWith(".md")) {
-    return { label: "MD", className: "bg-[#569cd6]/15 text-[#79c0ff]" };
+    return { label: "MD", className: "bg-lang-markup/15 text-lang-markup" };
   }
   if (lower.endsWith(".sh")) {
-    return { label: "SH", className: "bg-[#6a9955]/20 text-[#89d185]" };
+    return { label: "SH", className: "bg-lang-sh/15 text-lang-sh" };
   }
   if (lower.endsWith(".ini") || lower.endsWith(".cfg")) {
-    return { label: "INI", className: "bg-zinc-600/30 text-zinc-300" };
+    return { label: "INI", className: "bg-lang-config/15 text-lang-config" };
   }
-  return { label: "TXT", className: "bg-zinc-700/40 text-zinc-400" };
+  return { label: "TXT", className: "bg-lang-text/15 text-lang-text" };
 }
