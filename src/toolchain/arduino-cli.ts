@@ -94,17 +94,7 @@ export function parseSketchYamlFqbn(yamlText: string): string | null {
 }
 
 export function formatSketchYaml(fqbn: string): string {
-  const preset = BOARD_PRESETS.find((b) => b.fqbn === fqbn);
-  const profileName = preset?.family === "esp32" ? "esp32_default" : "avr_default";
-  return [
-    `default_fqbn: ${fqbn}`,
-    `default_profile: ${profileName}`,
-    "",
-    "profiles:",
-    `  ${profileName}:`,
-    `    fqbn: ${fqbn}`,
-    "",
-  ].join("\n");
+  return `default_fqbn: ${fqbn}\n`;
 }
 
 export function inferBoardFromUsbInfo(info: UsbPortInfo | null | undefined): string | null {

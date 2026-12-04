@@ -44,6 +44,14 @@ export function SearchIcon({ size = 16, ...props }: IconProps) {
   );
 }
 
+export function LibraryIcon({ size = 20, ...props }: IconProps) {
+  return (
+    <svg {...svgProps(size, props)}>
+      <path d="M3 4h4v16H3zM10 4h4v16h-4zM17 5l3-1 4 15-3 1z" />
+    </svg>
+  );
+}
+
 export function PlugIcon({ size = 20, ...props }: IconProps) {
   return (
     <svg {...svgProps(size, props)}>

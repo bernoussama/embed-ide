@@ -6,6 +6,7 @@ import {
   readImportedSingleFiles,
 } from "../fs/imported-files.ts";
 import type { ImportedFsMutation } from "../fs/imported-folder-fs.ts";
+import { createNewProjectFiles } from "../fs/new-project.ts";
 import {
   clearProjectBoardFqbn,
   ensureDirectoryPermission,
@@ -76,6 +77,9 @@ import {
   type PlatformIOProject,
 } from "../toolchain/platformio.ts";
 import { ensurePlatformIOLibDeps } from "../toolchain/platformio-libdeps.ts";
+import { findMissingLibrary } from "../toolchain/library-suggestions.ts";
+import { installArduinoLibrary, type LibrarySearchResult } from "../toolchain/library-manager.ts";
+import { upsertPlatformIOLibrary } from "../toolchain/platformio-library-config.ts";
 import { detectLanguageLabel } from "../editor/languages.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
@@ -87,8 +91,10 @@ import {
   fileExtensionBadge,
   FilesIcon,
   FolderOpenIcon,
+  LibraryIcon,
   PanelBottomIcon,
   PlugIcon,
+  PlusIcon,
   SearchIcon,
   SidebarLeftIcon,
   SidebarRightIcon,
@@ -96,6 +102,7 @@ import {
   WarningIcon,
 } from "./icons.tsx";
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
+import { LibraryManagerDialog, NewProjectDialog } from "./ProjectDialogs.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
 import { Button, cx, IconButton, Panel, StatusDot } from "../ui/primitives.tsx";
 
@@ -312,6 +319,7 @@ export function Workbench() {
   const portManagerPromiseRef = useRef<Promise<DevicePortManager> | null>(null);
   const portManagerUnsubsRef = useRef<Array<() => void>>([]);
   const shellPtyRef = useRef<Pty | null>(null);
+  const workspaceMountQueue = useRef<Promise<void>>(Promise.resolve());
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const persistGenRef = useRef(0);
@@ -327,6 +335,7 @@ export function Workbench() {
 
   const [caps, setCaps] = useState<BrowserCapabilities | null>(null);
   const [runtimeState, setRuntimeState] = useState<KernelRuntimeState>(runtimeRef.current.state);
+  const [mountedWorkspace, setMountedWorkspace] = useState<WorkspaceBackend | null>(null);
   const [machineSettings, setMachineSettings] = useState<Partial<MachineSettings> | null>(() =>
     loadMachineSettings(),
   );
@@ -368,6 +377,7 @@ export function Workbench() {
   const [bottomTab, setBottomTab] = useState<BottomTab>("build");
 
   const [buildLogs, setBuildLogs] = useState("");
+  const [lastBuildWorkspace, setLastBuildWorkspace] = useState<EditableWorkspace | null>(null);
   const [lastBuildLog, setLastBuildLog] = useState("");
   const [lastBuildRemap, setLastBuildRemap] = useState<CompilerProblemRemapOptions | undefined>(
     undefined,
@@ -380,6 +390,8 @@ export function Workbench() {
   const [shellLogs, setShellLogs] = useState("");
   const [busyAction, setBusyAction] = useState<"build" | "flash" | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [projectDialog, setProjectDialog] = useState<"new" | "libraries" | null>(null);
+  const [libraryQuery, setLibraryQuery] = useState("");
   const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState("");
@@ -469,6 +481,12 @@ export function Workbench() {
     () => parseCompilerProblems(lastBuildLog, lastBuildRemap),
     [lastBuildLog, lastBuildRemap],
   );
+  const arduinoLibraries = tree.find((entry) => entry.path === "/libraries")?.children
+    ?.filter((entry) => entry.type === "dir" && !entry.name.startsWith("."))
+    .map((entry) => entry.name) ?? [];
+  const missingLibrary = lastBuildWorkspace === workspace && lastBuildSummary?.ok === false
+    ? findMissingLibrary(problems, activePioEnv?.libDeps ?? arduinoLibraries, allFilePaths)
+    : null;
   const errorCount = useMemo(
     () => problems.filter((p) => p.severity === "error").length,
     [problems],
@@ -677,10 +695,6 @@ export function Workbench() {
         tabsHydratedForWorkspaceRef.current = workspace.id;
       }
 
-      if (runtimeRef.current?.vm && isWorkspaceBackend(workspace) && !isPreviewUpgrade) {
-        await runtimeRef.current.mountWorkspace(workspace);
-      }
-
       if (workspace.watch) {
         unwatch = workspace.watch((paths) => {
           void refreshTreeAndOpenTabs(workspace, paths);
@@ -887,6 +901,35 @@ export function Workbench() {
     })();
   }, []);
 
+  const mountWorkspace = useCallback((next: WorkspaceBackend) => {
+    const runtime = runtimeRef.current!;
+    const vm = runtime.vm;
+    const mount = workspaceMountQueue.current.then(async () => {
+      if (!vm || runtime.vm !== vm || workspaceRef.current !== next) return;
+
+      // The shell starts in /workspace and keeps the old mount busy until it exits.
+      const shell = shellPtyRef.current;
+      shellPtyRef.current = null;
+      await shell?.close();
+      await runtime.mountWorkspace(next);
+      setMountedWorkspace(next);
+      if (workspaceRef.current === next) await attachShellPty(vm);
+    });
+    workspaceMountQueue.current = mount.catch((error) => {
+      if (workspaceRef.current !== next) return;
+      const message = `Could not mount workspace: ${error instanceof Error ? error.message : String(error)}`;
+      setStatusNotice(message);
+      appendBuildLog(`\n[embed-ide] ${message}\n`);
+    });
+    return workspaceMountQueue.current;
+  }, [appendBuildLog, attachShellPty]);
+
+  useEffect(() => {
+    if (runtimeRef.current?.state.status === "ready" && isWorkspaceBackend(workspace)) {
+      void mountWorkspace(workspace);
+    }
+  }, [mountWorkspace, workspace]);
+
   const makeMutationHandler = useCallback((gen: number) => {
     return (mutation: ImportedFsMutation) => {
       if (persistGenRef.current !== gen) return;
@@ -999,13 +1042,14 @@ export function Workbench() {
         try {
           const vm = await runtime.boot(bootWorkspace, detected, loadMachineSettings());
           if (!active) return;
+          portManager.bindKernel(vm);
           const latestWs = workspaceRef.current;
           if (latestWs !== bootWorkspace && isWorkspaceBackend(latestWs)) {
-            await runtime.mountWorkspace(latestWs);
-            if (!active) return;
+            await mountWorkspace(latestWs);
+          } else {
+            setMountedWorkspace(bootWorkspace);
+            await attachShellPty(vm);
           }
-          portManager.bindKernel(vm);
-          await attachShellPty(vm);
         } catch (err) {
           appendBuildLog(`\n[boot error] ${err instanceof Error ? err.message : String(err)}\n`);
         }
@@ -1060,7 +1104,13 @@ export function Workbench() {
 
       const vm = await runtime.reboot(ws, detected, next);
       pm.bindKernel(vm);
-      await attachShellPty(vm);
+      const latestWs = workspaceRef.current;
+      if (latestWs !== ws && isWorkspaceBackend(latestWs)) {
+        await mountWorkspace(latestWs);
+      } else {
+        setMountedWorkspace(ws);
+        await attachShellPty(vm);
+      }
       setStatusNotice(
         `Rebooted unkernel: ${runtime.state.cpus} vCPU · ${formatMemoryMiB(runtime.state.memoryMiB)}`,
       );
@@ -1266,6 +1316,86 @@ export function Workbench() {
     }
     return configRevisionRef.current;
   }, [workspace]);
+
+  const handleCreateProject = async (options: Parameters<typeof createNewProjectFiles>[0]) => {
+    const files = createNewProjectFiles(options);
+    if (!window.showDirectoryPicker) throw new Error("This browser does not support creating project folders.");
+    if (tabsRef.current.some((tab) => tab.externalConflict && tab.content !== tab.savedContent)) {
+      throw new Error("Resolve the conflicting editor changes before creating a project.");
+    }
+    const [parent, { LocalDirectoryFs }] = await Promise.all([
+      window.showDirectoryPicker({ mode: "readwrite" }),
+      import("../fs/local-directory-fs.ts"),
+    ]);
+    const name = options.name.trim();
+    for await (const [entry] of parent.entries()) {
+      if (entry.toLowerCase() === name.toLowerCase()) {
+        throw new Error(`“${name}” already exists in the selected folder. Choose another name or parent folder.`);
+      }
+    }
+
+    await handleSaveAllDirty();
+    const handle = await parent.getDirectoryHandle(name, { create: true });
+    const project = new LocalDirectoryFs(handle);
+    for (const [path, content] of files) await project.createFile(path, content);
+    await saveRecentDirectory(handle);
+    persistGenRef.current += 1;
+    saveWorkspaceSessionHint({ kind: "local", name: handle.name });
+    setNeedsLocalReconnect(false);
+    setRecentRecord({ id: "last-workspace", name: handle.name, handle, updatedAt: Date.now() });
+    setWorkspace(project);
+    setStatusNotice(`Created ${name}. Open Library Manager to add a library.`);
+  };
+
+  const openLibraryManager = (query = "") => {
+    setLibraryQuery(query);
+    setProjectDialog("libraries");
+  };
+
+  const handleAddLibrary = async (library: LibrarySearchResult, version: string): Promise<string> => {
+    if (pioProject) {
+      if (!activePioEnv || !library.owner) throw new Error("Select a PlatformIO environment and registry library.");
+      const path = pioProject.configPath;
+      const saved = await workspace.readFileText(path);
+      const tab = tabsRef.current.find((entry) => entry.path === path);
+      const dirty = tab && tab.content !== tab.savedContent;
+      if (dirty && saved !== tab.savedContent) {
+        throw new Error("Resolve the conflicting platformio.ini changes before adding a library.");
+      }
+      const updated = upsertPlatformIOLibrary(dirty ? tab.content : saved, {
+        environment: activePioEnv.name, owner: library.owner, name: library.name, version,
+      });
+      if (updated !== saved) await workspace.writeFileText(path, updated);
+      setTabs((prev) => prev.map((entry) => entry.path === path
+        ? { ...entry, content: updated, savedContent: updated, externalConflict: false }
+        : entry));
+      setPioProject(parsePlatformIOIni(updated, path));
+      configRevisionRef.current += 1;
+      setConfigRevision(configRevisionRef.current);
+      return `Saved ${library.name}@${version} in [env:${activePioEnv.name}]. Verify to compile.`;
+    }
+
+    const runtime = runtimeRef.current;
+    const vm = runtime?.vm;
+    if (!vm || mountedWorkspace !== workspace) throw new Error("Wait for the project to mount before installing libraries.");
+    const yamlPath = sketchDir === "/" ? "/sketch.yaml" : `${sketchDir}/sketch.yaml`;
+    const sketchConfig = tabsRef.current.find((tab) => tab.path === yamlPath)?.content
+      ?? await workspace.readFileText(yamlPath).catch(() => null);
+    if (/^default_profile[ \t]*:[ \t]*[^\s#]/m.test(sketchConfig ?? "")) {
+      throw new Error("This sketch uses a build profile. Add the library to that profile in sketch.yaml.");
+    }
+    const result = await installArduinoLibrary(vm, {
+      name: library.name,
+      version,
+      isCurrent: () => runtime.vm === vm && workspaceRef.current === workspace,
+      onLog: appendBuildLog,
+    });
+    if (result.unresolvedDeps.length > 0) {
+      throw new Error(`Could not install ${result.unresolvedDeps.join(", ")}. See Build Output for details.`);
+    }
+    await refreshTreeAndOpenTabs(workspace);
+    return `Installed ${library.name}@${version}. Verify to compile.`;
+  };
 
   const handleResolveConflict = async (filePath: string, action: "reload" | "keep") => {
     if (action === "keep") {
@@ -1491,6 +1621,7 @@ export function Workbench() {
       setBusyAction("build");
       setShowBottomPanel(true);
       setBottomTab("build");
+      setLastBuildWorkspace(workspace);
       setLastBuildLog("");
       setLastBuildSummary(null);
 
@@ -1605,7 +1736,7 @@ export function Workbench() {
       handleSaveAllDirty,
       resolveFreshBuildSnapshot,
       runtimeState.cpus,
-      workspace.id,
+      workspace,
     ],
   );
 
@@ -1758,8 +1889,8 @@ export function Workbench() {
     [allFilePaths, openFile],
   );
 
-  const isVmReady = runtimeState.status === "ready";
-  const isBusy = busyAction !== null;
+  const isVmReady = runtimeState.status === "ready" && mountedWorkspace === workspace;
+  const isBusy = busyAction !== null || projectDialog !== null;
 
   // Global VS Code keyboard shortcuts.
   useEffect(() => {
@@ -1809,6 +1940,14 @@ export function Workbench() {
             <ChipIcon size={16} className="text-accent-fg" />
             <span>embed-ide</span>
           </span>
+
+          <IconButton
+            label="New project"
+            onClick={() => setProjectDialog("new")}
+            disabled={isBusy || rebootingVm}
+          >
+            <PlusIcon size={15} />
+          </IconButton>
 
           <Button
             variant="ghost"
@@ -1973,6 +2112,13 @@ export function Workbench() {
                 <FilesIcon size={16} />
               </IconButton>
               <IconButton
+                label="Library Manager"
+                onClick={() => openLibraryManager()}
+                disabled={isBusy || rebootingVm || showConfigPrompt}
+              >
+                <LibraryIcon size={16} />
+              </IconButton>
+              <IconButton
                 label="Search Workspace"
                 active={sidebarMode === "search"}
                 onClick={() => setSidebarMode("search")}
@@ -2051,6 +2197,7 @@ export function Workbench() {
                 setBuildLogs("");
                 setLastBuildLog("");
               }}
+              onFindLibrary={missingLibrary && !isBusy ? () => openLibraryManager(missingLibrary) : undefined}
               serialLogs={serialLogs}
               serialMonitorActive={monitorActive}
               serialBaudRate={baudRate}
@@ -2372,6 +2519,29 @@ export function Workbench() {
           </Button>
         </div>
       </dialog>
+
+      {projectDialog === "new" && (
+        <NewProjectDialog
+          onClose={() => setProjectDialog(null)}
+          onCreate={handleCreateProject}
+          canSelectFolder={typeof window.showDirectoryPicker === "function"}
+        />
+      )}
+      {projectDialog === "libraries" && (
+        <LibraryManagerDialog
+          projectLabel={workspace.label}
+          kind={pioProject ? "platformio" : "arduino"}
+          environment={activePioEnv?.name}
+          dependencies={activePioEnv?.libDeps ?? []}
+          installed={arduinoLibraries}
+          initialQuery={libraryQuery}
+          unavailableReason={pioProject
+            ? activePioEnv ? undefined : "Select a valid PlatformIO environment to add libraries."
+            : isVmReady ? undefined : "Wait for the project to mount before installing libraries."}
+          onAdd={handleAddLibrary}
+          onClose={() => setProjectDialog(null)}
+        />
+      )}
 
       <UnkernelSettingsModal
         open={settingsOpen}

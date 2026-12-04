@@ -11,6 +11,7 @@ interface BottomDrawerProps {
   onClosePanel: () => void;
   buildLogs: string;
   onClearBuildLogs: () => void;
+  onFindLibrary?: () => void;
   serialLogs: string;
   serialMonitorActive: boolean;
   serialBaudRate: number;
@@ -36,6 +37,7 @@ export function BottomDrawer({
   onClosePanel,
   buildLogs,
   onClearBuildLogs,
+  onFindLibrary,
   serialLogs,
   serialMonitorActive,
   serialBaudRate,
@@ -218,10 +220,17 @@ export function BottomDrawer({
       </div>
 
       {activeTab === "build" && (
-        <pre className={logClass}>
-          {buildLogs || "Click Verify or Build & Flash to compile inside unkernel Linux."}
-          <div ref={buildEndRef} />
-        </pre>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <pre className={logClass}>
+            {buildLogs || "Click Verify or Build & Flash to compile inside unkernel Linux."}
+            <div ref={buildEndRef} />
+          </pre>
+          {onFindLibrary && (
+            <div className="flex shrink-0 justify-end border-t border-border px-2 py-1">
+              <Button variant="ghost" className="h-6" onClick={onFindLibrary}>Find library</Button>
+            </div>
+          )}
+        </div>
       )}
 
       {activeTab === "serial" && (
