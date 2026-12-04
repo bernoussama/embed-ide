@@ -14,11 +14,16 @@ import "monaco-editor/editor/contrib/lineSelection/browser/lineSelection.js";
 import "monaco-editor/editor/contrib/linesOperations/browser/linesOperations.js";
 import "monaco-editor/editor/contrib/multicursor/browser/multicursor.js";
 import "monaco-editor/editor/contrib/smartSelect/browser/smartSelect.js";
+import "monaco-editor/editor/contrib/documentSymbols/browser/documentSymbols.js";
+import "monaco-editor/editor/contrib/gotoSymbol/browser/goToCommands.js";
+import "monaco-editor/editor/contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.js";
+import "monaco-editor/editor/contrib/parameterHints/browser/parameterHints.js";
 import "monaco-editor/editor/contrib/suggest/browser/suggestController.js";
 import "monaco-editor/editor/contrib/wordHighlighter/browser/wordHighlighter.js";
 import "monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js";
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess.js";
 import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess.js";
+import "monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoSymbolQuickAccess.js";
 import "monaco-editor/languages/definitions/cpp/register.js";
 import "monaco-editor/languages/definitions/rust/register.js";
 import "monaco-editor/languages/definitions/python/register.js";
@@ -34,6 +39,8 @@ import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import { useEffect, useRef } from "react";
 import { registerArduinoLanguage } from "../editor/arduino-providers.ts";
+import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
+import type { KernelHandle } from "unkernel/web";
 import { detectLanguageId } from "../editor/languages.ts";
 import { registerTomlLanguage } from "../editor/toml-language.ts";
 import type { EditorTab } from "./MonacoEditorPane.tsx";
@@ -83,6 +90,11 @@ interface MonacoCanvasProps {
   activePath: string | null;
   hasActiveTab: boolean;
   arduinoProjectDir: string | null;
+  cppProject: CppProjectContext;
+  getSourceAccess: () => CppSourceAccess;
+  getKernel: () => KernelHandle | null;
+  getTargetFamily: () => "avr" | "esp32" | null;
+  onStatus?: (message: string) => void;
   onChangeContent: (path: string, value: string) => void;
   onSaveFile: (path: string) => void;
   onCursorChange?: (pos: { line: number; column: number }) => void;
@@ -93,6 +105,11 @@ export default function MonacoCanvas({
   activePath,
   hasActiveTab,
   arduinoProjectDir,
+  cppProject,
+  getSourceAccess,
+  getKernel,
+  getTargetFamily,
+  onStatus,
   onChangeContent,
   onSaveFile,
   onCursorChange,
@@ -106,17 +123,34 @@ export default function MonacoCanvas({
   const emittedContentRef = useRef<Map<string, string[]>>(new Map());
   const activePathRef = useRef<string | null>(activePath);
   const arduinoProjectDirRef = useRef(arduinoProjectDir);
+  const cppProjectRef = useRef(cppProject);
+  const sourceAccessRef = useRef(getSourceAccess);
+  const kernelRef = useRef(getKernel);
+  const targetFamilyRef = useRef(getTargetFamily);
+  const statusRef = useRef(onStatus);
   const callbacksRef = useRef({ onChangeContent, onSaveFile, onCursorChange });
 
   activePathRef.current = activePath;
   arduinoProjectDirRef.current = arduinoProjectDir;
+  cppProjectRef.current = cppProject;
+  sourceAccessRef.current = getSourceAccess;
+  kernelRef.current = getKernel;
+  targetFamilyRef.current = getTargetFamily;
+  statusRef.current = onStatus;
   callbacksRef.current = { onChangeContent, onSaveFile, onCursorChange };
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     ensureMonacoEnvironment();
-    const arduinoProviders = registerArduinoLanguage(monaco, () => arduinoProjectDirRef.current);
+    const arduinoProviders = registerArduinoLanguage(monaco, {
+      getArduinoProjectDir: () => arduinoProjectDirRef.current,
+      getProject: () => cppProjectRef.current,
+      getAccess: () => sourceAccessRef.current(),
+      getKernel: () => kernelRef.current(),
+      getTargetFamily: () => targetFamilyRef.current(),
+      onStatus: (message) => statusRef.current?.(message),
+    });
 
     const editor = monaco.editor.create(el, {
       theme: "embed-dark-modern",
