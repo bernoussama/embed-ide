@@ -1,0 +1,1059 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>embed-ide — VS Code design system variants</title>
+<style>
+/* ============================================================
+   Design tokens extracted from VS Code (Dark Modern + 2026
+   floating-card chrome, per the reference screenshot)
+   ============================================================ */
+:root {
+  /* surfaces */
+  --chrome: #181818;        /* title bar, status bar, gutters between cards */
+  --card: #1f1f1f;          /* sidebar, editor, panel, secondary sidebar */
+  --card-raised: #252526;   /* composer, popovers, inputs on cards */
+  --input: #313131;
+  --hover: #2a2d2e;
+  --list-inactive: #37373d; /* selected row when list is not focused */
+  --list-active: #04395e;   /* selected row in focused list */
+  --border: #2b2b2b;
+  --border-strong: #3c3c3c;
+  --focus: #0078d4;
+  /* text */
+  --fg: #cccccc;
+  --fg-bright: #ffffff;
+  --fg-muted: #9d9d9d;
+  --fg-dim: #6e7681;
+  /* accent + semantic */
+  --accent: #0078d4;
+  --accent-hover: #026ec1;
+  --ok: #89d185;
+  --warn: #cca700;
+  --err: #f14c4c;
+  --git-mod: #e2c08d;
+  --git-new: #73c991;
+  --git-ignored: #8c8c8c;
+  /* geometry */
+  --gap: 6px;
+  --r-card: 8px;
+  --r-ctl: 4px;
+  --row: 22px;
+  --title-h: 40px;
+  --status-h: 24px;
+  /* type */
+  --ui: "Segoe WPC", "Segoe UI", system-ui, -apple-system, "Ubuntu", sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: #0e0e0e; color: var(--fg); font: 13px/1.4 var(--ui); }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- page chrome ---------- */
+.page { max-width: 1480px; margin: 0 auto; padding: 28px 20px 80px; }
+.page > h1 { font-size: 22px; font-weight: 600; color: var(--fg-bright); margin: 0 0 4px; }
+.page > p.lead { color: var(--fg-muted); margin: 0 0 20px; max-width: 900px; }
+.copybar { position: relative; top: 0; z-index: 50; display: flex; gap: 12px; align-items: center; padding: 10px 0; background: #0e0e0ee6; backdrop-filter: blur(6px); }
+.copybar .picked { color: var(--fg-muted); }
+.btn-primary { background: var(--accent); color: #fff; border-radius: var(--r-ctl); padding: 5px 12px; }
+.btn-primary:hover { background: var(--accent-hover); }
+
+.tokens { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 16px; margin-bottom: 36px; }
+.tokens > div { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 14px 16px; }
+.tokens h3 { margin: 0 0 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg-muted); }
+.sw { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.sw div { font: 11px var(--mono); color: var(--fg-muted); }
+.sw i { display: block; height: 28px; border-radius: 4px; border: 1px solid #ffffff14; margin-bottom: 4px; }
+.tok-list { margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.tok-list li { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px dashed #ffffff0d; }
+.tok-list code { font: 11px var(--mono); color: var(--git-mod); }
+
+.v { margin-bottom: 44px; }
+.v-head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 10px; }
+.v-letter { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; background: var(--accent); color: #fff; font-weight: 700; font-size: 16px; flex: none; }
+.v-letter.base { background: #3c3c3c; }
+.v-head h2 { margin: 0; font-size: 16px; color: var(--fg-bright); font-weight: 600; }
+.v-head p { margin: 2px 0 0; color: var(--fg-muted); max-width: 980px; }
+.v-head .grow { flex: 1; }
+.v-pick { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.v-pick label { display: flex; gap: 6px; align-items: center; cursor: pointer; user-select: none; }
+.v-pick textarea { width: 300px; height: 44px; background: var(--card); color: var(--fg); border: 1px solid var(--border-strong); border-radius: var(--r-ctl); font: 12px var(--ui); padding: 6px; resize: vertical; }
+.v-pick textarea:focus { outline: 1px solid var(--focus); }
+.baseline-img { width: 100%; border-radius: 6px; border: 1px solid var(--border); display: block; }
+
+/* ---------- shared workbench pieces ---------- */
+.frame { width: 1440px; height: 820px; background: var(--chrome); border: 1px solid #000; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; position: relative; box-shadow: 0 20px 60px #0008; }
+.ico-btn { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 5px; color: var(--fg); }
+.ico-btn:hover { background: #ffffff14; }
+.ico-btn.on { color: var(--fg-bright); background: #ffffff1a; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); overflow: hidden; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+.titlebar { height: var(--title-h); display: flex; align-items: center; gap: 6px; padding: 0 10px; flex: none; }
+.titlebar .logo { color: var(--accent); display: grid; place-items: center; width: 24px; }
+.menubar { display: flex; }
+.menubar span { padding: 3px 8px; border-radius: 4px; color: var(--fg); }
+.menubar span:hover { background: #ffffff14; }
+.cmdcenter { flex: 0 1 620px; margin: 0 auto; height: 26px; border: 1px solid var(--border-strong); background: #ffffff08; border-radius: 6px; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--fg-muted); }
+.cmdcenter:hover { background: #ffffff10; }
+.kbd { font: 10px var(--mono); border: 1px solid var(--border-strong); border-radius: 3px; padding: 0 4px; color: var(--fg-muted); }
+
+.sec-title { height: 34px; padding: 0 8px 0 14px; display: flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--fg); flex: none; }
+.sec-title .grow { flex: 1; }
+.sec-title .acts { display: flex; gap: 2px; opacity: 0; transition: opacity .1s; }
+.card:hover .sec-title .acts, .sec-title .acts.show { opacity: 1; }
+.sub-title { height: 22px; display: flex; align-items: center; gap: 2px; padding: 0 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--fg); cursor: pointer; flex: none; }
+.sub-title.border { border-top: 1px solid var(--border); }
+
+/* tree */
+.tree { font-size: 13px; user-select: none; }
+.row { height: var(--row); display: flex; align-items: center; gap: 5px; padding-right: 10px; cursor: pointer; white-space: nowrap; border: 1px solid transparent; }
+.row:hover { background: var(--hover); }
+.row.sel { background: var(--list-active); border-color: var(--focus); }
+.row .chev { width: 16px; display: grid; place-items: center; color: var(--fg); }
+.row .chev svg { width: 14px; height: 14px; transition: transform .1s; }
+.row.closed .chev svg { transform: rotate(-90deg); }
+.row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.row .deco { font-size: 11px; font-weight: 600; }
+.row.mod .name, .row.mod .deco { color: var(--git-mod); }
+.row.new .name, .row.new .deco { color: var(--git-new); }
+.row.ign .name { color: var(--git-ignored); }
+.row .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .7; }
+.guide { position: relative; }
+.fi { width: 16px; height: 16px; display: grid; place-items: center; font: 700 8px/1 var(--mono); border-radius: 2px; flex: none; }
+.fi.ino { color: #4fc1ff; } .fi.cpp { color: #519aba; } .fi.ini { color: #6d8086; } .fi.md { color: #519aba; } .fi.json { color: #cbcb41; } .fi.git { color: #f54d27; } .fi.h { color: #a074c4; }
+.fi.folder { color: #c09553; } .fi.folder.src { color: #4caf50; } .fi.folder.pio { color: #f5820d; } .fi.folder.test { color: #00bcd4; } .fi.folder.lib { color: #c0ca33; } .fi.folder.inc { color: #42a5f5; }
+
+/* tabs */
+.tabs { height: 35px; display: flex; align-items: stretch; flex: none; background: var(--chrome); }
+.card .tabs { background: var(--card); }
+.tab { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; color: var(--fg-muted); border-right: 1px solid var(--border); cursor: pointer; white-space: nowrap; position: relative; }
+.tab:hover { color: var(--fg); }
+.tab.on { color: var(--fg-bright); background: var(--card); }
+.tab.on::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--accent); }
+.tab .x { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; opacity: 0; }
+.tab.on .x, .tab:hover .x { opacity: 1; }
+.tab .x:hover { background: #ffffff1a; }
+.tab.preview .lbl { font-style: italic; }
+.tab .mdot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg); }
+.tab .gm { color: var(--git-mod); font-size: 11px; }
+.tabs .fill { flex: 1; border-bottom: 1px solid transparent; }
+.tabs .actions { display: flex; align-items: center; gap: 2px; padding: 0 8px; }
+
+.crumbs { height: 22px; display: flex; align-items: center; gap: 4px; padding: 0 14px; color: var(--fg-muted); font-size: 12px; flex: none; }
+.crumbs span:hover { color: var(--fg); }
+.crumbs svg { width: 12px; height: 12px; }
+
+/* editor */
+.editor { flex: 1; display: flex; min-height: 0; overflow: hidden; font: 14px/22px var(--mono); }
+.gutter { width: 56px; text-align: right; padding-right: 18px; color: #6e7681; flex: none; padding-top: 4px; user-select: none; }
+.gutter .cur { color: #cccccc; }
+.code { flex: 1; white-space: pre; padding-top: 4px; position: relative; overflow: hidden; }
+.code .ln { padding-left: 4px; }
+.code .ln.cur { background: #ffffff0a; outline: 1px solid #282828; }
+.minimap { width: 64px; flex: none; padding-top: 6px; opacity: .55; }
+.minimap i { display: block; height: 2px; margin: 0 0 2px 6px; border-radius: 1px; background: #888; }
+.t-pp { color: #c586c0; } .t-str { color: #ce9178; } .t-kw { color: #569cd6; } .t-fn { color: #dcdcaa; } .t-const { color: #4fc1ff; } .t-num { color: #b5cea8; } .t-type { color: #4ec9b0; } .t-b1 { color: #ffd700; } .t-b2 { color: #da70d6; } .t-cm { color: #6a9955; }
+
+/* panel */
+.ptabs { height: 35px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 10px; flex: none; }
+.ptab { padding: 0 8px; height: 100%; display: flex; align-items: center; gap: 6px; color: var(--fg-muted); cursor: pointer; font-size: 13px; position: relative; }
+.ptab:hover { color: var(--fg); }
+.ptab.on { color: var(--fg-bright); }
+.ptab.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 4px; height: 1px; background: var(--fg-bright); }
+.badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #616161; color: #fff; font-size: 10px; display: inline-grid; place-items: center; }
+.badge.blue { background: var(--accent); }
+.term { flex: 1; overflow: hidden; padding: 6px 14px; font: 13px/19px var(--mono); white-space: pre; color: #cccccc; }
+.term .dim { color: var(--fg-dim); } .term .ok { color: var(--ok); } .term .warn { color: var(--warn); } .term .err { color: var(--err); } .term .mag { color: #d670d6; } .term .cy { color: #29b8db; } .term .yl { color: #e5e510; } .term .gr { color: #23d18b; }
+[data-pane] { display: none; }
+[data-pane].on { display: block; }
+
+/* status bar (flush, no fill — as in the screenshot) */
+.status { height: var(--status-h); display: flex; align-items: center; padding: 0 6px; font-size: 12px; flex: none; color: var(--fg); }
+.status .it { height: 20px; display: flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 4px; white-space: nowrap; cursor: pointer; }
+.status .it:hover { background: #ffffff14; }
+.status .it svg { width: 14px; height: 14px; }
+.status .grow { flex: 1; }
+.status .pill { background: var(--accent); color: #fff; }
+.status .pill:hover { background: var(--accent-hover); }
+.status .pill.err { background: #c72e0f; }
+
+/* controls */
+.btn { height: 26px; padding: 0 10px; border-radius: var(--r-ctl); background: var(--input); color: var(--fg); display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #ffffff10; }
+.btn:hover { background: #3c3c3c; }
+.btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+.btn.primary:hover { background: var(--accent-hover); }
+.select { height: 26px; padding: 0 8px; border-radius: var(--r-ctl); background: var(--input); border: 1px solid #ffffff10; display: flex; align-items: center; gap: 6px; color: var(--fg); cursor: pointer; }
+.chip { height: 22px; padding: 0 8px; border-radius: 4px; display: inline-flex; align-items: center; gap: 5px; color: var(--fg-muted); cursor: pointer; font-size: 12px; }
+.chip:hover { background: #ffffff10; color: var(--fg); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; }
+.kv dt { color: var(--fg-muted); } .kv dd { margin: 0; text-align: right; font-family: var(--mono); font-size: 11.5px; }
+.meter { height: 4px; background: #ffffff12; border-radius: 2px; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--accent); }
+.led { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.led.off { background: #555; box-shadow: none; }
+.led.err { background: var(--err); box-shadow: 0 0 6px var(--err); }
+
+/* ============================================================
+   A — Floating cards (faithful)
+   ============================================================ */
+.A .body { flex: 1; display: grid; grid-template-columns: 280px 1fr 380px; gap: var(--gap); padding: 0 var(--gap); min-height: 0; }
+.A .center { display: grid; grid-template-rows: 1fr 260px; gap: var(--gap); min-height: 0; }
+.A .viewbar { height: 38px; display: flex; align-items: center; gap: 4px; padding: 0 8px; flex: none; }
+.A .viewbar .ico-btn { width: 30px; height: 30px; }
+.A .composer { margin: 10px; background: var(--card-raised); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.A .composer:focus-within { border-color: var(--focus); }
+.A .composer .ctx { display: flex; gap: 6px; flex-wrap: wrap; }
+.A .composer .ctx span { border: 1px solid var(--border-strong); border-radius: 4px; padding: 1px 6px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.A .composer .line { display: flex; align-items: center; gap: 2px; }
+.A .composer .line .grow { flex: 1; }
+.A .hint { margin: 0 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px 8px 0 0; border-bottom: 0; background: #ffffff05; font-size: 12px; color: var(--fg-muted); }
+.A .hint b { color: var(--fg); font-weight: 600; }
+.A .ins { flex: 1; overflow: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 14px; }
+.A .ins h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.A .ins h4 .grow { flex: 1; }
+.A .dev { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.A .dev:hover { background: var(--hover); }
+.A .dev.on { border-color: var(--focus); background: #04395e55; }
+.A .dev small { display: block; color: var(--fg-muted); font-size: 11px; }
+
+/* ============================================================
+   B — Board session (chat-shaped run log)
+   ============================================================ */
+.B .body { flex: 1; display: flex; gap: var(--gap); padding: 0 var(--gap); min-height: 0; }
+.B .actbar { width: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 4px; flex: none; }
+.B .actbar .ico-btn { width: 36px; height: 36px; position: relative; }
+.B .actbar .ico-btn.on::before { content: ""; position: absolute; left: -4px; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--fg-bright); }
+.B .actbar .ico-btn svg { width: 22px; height: 22px; stroke-width: 1.2; }
+.B .actbar .sp { flex: 1; }
+.B .side { width: 250px; flex: none; }
+.B .ed { flex: 1; }
+.B .sess { width: 440px; flex: none; }
+.B .log { flex: 1; overflow: auto; padding: 4px 14px 10px; display: flex; flex-direction: column; gap: 12px; }
+.B .msg-user { align-self: flex-end; background: var(--card-raised); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 10px; max-width: 80%; }
+.B .run { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.B .run-h { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: #ffffff05; cursor: pointer; }
+.B .run-h .grow { flex: 1; }
+.B .run-h small { color: var(--fg-muted); font-family: var(--mono); font-size: 11px; }
+.B .run-b { padding: 8px 10px; font: 12px/18px var(--mono); white-space: pre; color: var(--fg); border-top: 1px solid var(--border); overflow: hidden; }
+.B .run.collapsed .run-b { display: none; }
+.B .run-b .ok { color: var(--ok); } .B .run-b .dim { color: var(--fg-dim); }
+.B .steps { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-top: 1px solid var(--border); font-size: 12px; }
+.B .steps div { display: flex; gap: 8px; align-items: center; }
+.B .steps .t { margin-left: auto; color: var(--fg-dim); font-family: var(--mono); font-size: 11px; }
+.B .composer { margin: 8px 12px 12px; background: var(--card-raised); border: 1px solid var(--border-strong); border-radius: 10px; padding: 8px 8px 6px; }
+.B .composer:focus-within { border-color: var(--focus); }
+.B .composer input { width: 100%; background: none; border: 0; outline: 0; color: var(--fg); font: 13px var(--ui); padding: 4px 4px 8px; }
+.B .composer .line { display: flex; align-items: center; gap: 2px; }
+.B .composer .grow { flex: 1; }
+.B .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 5px; overflow: hidden; }
+.B .seg button { padding: 2px 8px; font-size: 12px; color: var(--fg-muted); }
+.B .seg button.on { background: var(--accent); color: #fff; }
+.B .send { width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: #fff; display: grid; place-items: center; }
+
+/* ============================================================
+   C — Split monitor (hardware as an editor group)
+   ============================================================ */
+.C .body { flex: 1; display: flex; gap: var(--gap); padding: 0 var(--gap); min-height: 0; }
+.C .side { width: 280px; flex: none; }
+.C .main { flex: 1; display: grid; grid-template-rows: 1fr 190px; gap: var(--gap); min-width: 0; }
+.C .groups { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); min-height: 0; }
+.C .devsec { padding: 6px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.C .devsec .boardline { display: flex; align-items: center; gap: 8px; }
+.C .devsec .boardline b { color: var(--fg-bright); font-weight: 600; }
+.C .devsec .boardline small { color: var(--fg-muted); display: block; font-size: 11px; font-family: var(--mono); }
+.C .mon-tool { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--border); font-size: 12px; flex: none; }
+.C .mon-tool .grow { flex: 1; }
+.C .mon-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.C .plot { flex: 1; padding: 12px; display: none; }
+.C .plot svg { width: 100%; height: 100%; }
+.C .mon-body.plotting .plot { display: block; }
+.C .mon-body.plotting .term { display: none; }
+.C .sendline { height: 32px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 6px; padding: 0 8px; flex: none; }
+.C .sendline input { flex: 1; background: var(--input); border: 1px solid transparent; border-radius: 4px; height: 22px; color: var(--fg); font: 12px var(--mono); padding: 0 6px; outline: 0; }
+.C .sendline input:focus { border-color: var(--focus); }
+
+/* ============================================================
+   D — Focus (action center + drawers)
+   ============================================================ */
+.D .titlebar { gap: 8px; }
+.D .action-center { margin: 0 auto; display: flex; align-items: center; height: 28px; border: 1px solid var(--border-strong); border-radius: 7px; background: #ffffff08; }
+.D .action-center > * { height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-right: 1px solid var(--border-strong); cursor: pointer; }
+.D .action-center > *:last-child { border-right: 0; }
+.D .action-center > *:hover { background: #ffffff10; }
+.D .action-center .flash { background: var(--accent); color: #fff; }
+.D .action-center .flash:hover { background: var(--accent-hover); }
+.D .action-center .search { color: var(--fg-muted); min-width: 260px; }
+.D .body { flex: 1; display: flex; gap: var(--gap); padding: 0 var(--gap); min-height: 0; position: relative; }
+.D .rail { width: 220px; flex: none; transition: width .15s, opacity .15s; }
+.D .rail.hide { width: 0; opacity: 0; border: 0; }
+.D .ed { flex: 1; }
+.D .drawer { position: absolute; left: calc(var(--gap) + 226px); right: var(--gap); bottom: 0; height: 250px; transform: translateY(0); transition: transform .18s ease, left .15s; box-shadow: 0 -10px 30px #0009; }
+.D .drawer.hide { transform: translateY(calc(100% + 10px)); }
+.D .rail.hide ~ .drawer { left: var(--gap); }
+.D .pop { position: absolute; bottom: 30px; right: 210px; width: 330px; background: var(--card-raised); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 12px 40px #000a; padding: 12px; display: none; flex-direction: column; gap: 10px; z-index: 5; }
+.D .pop.show { display: flex; }
+.D .pop h5 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
+.D .railtabs { display: flex; gap: 2px; padding: 6px 6px 2px; }
+.D .railtabs .ico-btn { width: 28px; height: 28px; }
+.D .toast { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); background: var(--card-raised); border: 1px solid var(--border-strong); border-radius: 6px; padding: 6px 12px; display: none; align-items: center; gap: 8px; box-shadow: 0 8px 24px #000a; z-index: 6; }
+.D .toast.show { display: flex; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>embed-ide × VS Code design system</h1>
+  <p class="lead">Tokens taken from VS Code Dark Modern and the newer floating-card chrome in the reference screenshot. Each variant uses the same tokens and real embed-ide content (starter sketches, a mounted PlatformIO project, arduino-cli output, serial output). They differ in layout and in where the hardware controls live. Click around: tabs, tree folders, toggles and the run actions all work.</p>
+
+  <div class="copybar">
+    <button class="btn-primary" id="copy">Copy choices</button>
+    <span class="picked" id="picked">No variant picked yet</span>
+  </div>
+
+  <!-- ===================== tokens ===================== -->
+  <div class="tokens">
+    <div>
+      <h3>Color</h3>
+      <div class="sw" id="swatches"></div>
+    </div>
+    <div>
+      <h3>Type &amp; geometry</h3>
+      <ul class="tok-list">
+        <li><span>UI font</span><code>Segoe UI / system-ui 13px</code></li>
+        <li><span>Section header</span><code>11px 600 uppercase</code></li>
+        <li><span>Editor</span><code>mono 14 / 22</code></li>
+        <li><span>Terminal</span><code>mono 13 / 19</code></li>
+        <li><span>Card radius</span><code>8px</code></li>
+        <li><span>Control radius</span><code>4px</code></li>
+        <li><span>Card gap</span><code>6px</code></li>
+        <li><span>List row</span><code>22px</code></li>
+      </ul>
+    </div>
+    <div>
+      <h3>Chrome</h3>
+      <ul class="tok-list">
+        <li><span>Title bar</span><code>40px, menu + command center</code></li>
+        <li><span>Tabs</span><code>35px, 1px top accent</code></li>
+        <li><span>Breadcrumbs</span><code>22px muted</code></li>
+        <li><span>Status bar</span><code>24px, no fill, pill accents</code></li>
+        <li><span>Git decorations</span><code>M #e2c08d · U #73c991</code></li>
+        <li><span>Focused row</span><code>#04395e + 1px #0078d4</code></li>
+        <li><span>Hover</span><code>#2a2d2e / #ffffff14</code></li>
+        <li><span>Icons</span><code>codicon stroke 16px</code></li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ===================== baseline ===================== -->
+  <section class="v" data-letter="Current">
+    <div class="v-head">
+      <div class="v-letter base">0</div>
+      <div class="grow">
+        <h2>Current: flat Dark Modern</h2>
+        <p>What ships today. The colors already match VS Code. Missing: card separation, the menu and command center in the title bar, colored file icons, git decorations, and a status bar that sits on the window background.</p>
+      </div>
+    </div>
+    <img class="baseline-img" src="vscode-design-current.png" alt="Current embed-ide workbench" />
+  </section>
+
+  <!-- ===================== A ===================== -->
+  <section class="v" data-letter="A">
+    <div class="v-head">
+      <div class="v-letter">A</div>
+      <div class="grow">
+        <h2>A · Floating workbench (faithful port)</h2>
+        <p>A direct copy of the screenshot. Rounded cards on #181818, a menu bar plus command center, the view switcher as a row across the top of the sidebar, and a status bar that sits on the window background. The Hardware Inspector moves into the secondary sidebar and copies the chat layout: a device list at the top and a "flash box" pinned to the bottom in place of the chat input.</p>
+      </div>
+      <div class="v-pick"><label><input type="checkbox" class="pick" /> Pick A</label><textarea placeholder="Notes on A"></textarea></div>
+    </div>
+    <div class="frame A">
+      <div class="titlebar">
+        <span class="logo" data-i="chip"></span>
+        <nav class="menubar"><span>File</span><span>Edit</span><span>Selection</span><span>View</span><span>Go</span><span>Build</span><span>Device</span><span>Terminal</span><span>Help</span></nav>
+        <button class="ico-btn" data-i="arrowL"></button><button class="ico-btn" data-i="arrowR"></button>
+        <div class="cmdcenter"><span data-i="search"></span>nema-nano (Workspace)</div>
+        <button class="ico-btn" data-i="play" title="Build &amp; Flash"></button>
+        <button class="ico-btn" data-i="layoutL"></button><button class="ico-btn" data-i="layoutB"></button><button class="ico-btn on" data-i="layoutR"></button>
+        <button class="ico-btn" data-i="account"></button><button class="ico-btn" data-i="gear"></button>
+      </div>
+      <div class="body">
+        <!-- sidebar -->
+        <div class="card">
+          <div class="viewbar" data-tabs="a-view">
+            <button class="ico-btn on" data-tab="files" data-i="files"></button>
+            <button class="ico-btn" data-tab="search" data-i="search"></button>
+            <button class="ico-btn" data-tab="git" data-i="branch"></button>
+            <button class="ico-btn" data-tab="chip" data-i="chip"></button>
+            <button class="ico-btn" data-tab="lib" data-i="ext"></button>
+            <button class="ico-btn" data-i="more"></button>
+          </div>
+          <div class="sec-title">Explorer<span class="grow"></span><span class="acts"><button class="ico-btn" data-i="newFile"></button><button class="ico-btn" data-i="upload"></button><button class="ico-btn" data-i="refresh"></button><button class="ico-btn" data-i="more"></button></span></div>
+          <div class="tree" data-tree="full" style="flex:1;overflow:auto"></div>
+          <div class="sub-title border"><span class="chev" data-i="chevR"></span>Outline</div>
+          <div class="sub-title border" style="margin-bottom:4px"><span class="chev" data-i="chevR"></span>Timeline</div>
+        </div>
+        <!-- center -->
+        <div class="center">
+          <div class="card">
+            <div class="tabs">
+              <div class="tab on"><span class="fi cpp">C+</span><span class="lbl">main.cpp</span><span class="gm">M</span><span class="x" data-i="close"></span></div>
+              <div class="tab preview"><span class="fi ini" data-i="gearSm"></span><span class="lbl">platformio.ini</span><span class="x" data-i="close"></span></div>
+              <div class="fill"></div>
+              <div class="actions"><button class="ico-btn" data-i="check" title="Verify"></button><button class="ico-btn" data-i="play" title="Build &amp; Flash"></button><button class="ico-btn" data-i="split"></button><button class="ico-btn" data-i="more"></button></div>
+            </div>
+            <div class="crumbs"><span>nema-nano</span><span data-i="chevR"></span><span>src</span><span data-i="chevR"></span><span style="color:var(--fg)">main.cpp</span><span data-i="chevR"></span><span class="t-fn">loop()</span></div>
+            <div class="editor" data-code="main"></div>
+          </div>
+          <div class="card">
+            <div class="ptabs" data-tabs="a-panel">
+              <div class="ptab" data-tab="problems">Problems <span class="badge">1</span></div>
+              <div class="ptab" data-tab="output">Build Output</div>
+              <div class="ptab on" data-tab="serial">Serial Monitor</div>
+              <div class="ptab" data-tab="shell">Linux Shell</div>
+              <div class="ptab" data-tab="ports">Ports</div>
+              <span style="flex:1"></span>
+              <span class="chip"><span data-i="plug"></span>COM4 · 115200</span>
+              <button class="ico-btn" data-i="plus"></button><button class="ico-btn" data-i="trash"></button><button class="ico-btn" data-i="more"></button><button class="ico-btn" data-i="maximize"></button><button class="ico-btn" data-i="close"></button>
+            </div>
+            <div data-panes="a-panel" style="flex:1;min-height:0;display:flex">
+              <div class="term" data-pane="problems" data-term="problems"></div>
+              <div class="term" data-pane="output" data-term="build"></div>
+              <div class="term on" data-pane="serial" data-term="serial"></div>
+              <div class="term" data-pane="shell" data-term="shell"></div>
+              <div class="term" data-pane="ports" data-term="ports"></div>
+            </div>
+          </div>
+        </div>
+        <!-- secondary sidebar: hardware, chat-shaped -->
+        <div class="card">
+          <div class="viewbar"><button class="ico-btn on" data-i="chip"></button><span style="flex:1"></span></div>
+          <div class="sec-title" style="height:26px">Hardware<span class="grow"></span><span class="acts show"><button class="ico-btn" data-i="plus"></button><button class="ico-btn" data-i="refresh"></button><button class="ico-btn" data-i="more"></button></span></div>
+          <div class="ins">
+            <div>
+              <h4>Devices<span class="grow"></span><span style="text-transform:none;font-weight:400">2 found</span></h4>
+              <div style="display:flex;flex-direction:column;gap:6px" data-radio>
+                <div class="dev on"><span class="led"></span><div style="flex:1">Arduino Nano<small>CH340 · COM4 · old bootloader</small></div><span data-i="check"></span></div>
+                <div class="dev"><span class="led off"></span><div style="flex:1">ESP32-S3 DevKitC<small>Native USB · not attached</small></div></div>
+              </div>
+            </div>
+            <div>
+              <h4>Environment<span class="grow"></span><span style="text-transform:none;font-weight:400;color:var(--accent)">env:nanoatmega328</span></h4>
+              <dl class="kv"><dt>Platform</dt><dd>atmelavr</dd><dt>Board</dt><dd>nanoatmega328</dd><dt>Framework</dt><dd>arduino</dd><dt>lib_deps</dt><dd>Servo@1.2.2</dd></dl>
+            </div>
+            <div>
+              <h4>Memory<span class="grow"></span><span style="text-transform:none;font-weight:400">last build 14:02</span></h4>
+              <div style="display:flex;flex-direction:column;gap:8px;font-size:12px">
+                <div><div style="display:flex;justify-content:space-between"><span>Flash</span><span style="font-family:var(--mono)">4,182 / 30,720 B · 13.6%</span></div><div class="meter"><i style="width:13.6%"></i></div></div>
+                <div><div style="display:flex;justify-content:space-between"><span>SRAM</span><span style="font-family:var(--mono)">312 / 2,048 B · 15.2%</span></div><div class="meter"><i style="width:15.2%"></i></div></div>
+              </div>
+            </div>
+            <div>
+              <h4>Linux VM<span class="grow"></span><span class="led"></span><span style="text-transform:none;font-weight:400">running</span></h4>
+              <dl class="kv"><dt>CPUs</dt><dd>2</dd><dt>Memory</dt><dd>1024 MiB</dd><dt>Toolchains</dt><dd>/opt/toolchains (EROFS)</dd></dl>
+            </div>
+          </div>
+          <div class="hint"><b>Tip:</b> Ctrl+Alt+U flashes the last built firmware without recompiling.</div>
+          <div class="composer" style="margin-top:0;border-top-left-radius:0;border-top-right-radius:0">
+            <div class="ctx"><span><span data-i="plus"></span></span><span><span class="fi cpp">C+</span>main.cpp</span><span>env:nanoatmega328</span></div>
+            <div class="line">
+              <span class="chip"><span data-i="chip"></span>Nano</span>
+              <span class="chip"><span data-i="plug"></span>COM4</span>
+              <span class="grow"></span>
+              <button class="btn" data-act="a-verify"><span data-i="check"></span>Verify</button>
+              <button class="btn primary" data-act="a-flash"><span data-i="zap"></span>Flash</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="status">
+        <span class="it" data-i="remote"></span>
+        <span class="it"><span data-i="branch"></span>master*</span>
+        <span class="it"><span data-i="err"></span>0 <span data-i="warn"></span>1</span>
+        <span class="it" data-status="a"><span data-i="spin"></span>PlatformIO: index ready</span>
+        <span class="grow"></span>
+        <span class="it">Ln 18, Col 3</span><span class="it">Spaces: 2</span><span class="it">UTF-8</span><span class="it">LF</span><span class="it">{ } C++</span>
+        <span class="it pill"><span data-i="plug"></span>Nano on COM4</span>
+        <span class="it" data-i="bell"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== B ===================== -->
+  <section class="v" data-letter="B">
+    <div class="v-head">
+      <div class="v-letter">B</div>
+      <div class="grow">
+        <h2>B · Board session (run log shaped like a chat)</h2>
+        <p>Copies the chat sidebar's way of working, not just its layout. Each verify, flash or monitor run becomes a card in a session timeline: compiler output, memory bars and serial output in one place, folding like chat turns. The box at the bottom picks the action and target the same way the chat box picks agent and model. The bottom panel is closed by default and the log is the main surface.</p>
+      </div>
+      <div class="v-pick"><label><input type="checkbox" class="pick" /> Pick B</label><textarea placeholder="Notes on B"></textarea></div>
+    </div>
+    <div class="frame B">
+      <div class="titlebar">
+        <span class="logo" data-i="chip"></span>
+        <nav class="menubar"><span>File</span><span>Edit</span><span>View</span><span>Build</span><span>Device</span><span>Help</span></nav>
+        <div class="cmdcenter"><span data-i="search"></span>blink-avr — Starter Sketches<span class="kbd">Ctrl P</span></div>
+        <button class="ico-btn" data-i="layoutL"></button><button class="ico-btn" data-i="layoutB"></button><button class="ico-btn on" data-i="layoutR"></button><button class="ico-btn" data-i="gear"></button>
+      </div>
+      <div class="body">
+        <div class="actbar" data-tabs="b-act">
+          <button class="ico-btn on" data-tab="1" data-i="files"></button>
+          <button class="ico-btn" data-tab="2" data-i="search"></button>
+          <button class="ico-btn" data-tab="3" data-i="branch"></button>
+          <button class="ico-btn" data-tab="4" data-i="ext"></button>
+          <span class="sp"></span>
+          <button class="ico-btn" data-i="terminal"></button>
+          <button class="ico-btn" data-i="account"></button>
+          <button class="ico-btn" data-i="gear" style="margin-bottom:6px"></button>
+        </div>
+        <div class="card side">
+          <div class="sec-title">Explorer<span class="grow"></span><span class="acts"><button class="ico-btn" data-i="newFile"></button><button class="ico-btn" data-i="refresh"></button></span></div>
+          <div class="tree" data-tree="starter" style="flex:1"></div>
+        </div>
+        <div class="card ed">
+          <div class="tabs">
+            <div class="tab on"><span class="fi ino">INO</span><span class="lbl">blink-avr.ino</span><span class="mdot"></span></div>
+            <div class="tab"><span class="fi md">MD</span><span class="lbl">README.md</span><span class="x" data-i="close"></span></div>
+            <div class="fill"></div>
+            <div class="actions"><button class="ico-btn" data-i="split"></button><button class="ico-btn" data-i="more"></button></div>
+          </div>
+          <div class="crumbs"><span>blink-avr</span><span data-i="chevR"></span><span style="color:var(--fg)">blink-avr.ino</span></div>
+          <div class="editor" data-code="blink"></div>
+        </div>
+        <div class="card sess">
+          <div class="sec-title">Board session<span class="grow"></span><span class="acts show"><button class="ico-btn" data-i="plus" title="New session"></button><button class="ico-btn" data-i="history"></button><button class="ico-btn" data-i="more"></button></span></div>
+          <div class="log" id="b-log">
+            <div class="msg-user">Flash blink-avr to Uno on COM3</div>
+            <div class="run collapsed">
+              <div class="run-h"><span data-i="check" style="color:var(--ok)"></span>Verify<span class="grow"></span><small>arduino:avr:uno · 3.1s</small><span data-i="chevD"></span></div>
+              <div class="run-b" data-term="buildShort"></div>
+            </div>
+            <div class="run">
+              <div class="run-h"><span data-i="zap" style="color:var(--ok)"></span>Flash via Web Serial<span class="grow"></span><small>COM3 · 6.4s</small><span data-i="chevD"></span></div>
+              <div class="steps">
+                <div><span class="led"></span>Compile (cached)<span class="t">0.4s</span></div>
+                <div><span class="led"></span>Reset into bootloader (DTR)<span class="t">0.2s</span></div>
+                <div><span class="led"></span>avrdude: write 1,862 B flash<span class="t">4.9s</span></div>
+                <div><span class="led"></span>Verify 1,862 B<span class="t">0.9s</span></div>
+              </div>
+              <div class="run-b" style="font-family:var(--ui);font-size:12px">Flash 5.8% of 32,256 B<div class="meter" style="margin:4px 0 8px"><i style="width:5.8%"></i></div>SRAM 9.8% of 2,048 B<div class="meter" style="margin-top:4px"><i style="width:9.8%"></i></div></div>
+            </div>
+            <div class="run">
+              <div class="run-h"><span data-i="plug" style="color:var(--accent)"></span>Serial monitor<span class="grow"></span><small>115200 · live</small><span data-i="chevD"></span></div>
+              <div class="run-b" data-term="serialShort"></div>
+            </div>
+          </div>
+          <div class="composer">
+            <input placeholder="Send to serial, or type a command (verify, flash, monitor)…" />
+            <div class="line">
+              <span class="seg" data-tabs="b-mode"><button data-tab="v">Verify</button><button class="on" data-tab="f">Flash</button><button data-tab="m">Monitor</button></span>
+              <span class="chip"><span data-i="chip"></span>Arduino Uno</span>
+              <span class="chip"><span data-i="plug"></span>COM3</span>
+              <span class="grow"></span>
+              <button class="send" data-act="b-run" data-i="arrowUp"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="status">
+        <span class="it pill"><span data-i="vm"></span>VM ready</span>
+        <span class="it"><span data-i="branch"></span>/blink-avr</span>
+        <span class="it"><span data-i="err"></span>0 <span data-i="warn"></span>0</span>
+        <span class="grow"></span>
+        <span class="it">arduino:avr:uno</span><span class="it">Ln 11, Col 34</span><span class="it">Spaces: 2</span><span class="it">UTF-8</span><span class="it">C++</span>
+        <span class="it"><span class="led"></span>COM3</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== C ===================== -->
+  <section class="v" data-letter="C">
+    <div class="v-head">
+      <div class="v-letter">C</div>
+      <div class="grow">
+        <h2>C · Split monitor (hardware as an editor group)</h2>
+        <p>The serial monitor opens as a second editor group beside the code, so you see firmware and its output together without giving up height. It has text and plotter modes. Device settings move into the Explorer as a collapsible DEVICE section, the same way Outline and Timeline sit there in the screenshot. No right sidebar, and the bottom panel is only for build output and the shell.</p>
+      </div>
+      <div class="v-pick"><label><input type="checkbox" class="pick" /> Pick C</label><textarea placeholder="Notes on C"></textarea></div>
+    </div>
+    <div class="frame C">
+      <div class="titlebar">
+        <span class="logo" data-i="chip"></span>
+        <nav class="menubar"><span>File</span><span>Edit</span><span>Selection</span><span>View</span><span>Go</span><span>Build</span><span>Terminal</span><span>Help</span></nav>
+        <div class="cmdcenter"><span data-i="search"></span>nema-nano (Workspace)<span class="kbd">Ctrl P</span></div>
+        <button class="ico-btn" data-i="check" title="Verify"></button><button class="ico-btn" data-i="play" title="Build &amp; Flash"></button>
+        <button class="ico-btn on" data-i="layoutL"></button><button class="ico-btn on" data-i="layoutB"></button><button class="ico-btn" data-i="layoutR"></button>
+      </div>
+      <div class="body">
+        <div class="card side">
+          <div class="viewbar" style="height:38px;display:flex;align-items:center;gap:4px;padding:0 8px">
+            <button class="ico-btn on" data-i="files" style="width:30px;height:30px"></button><button class="ico-btn" data-i="search" style="width:30px;height:30px"></button><button class="ico-btn" data-i="branch" style="width:30px;height:30px"></button><button class="ico-btn" data-i="ext" style="width:30px;height:30px"></button>
+          </div>
+          <div class="sec-title">Explorer</div>
+          <div class="sub-title" data-fold="c-files"><span class="chev" data-i="chevD"></span>nema-nano</div>
+          <div class="tree" data-tree="pio" id="c-files" style="flex:1;overflow:auto"></div>
+          <div class="sub-title border" data-fold="c-dev"><span class="chev" data-i="chevD"></span>Device<span style="flex:1"></span><span class="led"></span></div>
+          <div class="devsec" id="c-dev">
+            <div class="boardline"><span data-i="chip" style="color:var(--accent)"></span><div style="flex:1"><b>Arduino Nano</b><small>env:nanoatmega328 · COM4</small></div><button class="ico-btn" data-i="more"></button></div>
+            <div style="display:flex;gap:6px"><div class="select" style="flex:1">env:nanoatmega328<span style="flex:1"></span><span data-i="chevD"></span></div></div>
+            <div style="font-size:12px;display:flex;flex-direction:column;gap:6px">
+              <div><div style="display:flex;justify-content:space-between"><span>Flash</span><span style="font-family:var(--mono);color:var(--fg-muted)">13.6%</span></div><div class="meter"><i style="width:13.6%"></i></div></div>
+              <div><div style="display:flex;justify-content:space-between"><span>SRAM</span><span style="font-family:var(--mono);color:var(--fg-muted)">15.2%</span></div><div class="meter"><i style="width:15.2%"></i></div></div>
+            </div>
+            <div style="display:flex;gap:6px"><button class="btn" style="flex:1"><span data-i="check"></span>Verify</button><button class="btn primary" style="flex:1"><span data-i="zap"></span>Flash</button></div>
+          </div>
+          <div class="sub-title border" style="margin-bottom:4px"><span class="chev" data-i="chevR"></span>Linux VM<span style="flex:1"></span><span style="font-weight:400;text-transform:none;color:var(--fg-muted)">2 CPU · 1 GiB</span></div>
+        </div>
+        <div class="main">
+          <div class="groups">
+            <div class="card">
+              <div class="tabs">
+                <div class="tab on"><span class="fi cpp">C+</span><span class="lbl">main.cpp</span><span class="gm">M</span><span class="x" data-i="close"></span></div>
+                <div class="tab"><span class="fi ini" data-i="gearSm"></span><span class="lbl">platformio.ini</span><span class="x" data-i="close"></span></div>
+                <div class="fill"></div>
+              </div>
+              <div class="crumbs"><span>src</span><span data-i="chevR"></span><span style="color:var(--fg)">main.cpp</span></div>
+              <div class="editor" data-code="main" data-nominimap></div>
+            </div>
+            <div class="card">
+              <div class="tabs">
+                <div class="tab on"><span data-i="plug" style="color:var(--accent)"></span><span class="lbl">Serial · COM4</span><span class="x" data-i="close"></span></div>
+                <div class="tab"><span data-i="terminal"></span><span class="lbl">Shell</span></div>
+                <div class="fill"></div>
+              </div>
+              <div class="mon-tool">
+                <span class="seg-c" data-tabs="c-mode" style="display:inline-flex;border:1px solid var(--border-strong);border-radius:5px;overflow:hidden">
+                  <button data-tab="text" class="on c-seg" style="padding:2px 8px">Text</button><button data-tab="plot" class="c-seg" style="padding:2px 8px">Plotter</button>
+                </span>
+                <div class="select" style="height:22px">115200<span data-i="chevD"></span></div>
+                <div class="select" style="height:22px">LF<span data-i="chevD"></span></div>
+                <label class="chip"><input type="checkbox" checked style="margin:0" />Timestamps</label>
+                <span class="grow"></span>
+                <button class="ico-btn" data-i="pause"></button><button class="ico-btn" data-i="trash"></button>
+              </div>
+              <div class="mon-body" id="c-mon">
+                <div class="term" data-term="serialPio"></div>
+                <div class="plot"><svg id="c-plot" viewBox="0 0 600 300" preserveAspectRatio="none"></svg></div>
+              </div>
+              <div class="sendline"><span data-i="chevR"></span><input placeholder="Send to device (Enter)" /><button class="btn" style="height:22px">Send</button></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="ptabs" data-tabs="c-panel">
+              <div class="ptab on" data-tab="output">Build Output</div>
+              <div class="ptab" data-tab="problems">Problems <span class="badge">1</span></div>
+              <div class="ptab" data-tab="shell">Linux Shell</div>
+              <span style="flex:1"></span>
+              <button class="ico-btn" data-i="trash"></button><button class="ico-btn" data-i="maximize"></button><button class="ico-btn" data-i="close"></button>
+            </div>
+            <div data-panes="c-panel" style="flex:1;min-height:0;display:flex">
+              <div class="term on" data-pane="output" data-term="build"></div>
+              <div class="term" data-pane="problems" data-term="problems"></div>
+              <div class="term" data-pane="shell" data-term="shell"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="status">
+        <span class="it" data-i="remote"></span>
+        <span class="it"><span data-i="branch"></span>master*</span>
+        <span class="it"><span data-i="err"></span>0 <span data-i="warn"></span>1</span>
+        <span class="grow"></span>
+        <span class="it">Ln 18, Col 3</span><span class="it">Spaces: 2</span><span class="it">UTF-8</span><span class="it">C++</span>
+        <span class="it"><span data-i="chip"></span>env:nanoatmega328</span>
+        <span class="it pill"><span data-i="plug"></span>COM4 · 115200</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== D ===================== -->
+  <section class="v" data-letter="D">
+    <div class="v-head">
+      <div class="v-letter">D</div>
+      <div class="grow">
+        <h2>D · Focus (action center, drawers, popovers)</h2>
+        <p>For small laptops and Chromebooks. The command center becomes a build bar: board ▸ Verify ▸ Flash ▸ port, all in the title bar. The editor gets the full height. The terminal and serial output slide up as a drawer, and board details open as a popover from the status bar. One collapsible rail replaces the activity bar and sidebar.</p>
+      </div>
+      <div class="v-pick"><label><input type="checkbox" class="pick" /> Pick D</label><textarea placeholder="Notes on D"></textarea></div>
+    </div>
+    <div class="frame D">
+      <div class="titlebar">
+        <button class="ico-btn" data-act="d-rail" data-i="layoutL" title="Toggle rail"></button>
+        <span class="logo" data-i="chip"></span><span style="color:var(--fg-bright);font-weight:600">embed-ide</span>
+        <div class="action-center">
+          <span><span data-i="chip"></span>Arduino Uno<span data-i="chevD"></span></span>
+          <span data-act="d-verify"><span data-i="check"></span>Verify</span>
+          <span class="flash" data-act="d-flash"><span data-i="zap"></span>Flash</span>
+          <span><span data-i="plug"></span>COM3<span data-i="chevD"></span></span>
+          <span class="search"><span data-i="search"></span>Search files, commands<span style="flex:1"></span><span class="kbd">Ctrl P</span></span>
+        </div>
+        <button class="ico-btn" data-act="d-drawer" data-i="layoutB" title="Toggle drawer"></button><button class="ico-btn" data-i="gear"></button>
+      </div>
+      <div class="toast" id="d-toast"><span data-i="spin"></span><span id="d-toast-t">Compiling blink-avr.ino…</span></div>
+      <div class="body">
+        <div class="card rail" id="d-rail">
+          <div class="railtabs" data-tabs="d-rail">
+            <button class="ico-btn on" data-tab="f" data-i="files"></button><button class="ico-btn" data-tab="s" data-i="search"></button><button class="ico-btn" data-tab="g" data-i="branch"></button><span style="flex:1"></span><button class="ico-btn" data-i="more"></button>
+          </div>
+          <div class="sec-title" style="height:28px">Starter sketches</div>
+          <div class="tree" data-tree="starter"></div>
+          <div class="sec-title" style="height:28px;margin-top:8px">Recent</div>
+          <div class="tree">
+            <div class="row" style="padding-left:12px"><span class="fi folder" data-i="folder"></span><span class="name">nema-nano</span><span style="color:var(--fg-dim);font-size:11px">PlatformIO</span></div>
+            <div class="row" style="padding-left:12px"><span class="fi folder" data-i="folder"></span><span class="name">rover-esp32</span><span style="color:var(--fg-dim);font-size:11px">Arduino</span></div>
+          </div>
+        </div>
+        <div class="card ed">
+          <div class="tabs">
+            <div class="tab on"><span class="fi ino">INO</span><span class="lbl">blink-avr.ino</span><span class="x" data-i="close"></span></div>
+            <div class="tab"><span class="fi ino">INO</span><span class="lbl">blink-esp32.ino</span><span class="x" data-i="close"></span></div>
+            <div class="fill"></div>
+          </div>
+          <div class="crumbs"><span>blink-avr</span><span data-i="chevR"></span><span style="color:var(--fg)">blink-avr.ino</span><span data-i="chevR"></span><span class="t-fn">setup()</span></div>
+          <div class="editor" data-code="blink"></div>
+        </div>
+        <div class="card drawer hide" id="d-drawer">
+          <div class="ptabs" data-tabs="d-panel">
+            <div class="ptab on" data-tab="serial">Serial</div>
+            <div class="ptab" data-tab="output">Output</div>
+            <div class="ptab" data-tab="shell">Shell</div>
+            <span style="flex:1"></span>
+            <button class="ico-btn" data-act="d-drawer" data-i="chevD"></button>
+          </div>
+          <div data-panes="d-panel" style="flex:1;min-height:0;display:flex">
+            <div class="term on" data-pane="serial" data-term="serial"></div>
+            <div class="term" data-pane="output" data-term="build"></div>
+            <div class="term" data-pane="shell" data-term="shell"></div>
+          </div>
+        </div>
+        <div class="pop" id="d-pop">
+          <h5>Arduino Uno · COM3</h5>
+          <dl class="kv"><dt>FQBN</dt><dd>arduino:avr:uno</dd><dt>Driver</dt><dd>Web Serial (ATmega16U2)</dd><dt>Baud</dt><dd>115200</dd></dl>
+          <div style="font-size:12px;display:flex;flex-direction:column;gap:6px">
+            <div><div style="display:flex;justify-content:space-between"><span>Flash</span><span style="font-family:var(--mono)">1,862 B · 5.8%</span></div><div class="meter"><i style="width:5.8%"></i></div></div>
+            <div><div style="display:flex;justify-content:space-between"><span>SRAM</span><span style="font-family:var(--mono)">200 B · 9.8%</span></div><div class="meter"><i style="width:9.8%"></i></div></div>
+          </div>
+          <div style="display:flex;gap:6px"><button class="btn" style="flex:1">Disconnect</button><button class="btn" style="flex:1" data-act="d-drawer">Open Serial</button></div>
+        </div>
+      </div>
+      <div class="status">
+        <span class="it"><span class="led"></span>VM</span>
+        <span class="it"><span data-i="err"></span>0 <span data-i="warn"></span>0</span>
+        <span class="it" data-act="d-drawer"><span data-i="terminal"></span>Serial · 2 new</span>
+        <span class="grow"></span>
+        <span class="it">Ln 4, Col 25</span><span class="it">C++</span>
+        <span class="it pill" data-act="d-pop"><span data-i="plug"></span>Uno · COM3<span data-i="chevU"></span></span>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ---------- icons (codicon-like strokes) ---------- */
+const P = {
+  files: '<path d="M9 1.5H4.5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5z"/><path d="M9 1.5V5h3.5"/>',
+  search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 4 4"/>',
+  branch: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5" r="1.5"/><path d="M4.5 5v6M11.5 6.5c0 3-7 2-7 4.5"/>',
+  ext: '<rect x="2" y="2" width="5" height="5"/><rect x="2" y="9" width="5" height="5"/><rect x="9" y="9" width="5" height="5"/><rect x="9.5" y="1.5" width="5" height="5" transform="rotate(10 12 4)"/>',
+  chip: '<rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/>',
+  plug: '<path d="M5.5 1.5v3M10.5 1.5v3M3.5 4.5h9v2a4.5 4.5 0 0 1-9 0zM8 11v3.5"/>',
+  more: '<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
+  newFile: '<path d="M9 1.5H4.5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V5L9 1.5z"/><path d="M8 7.5v4M6 9.5h4"/>',
+  upload: '<path d="M8 11V2.5M4.5 6 8 2.5 11.5 6M2.5 11v2.5h11V11"/>',
+  refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3"/>',
+  chevR: '<path d="m6 4 4 4-4 4"/>', chevD: '<path d="m4 6 4 4 4-4"/>', chevU: '<path d="m4 10 4-4 4 4"/>',
+  close: '<path d="m4 4 8 8M12 4l-8 8"/>',
+  play: '<path d="M4.5 2.5v11l9-5.5z"/>',
+  check: '<path d="m3 8.5 3 3 7-7"/>',
+  zap: '<path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"/>',
+  split: '<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M8 2.5v11"/>',
+  layoutL: '<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M5.5 2.5v11"/>',
+  layoutR: '<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M10.5 2.5v11"/>',
+  layoutB: '<rect x="1.5" y="2.5" width="13" height="11" rx="1"/><path d="M1.5 9.5h13"/>',
+  account: '<circle cx="8" cy="6" r="2.5"/><path d="M3 13.5c.8-2.5 2.7-3.5 5-3.5s4.2 1 5 3.5"/>',
+  gear: '<circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
+  gearSm: '<circle cx="8" cy="8" r="2.5"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2"/>',
+  arrowL: '<path d="M13 8H3M7 4 3 8l4 4"/>', arrowR: '<path d="M3 8h10M9 4l4 4-4 4"/>', arrowUp: '<path d="M8 13V3M4 7l4-4 4 4"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  trash: '<path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.5 9h6l.5-9"/>',
+  maximize: '<path d="M3 10V3h7M13 6v7H6"/>',
+  remote: '<path d="m2 6 3-3 3 3M14 10l-3 3-3-3M5 3v6M11 7v6"/>',
+  err: '<circle cx="8" cy="8" r="5.5"/><path d="m6 6 4 4M10 6l-4 4"/>',
+  warn: '<path d="M8 2 14.5 13.5h-13z"/><path d="M8 6.5v3.5M8 11.8v.2"/>',
+  spin: '<path d="M8 2.5a5.5 5.5 0 1 0 5.5 5.5"/>',
+  bell: '<path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3zM6.5 14h3"/>',
+  terminal: '<path d="m3 4.5 3.5 3.5L3 11.5M8 12h5"/>',
+  history: '<path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2v3h3M8 5v3l2 1.5"/>',
+  vm: '<rect x="2" y="3" width="12" height="8" rx="1"/><path d="M5.5 14h5M8 11v3"/>',
+  pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+  folder: '<path d="M1.5 4a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>',
+};
+const icon = (n) => `<svg class="i" viewBox="0 0 16 16">${P[n] || ''}</svg>`;
+document.querySelectorAll('[data-i]').forEach(el => { el.insertAdjacentHTML('afterbegin', icon(el.dataset.i)); });
+
+/* ---------- swatches ---------- */
+const sw = [['chrome','#181818'],['card','#1f1f1f'],['raised','#252526'],['input','#313131'],['hover','#2a2d2e'],['active','#04395e'],['border','#2b2b2b'],['accent','#0078d4'],['fg','#cccccc'],['muted','#9d9d9d'],['git M','#e2c08d'],['git U','#73c991']];
+document.getElementById('swatches').innerHTML = sw.map(([n,c]) => `<div><i style="background:${c}"></i>${n}<br>${c}</div>`).join('');
+
+/* ---------- code ---------- */
+const CODE = {
+  blink: `#include <Arduino.h>
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED_BUILTIN, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(LED_BUILTIN, HIGH);
+  Serial.println("AVR blink: HIGH");
+  delay(500);
+  digitalWrite(LED_BUILTIN, LOW);
+  Serial.println("AVR blink: LOW");
+  delay(500);
+}`,
+  main: `#include <Arduino.h>
+#include <Servo.h>
+
+// Wiring: see wiring-guide/nema-nano-servo57d.json
+constexpr uint8_t SERVO_PIN = 9;
+constexpr uint8_t POT_PIN = A0;
+
+Servo arm;
+
+void setup() {
+  Serial.begin(115200);
+  arm.attach(SERVO_PIN);
+  Serial.println("nema-nano ready");
+}
+
+void loop() {
+  int raw = analogRead(POT_PIN);
+  int angle = map(raw, 0, 1023, 0, 180);
+  arm.write(angle);
+  Serial.print("angle:");
+  Serial.println(angle);
+  delay(20);
+}`,
+};
+const KW = /\b(void|int|constexpr|uint8_t|return|if|else|for|while)\b/;
+function hl(line) {
+  if (/^\s*\/\//.test(line)) return `<span class="t-cm">${esc(line)}</span>`;
+  let out = '', depth = 0;
+  const re = /(#\w+)|("[^"]*"|<[\w.]+\.h>)|\b(void|int|constexpr|uint8_t)\b|\b(Serial|Servo)\b|\b([A-Z_][A-Z0-9_]{1,})\b|\b(\d+)\b|\b([a-z]\w*)(?=\()|([(){}])|([^#"<\w(){}]+|\w+|.)/g;
+  let m;
+  while ((m = re.exec(line))) {
+    const [t, pp, str, kw, ty, cn, num, fn, br] = m;
+    if (pp) out += `<span class="t-pp">${pp}</span>`;
+    else if (str) out += `<span class="t-str">${esc(str)}</span>`;
+    else if (kw) out += `<span class="t-kw">${kw}</span>`;
+    else if (ty) out += `<span class="t-type">${ty}</span>`;
+    else if (cn) out += `<span class="t-const">${cn}</span>`;
+    else if (num) out += `<span class="t-num">${num}</span>`;
+    else if (fn) out += `<span class="t-fn">${fn}</span>`;
+    else if (br) out += `<span class="${'({'.includes(br) ? 't-b' + (1 + (hl.d++ % 2)) : 't-b' + (1 + (--hl.d % 2))}">${br}</span>`;
+    else out += esc(t);
+  }
+  return out;
+}
+hl.d = 0;
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+document.querySelectorAll('[data-code]').forEach(el => {
+  const lines = CODE[el.dataset.code].split('\n');
+  const cur = el.dataset.code === 'main' ? 17 : 3;
+  hl.d = 0;
+  el.innerHTML =
+    `<div class="gutter">${lines.map((_, i) => `<div class="${i === cur ? 'cur' : ''}">${i + 1}</div>`).join('')}</div>` +
+    `<div class="code">${lines.map((l, i) => `<div class="ln ${i === cur ? 'cur' : ''}">${hl(l) || ' '}</div>`).join('')}</div>` +
+    ('nominimap' in el.dataset ? '' : `<div class="minimap">${lines.map(l => `<i style="width:${Math.min(50, l.length * 1.3)}px;opacity:${l.trim() ? .8 : 0}"></i>`).join('')}</div>`);
+});
+
+/* ---------- terminals ---------- */
+const TERM = {
+  serial: Array.from({ length: 12 }, (_, i) => `<span class="dim">14:03:${String(12 + Math.floor(i / 2)).padStart(2, '0')}.${i % 2 ? '512' : '012'} →</span> AVR blink: ${i % 2 ? 'LOW' : 'HIGH'}`).join('\n'),
+  serialShort: `<span class="dim">14:03:12.012</span> AVR blink: HIGH\n<span class="dim">14:03:12.512</span> AVR blink: LOW\n<span class="dim">14:03:13.012</span> AVR blink: HIGH\n<span class="dim">14:03:13.512</span> AVR blink: LOW`,
+  serialPio: ['nema-nano ready', ...[12, 31, 58, 90, 117, 141, 160, 172, 178, 176, 163, 140, 112, 84, 61, 44, 30, 21, 18, 22].map(a => 'angle:' + a)].map((l, i) => `<span class="dim">14:05:${String(10 + Math.floor(i / 50)).padStart(2,'0')}.${String((i * 20) % 1000).padStart(3,'0')} →</span> ${l}`).join('\n'),
+  build: `<span class="cy">$</span> pio run -e nanoatmega328
+Processing nanoatmega328 (platform: atmelavr; board: nanoatmega328; framework: arduino)
+<span class="dim">--------------------------------------------------------------------------------</span>
+Library Manager: Installing Servo @ 1.2.2
+<span class="ok">LDF: Library Dependency Finder -> https://bit.ly/configure-pio-ldf</span>
+Dependency Graph
+|-- Servo @ 1.2.2
+Compiling .pio/build/nanoatmega328/src/main.cpp.o
+<span class="warn">src/main.cpp:17:7: warning: unused variable 'raw' [-Wunused-variable]</span>
+Linking .pio/build/nanoatmega328/firmware.elf
+RAM:   [=         ]  15.2% (used 312 bytes from 2048 bytes)
+Flash: [=         ]  13.6% (used 4182 bytes from 30720 bytes)
+<span class="ok">========================= [SUCCESS] Took 3.41 seconds =========================</span>`,
+  buildShort: `<span class="dim">$ arduino-cli compile -b arduino:avr:uno blink-avr</span>
+Sketch uses 1862 bytes (5%) of program storage space.
+Global variables use 200 bytes (9%) of dynamic memory.
+<span class="ok">✓ Compiled in 3.1s</span>`,
+  shell: `<span class="mag">root</span>@<span class="cy">unkernel</span>:<span class="gr">/workspace/nema-nano</span># uname -a
+Linux unkernel 6.12.0-wasm #1 SMP wasm32 GNU/Linux
+<span class="mag">root</span>@<span class="cy">unkernel</span>:<span class="gr">/workspace/nema-nano</span># ls /dev/ttyUSB*
+/dev/ttyUSB0
+<span class="mag">root</span>@<span class="cy">unkernel</span>:<span class="gr">/workspace/nema-nano</span># ▍`,
+  problems: `<span class="warn">⚠</span> unused variable 'raw' [-Wunused-variable]  <span class="dim">src/main.cpp [Ln 17, Col 7]</span>`,
+  ports: `<span class="dim">PORT        DRIVER      VID:PID     BOARD</span>
+COM4        ch341       1a86:7523   Arduino Nano (old bootloader)   <span class="ok">● open 115200</span>
+<span class="dim">usb-1.2     cdc_acm     303a:1001   ESP32-S3 (native USB)           ○ not attached</span>`,
+};
+document.querySelectorAll('[data-term]').forEach(el => el.innerHTML = TERM[el.dataset.term]);
+
+/* ---------- trees ---------- */
+const TREES = {
+  starter: [
+    [0, 'd', 'blink-avr'], [1, 'ino', 'blink-avr.ino', 'sel'],
+    [0, 'd', 'blink-esp32'], [1, 'ino', 'blink-esp32.ino'],
+    [0, 'md', 'README.md'],
+  ],
+  pio: [
+    [0, 'd:pio', '.pio', 'ign closed'], [0, 'd', '.vscode', 'closed'], [0, 'd:inc', 'include', 'closed'], [0, 'd:lib', 'lib', 'closed'],
+    [0, 'd:src', 'src', 'mod'], [1, 'cpp', 'main.cpp', 'mod sel', 'M'],
+    [0, 'd:test', 'test', 'closed'], [0, 'd', 'wiring-guide', 'new closed'],
+    [0, 'git', '.gitignore'], [0, 'json', 'compile_commands.json'], [0, 'ini', 'platformio.ini'],
+    [0, 'json', 'nema-nano-servo57d.json', 'new', 'U'],
+  ],
+};
+TREES.full = [
+  [0, 'root', 'Starter Sketches', 'closed'],
+  [0, 'root', 'nema', 'closed'],
+  [0, 'root', 'nema-nano', 'mod'],
+  ...TREES.pio.map(r => [r[0] + 1, ...r.slice(1)]),
+];
+const FI = { ino: ['ino', 'INO'], cpp: ['cpp', 'C+'], md: ['md', 'MD'], ini: ['ini', '⚙'], json: ['json', '{}'], git: ['git', '◆'] };
+document.querySelectorAll('[data-tree]').forEach(el => {
+  el.innerHTML = TREES[el.dataset.tree].map(([lvl, kind, name, cls = '', deco = '']) => {
+    const isDir = kind.startsWith('d') || kind === 'root';
+    const pad = 6 + lvl * 14;
+    let ic;
+    if (kind === 'root') ic = `<span style="width:16px;display:grid;place-items:center"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></svg></span>`;
+    else if (isDir) ic = `<span class="fi folder ${kind.split(':')[1] || ''}">${icon('folder')}</span>`;
+    else ic = `<span class="fi ${FI[kind][0]}">${FI[kind][1]}</span>`;
+    const dot = isDir && /mod|new/.test(cls) ? '<span class="dot"></span>' : '';
+    return `<div class="row ${cls}" data-lvl="${lvl}" data-dir="${isDir ? 1 : ''}" style="padding-left:${pad}px">
+      ${isDir ? `<span class="chev">${icon('chevD')}</span>` : '<span style="width:16px"></span>'}${ic}
+      <span class="name">${name}</span>${deco ? `<span class="deco">${deco}</span>` : dot}</div>`;
+  }).join('');
+});
+// tree interaction: select rows, fold dirs (hides deeper rows until next same-level row)
+document.querySelectorAll('.tree').forEach(tree => tree.addEventListener('click', e => {
+  const row = e.target.closest('.row'); if (!row) return;
+  tree.querySelectorAll('.row.sel').forEach(r => r.classList.remove('sel'));
+  row.classList.add('sel');
+  if (!row.dataset.dir) return;
+  row.classList.toggle('closed');
+  const lvl = +row.dataset.lvl; let n = row.nextElementSibling;
+  while (n && +n.dataset.lvl > lvl) { n.style.display = row.classList.contains('closed') ? 'none' : ''; n = n.nextElementSibling; }
+}));
+// start closed dirs folded
+document.querySelectorAll('.row.closed').forEach(row => {
+  const lvl = +row.dataset.lvl; let n = row.nextElementSibling;
+  while (n && +n.dataset.lvl > lvl) { n.style.display = 'none'; n = n.nextElementSibling; }
+});
+
+/* ---------- generic tabs ---------- */
+document.querySelectorAll('[data-tabs]').forEach(group => group.addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]'); if (!t || !group.contains(t)) return;
+  group.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === t));
+  const panes = group.closest('.frame').querySelector(`[data-panes="${group.dataset.tabs}"]`);
+  if (panes) panes.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('on', p.dataset.pane === t.dataset.tab));
+  group.dispatchEvent(new CustomEvent('tab', { detail: t.dataset.tab }));
+}));
+// editor tabs + radio device rows
+document.querySelectorAll('.tabs').forEach(bar => bar.addEventListener('click', e => {
+  const t = e.target.closest('.tab'); if (!t) return;
+  bar.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+}));
+document.querySelectorAll('[data-radio]').forEach(g => g.addEventListener('click', e => {
+  const d = e.target.closest('.dev'); if (!d) return;
+  g.querySelectorAll('.dev').forEach(x => x.classList.toggle('on', x === d));
+}));
+document.querySelectorAll('.run-h').forEach(h => h.addEventListener('click', () => h.parentElement.classList.toggle('collapsed')));
+document.querySelectorAll('[data-fold]').forEach(h => h.addEventListener('click', () => {
+  const t = document.getElementById(h.dataset.fold); const hidden = t.style.display === 'none';
+  t.style.display = hidden ? '' : 'none';
+  h.querySelector('.chev').innerHTML = icon(hidden ? 'chevD' : 'chevR');
+}));
+
+/* ---------- variant-specific actions ---------- */
+const act = (name, fn) => document.querySelectorAll(`[data-act="${name}"]`).forEach(b => b.addEventListener('click', fn));
+
+// A: verify/flash update status item
+act('a-verify', () => setStatus('a', 'spin', 'Verifying env:nanoatmega328…', 'check', 'Verify OK · 4,182 B'));
+act('a-flash', () => setStatus('a', 'spin', 'Flashing Nano on COM4… 37%', 'zap', 'Flashed 4,182 B in 5.2s'));
+function setStatus(k, i1, t1, i2, t2) {
+  const el = document.querySelector(`[data-status="${k}"]`);
+  el.innerHTML = icon(i1) + t1;
+  setTimeout(() => { el.innerHTML = icon(i2) + t2; }, 1200);
+}
+
+// B: composer appends a run card
+let bMode = 'f';
+document.querySelector('[data-tabs="b-mode"]').addEventListener('tab', e => bMode = e.detail);
+act('b-run', () => {
+  const log = document.getElementById('b-log');
+  const input = document.querySelector('.B .composer input');
+  const txt = input.value.trim();
+  if (txt) { log.insertAdjacentHTML('beforeend', `<div class="msg-user">${esc(txt)}</div>`); input.value = ''; }
+  const [ic, label, meta, body] = {
+    v: ['check', 'Verify', 'arduino:avr:uno · 2.9s', TERM.buildShort],
+    f: ['zap', 'Flash via Web Serial', 'COM3 · 6.1s', '<span class="ok">avrdude: 1862 bytes of flash verified</span>'],
+    m: ['plug', 'Serial monitor', '115200 · live', TERM.serialShort],
+  }[bMode];
+  log.insertAdjacentHTML('beforeend', `<div class="run"><div class="run-h"><span style="color:var(--ok)">${icon(ic)}</span>${label}<span class="grow"></span><small>${meta}</small>${icon('chevD')}</div><div class="run-b">${body}</div></div>`);
+  const h = log.lastElementChild.querySelector('.run-h');
+  h.addEventListener('click', () => h.parentElement.classList.toggle('collapsed'));
+  log.scrollTop = log.scrollHeight;
+});
+
+// C: plotter
+document.querySelector('[data-tabs="c-mode"]').addEventListener('tab', e => {
+  document.querySelectorAll('.c-seg').forEach(b => { b.style.background = b.classList.contains('on') ? 'var(--accent)' : ''; b.style.color = b.classList.contains('on') ? '#fff' : 'var(--fg-muted)'; });
+  document.getElementById('c-mon').classList.toggle('plotting', e.detail === 'plot');
+});
+document.querySelectorAll('.c-seg').forEach(b => { b.style.background = b.classList.contains('on') ? 'var(--accent)' : ''; b.style.color = b.classList.contains('on') ? '#fff' : 'var(--fg-muted)'; });
+(() => {
+  const pts = Array.from({ length: 120 }, (_, i) => 90 + 85 * Math.sin(i / 9) + 6 * Math.sin(i * 1.7));
+  const path = pts.map((v, i) => `${i ? 'L' : 'M'}${(i / 119) * 600},${300 - (v / 180) * 270 - 15}`).join(' ');
+  const grid = [0, 45, 90, 135, 180].map(a => { const y = 300 - (a / 180) * 270 - 15; return `<line x1="0" x2="600" y1="${y}" y2="${y}" stroke="#ffffff12"/><text x="4" y="${y - 3}" fill="#6e7681" font-size="10" font-family="monospace">${a}</text>`; }).join('');
+  document.getElementById('c-plot').innerHTML = grid + `<path d="${path}" fill="none" stroke="#4fc1ff" stroke-width="1.6" vector-effect="non-scaling-stroke"/><text x="560" y="14" fill="#4fc1ff" font-size="11" font-family="monospace">angle</text>`;
+})();
+
+// D: rail, drawer, popover, action toast
+act('d-rail', () => document.getElementById('d-rail').classList.toggle('hide'));
+act('d-drawer', () => { document.getElementById('d-drawer').classList.toggle('hide'); document.getElementById('d-pop').classList.remove('show'); });
+act('d-pop', () => document.getElementById('d-pop').classList.toggle('show'));
+function toast(a, b) {
+  const t = document.getElementById('d-toast'), s = document.getElementById('d-toast-t');
+  t.classList.add('show'); s.textContent = a;
+  setTimeout(() => { s.textContent = b; }, 1000);
+  setTimeout(() => t.classList.remove('show'), 2400);
+}
+act('d-verify', () => toast('Compiling blink-avr.ino…', '✓ 1,862 B flash · 200 B SRAM'));
+act('d-flash', () => toast('Flashing Uno on COM3…', '✓ Flashed in 6.1s, opening serial'));
+
+/* ---------- picks ---------- */
+function picks() {
+  return [...document.querySelectorAll('section.v')].filter(s => s.querySelector('.pick')?.checked)
+    .map(s => ({ l: s.dataset.letter, n: s.querySelector('textarea').value.trim() }));
+}
+function refresh() {
+  const p = picks();
+  document.getElementById('picked').textContent = p.length ? 'Picked: ' + p.map(x => x.l).join(', ') : 'No variant picked yet';
+}
+document.querySelectorAll('.pick').forEach(c => c.addEventListener('change', refresh));
+document.getElementById('copy').addEventListener('click', async () => {
+  const p = picks();
+  const notes = [...document.querySelectorAll('section.v')].map(s => ({ l: s.dataset.letter, n: s.querySelector('textarea')?.value.trim() })).filter(x => x.n);
+  const text = `embed-ide VS Code design variants\nPicked: ${p.map(x => x.l).join(', ') || 'none'}\n` + notes.map(x => `- ${x.l}: ${x.n}`).join('\n');
+  try { await navigator.clipboard.writeText(text); } catch { prompt('Copy:', text); }
+  document.getElementById('copy').textContent = 'Copied ✓';
+  setTimeout(() => document.getElementById('copy').textContent = 'Copy choices', 1500);
+});
+</script>
+</body>
+</html>

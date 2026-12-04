@@ -10,6 +10,7 @@ import {
   type MachineSettings,
 } from "../kernel/machine-settings.ts";
 import type { BrowserCapabilities, KernelRuntimeState } from "../kernel/runtime.ts";
+import { Button } from "../ui/primitives.tsx";
 import { CloseIcon } from "./icons.tsx";
 
 interface UnkernelSettingsModalProps {
@@ -94,14 +95,14 @@ export function UnkernelSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="machine-settings-title"
-        className="w-full max-w-[700px] rounded-md border border-[#2b2b2b] bg-[#141414] p-6 text-[#cccccc] shadow-2xl"
+        className="w-full max-w-[700px] rounded-card border border-border-strong bg-raised p-6 text-fg shadow-popover"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -109,18 +110,18 @@ export function UnkernelSettingsModal({
           <div>
             <h2
               id="machine-settings-title"
-              className="text-xl font-bold tracking-tight text-white"
+              className="text-xl font-bold tracking-tight text-fg-bright"
             >
               Machine
             </h2>
-            <p className="mt-1 text-sm text-[#8b949e]">
+            <p className="mt-1 text-sm text-fg-muted">
               The virtual machine and the kernel. Applied when you reboot.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-[#8b949e] hover:bg-[#2a2d2e] hover:text-white"
+            className="rounded p-1 text-fg-muted hover:bg-hover hover:text-fg-bright"
             aria-label="Close Machine Settings"
           >
             <CloseIcon size={16} />
@@ -132,8 +133,8 @@ export function UnkernelSettingsModal({
           {/* CPUs */}
           <div className="flex flex-col">
             <div className="mb-3 flex items-baseline justify-between font-mono text-xs">
-              <span className="text-[#8b949e]">CPUs</span>
-              <span className="text-white">
+              <span className="text-fg-muted">CPUs</span>
+              <span className="text-fg-bright">
                 {draft.cpus} {draft.cpus === 1 ? "CPU" : "CPUs"}
                 {draft.cpus === suggestedCpus ? " (suggested)" : ""}
               </span>
@@ -177,18 +178,18 @@ export function UnkernelSettingsModal({
                     }
                     className="flex flex-col items-center gap-0.5 text-center disabled:opacity-40"
                   >
-                    <span className={active ? "font-semibold text-white" : "text-[#8b949e]"}>
+                    <span className={active ? "font-semibold text-fg-bright" : "text-fg-muted"}>
                       {step}
                     </span>
                     {isSuggested && (
-                      <span className="text-[11px] text-[#3fb950]">suggested</span>
+                      <span className="text-[11px] text-ok">suggested</span>
                     )}
                   </button>
                 );
               })}
             </div>
 
-            <p className="mt-3 font-mono text-[11.5px] leading-relaxed text-[#8b949e]">
+            <p className="mt-3 font-mono text-[11.5px] leading-relaxed text-fg-muted">
               {smpBlocked
                 ? `SMP unavailable in this context (${caps?.smpBlocker}). Locked to 1 CPU.`
                 : !draft.worker
@@ -200,8 +201,8 @@ export function UnkernelSettingsModal({
           {/* Memory */}
           <div className="flex flex-col">
             <div className="mb-3 flex items-baseline justify-between font-mono text-xs">
-              <span className="text-[#8b949e]">Memory</span>
-              <span className="text-white">
+              <span className="text-fg-muted">Memory</span>
+              <span className="text-fg-bright">
                 {formatMemoryMiB(draft.memoryMiB)}
                 {draft.memoryMiB === autoMemoryMiB ? " (auto)" : ""}
               </span>
@@ -233,10 +234,10 @@ export function UnkernelSettingsModal({
                     onClick={() => setDraft((prev) => ({ ...prev, memoryMiB: step }))}
                     className="flex flex-col items-center gap-0.5 text-center"
                   >
-                    <span className={active ? "font-semibold text-white" : "text-[#8b949e]"}>
+                    <span className={active ? "font-semibold text-fg-bright" : "text-fg-muted"}>
                       {formatMemoryTick(step)}
                     </span>
-                    {isAuto && <span className="text-[11px] text-[#3fb950]">auto</span>}
+                    {isAuto && <span className="text-[11px] text-ok">auto</span>}
                   </button>
                 );
               })}
@@ -244,7 +245,7 @@ export function UnkernelSettingsModal({
 
             <p
               className={`mt-3 font-mono text-[11.5px] leading-relaxed ${
-                draft.memoryMiB < 512 ? "text-amber-300" : "text-[#8b949e]"
+                draft.memoryMiB < 512 ? "text-warn" : "text-fg-muted"
               }`}
             >
               {draft.memoryMiB < 512
@@ -255,23 +256,23 @@ export function UnkernelSettingsModal({
         </div>
 
         {/* Kernel Options */}
-        <div className="mt-6 grid grid-cols-1 gap-3 border-t border-[#2b2b2b] pt-4 sm:grid-cols-2">
-          <label className="flex cursor-pointer items-start gap-2.5 rounded border border-[#2b2b2b] bg-[#181818] p-3 hover:border-[#3c3c3c]">
+        <div className="mt-6 grid grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-2">
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-ctl border border-border bg-card p-3 hover:border-border-strong">
             <input
               type="checkbox"
               checked={draft.jit}
               onChange={(e) => setDraft((prev) => ({ ...prev, jit: e.target.checked }))}
-              className="mt-0.5 accent-[#0078d4]"
+              className="mt-0.5 accent-accent"
             />
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-white">Wasm JIT Tier</div>
-              <div className="text-[11px] text-[#8b949e]">
+              <div className="text-xs font-semibold text-fg-bright">Wasm JIT Tier</div>
+              <div className="text-[11px] text-fg-muted">
                 Compiles hot arm64 blocks to WebAssembly at runtime for fast builds.
               </div>
             </div>
           </label>
 
-          <label className="flex cursor-pointer items-start gap-2.5 rounded border border-[#2b2b2b] bg-[#181818] p-3 hover:border-[#3c3c3c]">
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-ctl border border-border bg-card p-3 hover:border-border-strong">
             <input
               type="checkbox"
               checked={draft.worker}
@@ -284,11 +285,11 @@ export function UnkernelSettingsModal({
                   cpus: nextWorker ? prev.cpus : 1,
                 }));
               }}
-              className="mt-0.5 accent-[#0078d4]"
+              className="mt-0.5 accent-accent"
             />
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-white">Run Kernel in Web Worker</div>
-              <div className="text-[11px] text-[#8b949e]">
+              <div className="text-xs font-semibold text-fg-bright">Run Kernel in Web Worker</div>
+              <div className="text-[11px] text-fg-muted">
                 {draft.cpus > 1
                   ? "Required when CPUs > 1 so the UI stays responsive."
                   : "Keeps UI responsive and enables OPFS / multi-core SMP."}
@@ -298,11 +299,11 @@ export function UnkernelSettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#2b2b2b] pt-4">
-          <div className="flex items-center gap-3 text-xs text-[#8b949e]">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+          <div className="flex items-center gap-3 text-xs text-fg-muted">
             <span>
               Running:{" "}
-              <strong className="font-mono text-[#cccccc]">
+              <strong className="font-mono text-fg">
                 {runtimeState.cpus}x ·{" "}
                 {runtimeState.memoryMiB > 0
                   ? formatMemoryMiB(runtimeState.memoryMiB)
@@ -319,28 +320,19 @@ export function UnkernelSettingsModal({
                   worker: true,
                 })
               }
-              className="text-xs text-[#6cb6ff] hover:underline"
+              className="text-xs text-accent-fg hover:underline"
             >
               Reset defaults
             </button>
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-8 rounded border border-[#3c3c3c] bg-[#222222] px-3 text-xs font-medium text-[#cccccc] hover:bg-[#2a2d2e] hover:text-white"
-            >
+            <Button variant="ghost" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="button"
-              disabled={busy || isBooting}
-              onClick={() => onApplyAndReboot(draft)}
-              className="h-8 rounded bg-[#0078d4] px-3.5 text-xs font-semibold text-white hover:bg-[#1c8ae6] disabled:opacity-40"
-            >
+            </Button>
+            <Button variant="primary" disabled={busy || isBooting} onClick={() => onApplyAndReboot(draft)}>
               {hasChanges ? "Apply & Reboot VM" : "Reboot VM"}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

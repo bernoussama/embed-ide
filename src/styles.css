@@ -1,19 +1,69 @@
-@import "tailwindcss";
+/* Only app code generates utilities; docs and mockups elsewhere in the repo are ignored. */
+@import "tailwindcss" source("../src");
+@source "../index.html";
 
-:root {
-  --vs-chrome: #181818;
-  --vs-editor: #1f1f1f;
-  --vs-surface: #222222;
-  --vs-input: #252526;
-  --vs-hover: #2a2d2e;
-  --vs-selection: #04395e;
-  --vs-border: #2b2b2b;
-  --vs-accent: #0078d4;
-  --vs-accent-hover: #1c8ae6;
-  --vs-text: #cccccc;
-  --vs-text-bright: #ffffff;
-  --vs-text-muted: #8b949e;
-  color-scheme: dark;
+/*
+ * embed-ide design system tokens (VS Code Dark Modern + floating-card chrome).
+ * Every color, radius and font used by the UI comes from here. Tailwind's default
+ * palette is cleared, so `bg-card`, `text-fg-muted`, `border-border`, `rounded-card`
+ * exist and `bg-zinc-800` / `bg-[#123456]` do not. See docs/design-system.md.
+ */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  /* surfaces */
+  --color-chrome: #181818; /* window background: title bar, status bar, gaps between cards */
+  --color-card: #1f1f1f; /* sidebars, editor, panel */
+  --color-raised: #252526; /* popovers, dialogs, menus */
+  --color-input: #313131; /* inputs, selects, secondary buttons */
+  --color-hover: #2a2d2e; /* row / control hover */
+  --color-list-inactive: #37373d; /* selected row, list not focused */
+  --color-list-active: #04395e; /* selected row, list focused */
+  --color-border: #2b2b2b;
+  --color-border-strong: #3c3c3c;
+
+  /* text */
+  --color-fg: #cccccc;
+  --color-fg-bright: #ffffff;
+  --color-fg-muted: #9d9d9d;
+  --color-fg-dim: #6e7681;
+
+  /* accent + semantic */
+  --color-accent: #0078d4;
+  --color-accent-hover: #026ec1;
+  --color-accent-fg: #4daafc; /* accent used as text on dark surfaces */
+  --color-ok: #89d185;
+  --color-warn: #cca700;
+  --color-err: #f14c4c;
+  --color-info: #3794ff;
+
+  /* file-type badge colors (VS Code Seti-like) */
+  --color-lang-ino: #4ec9b0;
+  --color-lang-c: #6cb6ff;
+  --color-lang-header: #9cdcfe;
+  --color-lang-rust: #fb923c;
+  --color-lang-toml: #d2a8ff;
+  --color-lang-py: #dcdcaa;
+  --color-lang-json: #dcdcaa;
+  --color-lang-markup: #79c0ff;
+  --color-lang-yaml: #c586c0;
+  --color-lang-sh: #89d185;
+  --color-lang-config: #a0a8b0;
+  --color-lang-text: #8b949e;
+
+  /* geometry */
+  --radius-card: 8px; /* floating panels */
+  --radius-ctl: 4px; /* buttons, inputs, badges */
+
+  /* type */
+  --font-ui: "Segoe WPC", "Segoe UI", system-ui, -apple-system, Ubuntu, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace;
+  --text-ui: 13px; /* default UI text */
+  --text-label: 11px; /* uppercase section headers */
+
+  --shadow-popover: 0 8px 28px rgb(0 0 0 / 0.55);
 }
 
 html,
@@ -21,8 +71,19 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background-color: var(--vs-chrome);
-  color: var(--vs-text);
+  background-color: var(--color-chrome);
+  color: var(--color-fg);
+  color-scheme: dark;
+}
+
+/* UI text defaults live on body, not html, so rem-based Tailwind sizes stay 16px-based. */
+body {
+  font-family: var(--font-ui);
+  font-size: var(--text-ui);
+}
+
+::selection {
+  background-color: var(--color-list-active);
 }
 
 /* Subtle VS Code Dark Modern scrollbars */
@@ -60,8 +121,8 @@ body,
     to right,
     #ffffff 0%,
     #ffffff var(--fill-pct, 0%),
-    #3c3c3c var(--fill-pct, 0%),
-    #3c3c3c 100%
+    var(--color-border-strong) var(--fill-pct, 0%),
+    var(--color-border-strong) 100%
   );
   outline: none;
   cursor: pointer;
@@ -93,7 +154,7 @@ body,
 }
 
 .vs-machine-slider:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid var(--vs-accent);
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
