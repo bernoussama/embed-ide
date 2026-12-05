@@ -1,4 +1,5 @@
 import type { KernelHandle } from "unkernel/web";
+import { bindBuildAbort } from "../kernel/build-abort.ts";
 import { shellQuote } from "../lsp/paths.ts";
 import { prepareCargoDependencies } from "./cargo-dependencies.ts";
 
@@ -23,7 +24,8 @@ export function findCargoManifest(activePath: string | null, files: readonly str
   }
 }
 
-async function ensureToolchain(vm: KernelHandle) {
+async function ensureToolchain(vm: KernelHandle, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const result = await vm.exec("bash", ["-c", `set -eu
 dir=${shellQuote(TOOLCHAIN_DIR)}
 if ! mountpoint -q "$dir"; then
@@ -45,7 +47,8 @@ fi
 mkdir -p ${shellQuote(CARGO_HOME)}
 if [ ! -f ${shellQuote(CARGO_HOME)}/config.toml ]; then
   cp "$dir/cargo-home/config.toml" ${shellQuote(CARGO_HOME)}/config.toml
-fi`]);
+fi`], { signal });
+  signal?.throwIfAborted();
   if (result.exitCode !== 0) {
     throw new Error(result.stderr.trim() || "Could not mount the RP2040 Rust toolchain.");
   }
@@ -58,10 +61,10 @@ export interface Uf2Artifact {
 
 export async function buildRp2040Rust(
   vm: KernelHandle,
-  options: { manifest: string; cpus: number; onLog: (text: string) => void },
+  options: { manifest: string; cpus: number; onLog: (text: string) => void; signal?: AbortSignal },
 ): Promise<{ exitCode: number; artifact?: Uf2Artifact }> {
-  const { manifest, cpus, onLog } = options;
-  await ensureToolchain(vm);
+  const { manifest, cpus, onLog, signal } = options;
+  await ensureToolchain(vm, signal);
 
   const cwd = `/workspace${manifest.slice(0, manifest.lastIndexOf("/"))}`;
   const env = {
@@ -79,7 +82,9 @@ export async function buildRp2040Rust(
     cwd,
     env,
     onLog,
+    signal,
   });
+  signal?.throwIfAborted();
   const proc = await vm.spawn(CARGO, [
     "build", "--offline", "--release", "--target", RP2040_RUST_TARGET,
     "--jobs", String(cpus), "--message-format=json-render-diagnostics",
@@ -87,17 +92,26 @@ export async function buildRp2040Rust(
     pty: false,
     cwd,
     env,
+    signal,
   });
+  const cleanup = bindBuildAbort(proc, signal);
 
   const decoder = new TextDecoder();
-  const [stdout, end] = await Promise.all([
+  let stdout: string;
+  let end: Awaited<typeof proc.ended>;
+  try {
+    [stdout, end] = await Promise.all([
     new Response(proc.stdout).text(),
     proc.ended,
     proc.stderr.pipeTo(new WritableStream({
       write: (chunk) => onLog(decoder.decode(chunk, { stream: true })),
       close: () => onLog(decoder.decode()),
     })),
-  ]);
+    ]);
+  } finally {
+    cleanup();
+  }
+  signal?.throwIfAborted();
 
   const executables = new Set<string>();
   for (const line of stdout.split("\n")) {
@@ -123,7 +137,8 @@ export async function buildRp2040Rust(
   }
 
   const path = `${executable}.uf2`;
-  const converted = await vm.exec(CONVERTER, [executable, path]);
+  const converted = await vm.exec(CONVERTER, [executable, path], { signal });
+  signal?.throwIfAborted();
   onLog(converted.stdout + converted.stderr);
   if (converted.exitCode !== 0) return { exitCode: converted.exitCode ?? 1 };
   return { exitCode: 0, artifact: { path, filename: path.slice(path.lastIndexOf("/") + 1) } };

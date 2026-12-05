@@ -39,6 +39,7 @@ import {
   type WorkspaceEntry,
 } from "../fs/workspace.ts";
 import type { ConnectedBoardInfo, DevicePortManager } from "../hardware/device-port-manager.ts";
+import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
   formatMemoryMiB,
   loadMachineSettings,
@@ -391,6 +392,8 @@ export function Workbench() {
   const [serialLogs, setSerialLogs] = useState("");
   const [shellLogs, setShellLogs] = useState("");
   const [busyAction, setBusyAction] = useState<"build" | "flash" | null>(null);
+  const [stoppingBuild, setStoppingBuild] = useState(false);
+  const buildAbortControllerRef = useRef<AbortController | null>(null);
   const [firmwareToSave, setFirmwareToSave] = useState<{ filename: string; blob: Blob } | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [projectDialog, setProjectDialog] = useState<"new" | "libraries" | null>(null);
@@ -1696,6 +1699,20 @@ export function Workbench() {
     [activePath, boardInfo?.usbInfo, selectedPioEnv, tree, workspace],
   );
 
+  useEffect(() => {
+    return () => {
+      buildAbortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleStopBuild = useCallback(() => {
+    const controller = buildAbortControllerRef.current;
+    if (!controller || controller.signal.aborted) return;
+    setStoppingBuild(true);
+    appendBuildLog("\n[embed-ide] Stopping build...\n");
+    controller.abort();
+  }, [appendBuildLog]);
+
   const executeBuild = useCallback(
     async (options?: {
       keepBusyOnSuccess?: boolean;
@@ -1704,6 +1721,10 @@ export function Workbench() {
       const vm = runtimeRef.current?.vm;
       if (!vm) return { ok: false, snapshot: null };
 
+      const controller = new AbortController();
+      buildAbortControllerRef.current = controller;
+      const { signal } = controller;
+      setStoppingBuild(false);
       setBusyAction("build");
       setShowBottomPanel(true);
       setBottomTab("build");
@@ -1715,6 +1736,7 @@ export function Workbench() {
       let snapshot: BuildSnapshot | null = null;
       try {
         const nextRevision = await handleSaveAllDirty();
+        if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
         if (cargoManifest) {
           setLastBuildRemap(undefined);
           appendBuildLog(`\n=== Building ${cargoManifest} for ${RP2040_ZERO_BOARD.name} ===\n`);
@@ -1722,16 +1744,19 @@ export function Workbench() {
           const { exitCode, artifact } = await buildRp2040Rust(vm, {
             manifest: cargoManifest,
             cpus: runtimeState.cpus,
+            signal,
             onLog: (chunk) => {
               setLastBuildLog((previous) => previous + chunk);
               appendBuildLog(chunk);
             },
           });
+          if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
           ok = exitCode === 0;
           const durationMs = performance.now() - start;
           setLastBuildSummary({ ok, durationMs });
           if (artifact) {
             const firmware = await vm.exec("cat", [artifact.path], { encoding: "buffer", maxBuffer: 5 * 1024 * 1024 });
+            if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
             if (firmware.exitCode !== 0 || firmware.stdout.length === 0) throw new Error("Could not read the built UF2 file.");
             appendBuildLog(`\n[embed-ide] Built ${artifact.filename} in ${(durationMs / 1000).toFixed(1)}s.\n`);
             if (options?.saveUf2 && workspaceRef.current === workspace) {
@@ -1746,6 +1771,7 @@ export function Workbench() {
           return { ok, snapshot: null };
         }
         snapshot = await resolveFreshBuildSnapshot(nextRevision);
+        if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
         if (snapshot.blockedReason) {
           appendBuildLog(`\n[embed-ide] Cannot build: ${snapshot.blockedReason}\n`);
           setLastBuildSummary({ ok: false, durationMs: 0 });
@@ -1779,8 +1805,10 @@ export function Workbench() {
               localLibraryNames: snapshot.localLibraryNames,
               installedLibdepNames: snapshot.installedLibdepNames,
               localLibDeps: snapshot.pioEnv.localLibDeps,
+              signal,
               onLog: appendBuildLog,
             });
+            if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
             cachedLibDirs = resolvedLibs.cachedLibDirs;
             if (resolvedLibs.unresolvedDeps.length > 0) {
               appendBuildLog(
@@ -1811,12 +1839,14 @@ export function Workbench() {
           fqbn: snapshot.fqbn,
           cpus: runtimeState.cpus,
           platformio: snapshot.pioCompileOptions,
+          signal,
           onLog: (chunk) => {
             latestOutput += chunk;
             setLastBuildLog(latestOutput);
             appendBuildLog(chunk);
           },
         });
+        if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
 
         const baseRemap =
           snapshot.pioCompileOptions ? buildBaseRemap(snapshot, snapshot.pioCompileOptions) : undefined;
@@ -1838,11 +1868,21 @@ export function Workbench() {
         );
         return { ok, snapshot };
       } catch (error) {
+        if (isBuildAbortError(error) || signal.aborted) {
+          ok = false;
+          appendBuildLog("\n[embed-ide] Build stopped.\n");
+          setLastBuildSummary(null);
+          return { ok: false, snapshot };
+        }
         appendBuildLog(`\n[embed-ide] Cannot build: ${error instanceof Error ? error.message : String(error)}\n`);
         setLastBuildSummary({ ok: false, durationMs: 0 });
         return { ok: false, snapshot };
       } finally {
-        if (!(ok && options?.keepBusyOnSuccess)) {
+        if (buildAbortControllerRef.current === controller) {
+          buildAbortControllerRef.current = null;
+        }
+        setStoppingBuild(false);
+        if (!(ok && !signal.aborted && options?.keepBusyOnSuccess)) {
           setBusyAction(null);
         }
       }
@@ -2310,7 +2350,9 @@ export function Workbench() {
               canBuild={isVmReady && !buildBlockedReason}
               canFlash={isVmReady && Boolean(cargoManifest || caps?.canFlashHardware) && !buildBlockedReason}
               busyAction={busyAction}
+              isStoppingBuild={stoppingBuild}
               onBuild={() => void handleBuild()}
+              onStopBuild={handleStopBuild}
               onBuildAndFlash={() => void handleBuildAndFlash()}
               onDownloadFile={
                 !workspace.isLocal
@@ -2330,6 +2372,9 @@ export function Workbench() {
                 setBuildLogs("");
                 setLastBuildLog("");
               }}
+              isBuilding={busyAction === "build"}
+              isStoppingBuild={stoppingBuild}
+              onStopBuild={handleStopBuild}
               onFindLibrary={missingLibrary && !isBusy ? () => openLibraryManager(missingLibrary) : undefined}
               serialLogs={serialLogs}
               serialMonitorActive={monitorActive}
@@ -2375,7 +2420,9 @@ export function Workbench() {
               isVmReady={isVmReady}
               isConnectingBoard={isConnectingBoard}
               busyAction={busyAction}
+              isStoppingBuild={stoppingBuild}
               onBuild={() => void handleBuild()}
+              onStopBuild={handleStopBuild}
               onBuildAndFlash={() => void handleBuildAndFlash()}
               memoryUsage={memoryUsage}
               lastBuildSummary={lastBuildSummary}

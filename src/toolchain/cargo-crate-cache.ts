@@ -93,19 +93,24 @@ export async function cacheCargoCrate(
   crate: LockedCrate,
   vendorDir: string,
   fetchImpl: typeof fetch = globalThis.fetch,
+  signal?: AbortSignal,
 ): Promise<void> {
   const identity = `${crate.name}-${crate.version}`;
   const checksum = crate.checksum.toLowerCase();
   try {
+    signal?.throwIfAborted();
     const url = `https://static.crates.io/crates/${encodeURIComponent(crate.name)}/${encodeURIComponent(identity)}.crate`;
-    const response = await fetchImpl(url);
+    const response = await fetchImpl(url, { signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
+    signal?.throwIfAborted();
     const result = await vm.exec("/opt/toolchains/bin/python3", [
       "-c", INSTALL_SCRIPT, vendorDir, identity, checksum,
-    ], { input: bytes });
+    ], { input: bytes, signal });
+    signal?.throwIfAborted();
     if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || "installation failed");
   } catch (error) {
+    signal?.throwIfAborted();
     throw new Error(`Failed to cache crate ${identity}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

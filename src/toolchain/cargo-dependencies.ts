@@ -47,21 +47,26 @@ export async function prepareCargoDependencies(vm: KernelHandle, options: {
   cwd: string;
   env: Record<string, string>;
   onLog: (text: string) => void;
+  signal?: AbortSignal;
 }): Promise<void> {
-  const { cargo, cargoHome, bundledVendor, target, cwd, env, onLog } = options;
+  const { cargo, cargoHome, bundledVendor, target, cwd, env, onLog, signal } = options;
+  signal?.throwIfAborted();
   const vendor = `${cargoHome}/vendor`;
-  const probe = await vm.exec(cargo, ["fetch", "--offline", "--locked", "--target", target], { cwd, env });
+  const probe = await vm.exec(cargo, ["fetch", "--offline", "--locked", "--target", target], { cwd, env, signal });
+  signal?.throwIfAborted();
   if (probe.exitCode === 0) return;
   // Cargo projects can configure their own source replacement. Leave it in effect.
   if (![vendor, bundledVendor].some((dir) => probe.stderr.includes(`directory source \`${dir}\``))) return;
 
-  const located = await vm.exec(cargo, ["locate-project", "--workspace", "--message-format", "plain"], { cwd, env });
+  const located = await vm.exec(cargo, ["locate-project", "--workspace", "--message-format", "plain"], { cwd, env, signal });
+  signal?.throwIfAborted();
   const rootManifest = located.stdout.trimEnd();
   if (located.exitCode !== 0 || !rootManifest.startsWith("/workspace/") || !rootManifest.endsWith("/Cargo.toml")) return;
   const lockfile = `${rootManifest.slice(0, -"Cargo.toml".length)}Cargo.lock`;
   const missing = await vm.exec("/opt/toolchains/bin/python3", [
     "-c", FIND_MISSING_CRATES, lockfile, bundledVendor, vendor,
-  ]);
+  ], { signal });
+  signal?.throwIfAborted();
   if (missing.exitCode !== 0) throw new Error(`Could not read Cargo.lock: ${missing.stderr.trim()}`);
   const crates = JSON.parse(missing.stdout) as LockedCrate[];
   if (crates.length === 0) return;
@@ -73,15 +78,18 @@ for crate in "$1"/*; do
   [ -d "$crate" ] || continue
   name=\${crate##*/}
   [ -e "$2/$name" ] || ln -s "$crate" "$2/$name"
-done`, "--", bundledVendor, vendor]);
+done`, "--", bundledVendor, vendor], { signal });
+  signal?.throwIfAborted();
   if (prepared.exitCode !== 0) throw new Error(`Could not prepare the Cargo vendor directory: ${prepared.stderr.trim()}`);
 
-  const configured = await vm.exec("sed", ["-i", `s|^directory = .*|directory = "${vendor}"|`, `${cargoHome}/config.toml`]);
+  const configured = await vm.exec("sed", ["-i", `s|^directory = .*|directory = "${vendor}"|`, `${cargoHome}/config.toml`], { signal });
+  signal?.throwIfAborted();
   if (configured.exitCode !== 0) throw new Error(`Could not configure the Cargo crate cache: ${configured.stderr.trim()}`);
 
   for (const crate of crates) {
     onLog(`[embed-ide] Downloading ${crate.name} ${crate.version} from crates.io.\n`);
-    await cacheCargoCrate(vm, crate, vendor);
+    await cacheCargoCrate(vm, crate, vendor, globalThis.fetch, signal);
+    signal?.throwIfAborted();
   }
 
 }

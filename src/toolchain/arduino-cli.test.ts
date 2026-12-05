@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import type { KernelHandle } from "unkernel/web";
+import { describe, expect, it, vi } from "vitest";
+import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
+  ArduinoCliAdapter,
   buildCompileScript,
   buildPathForProject,
   buildUploadScript,
@@ -365,5 +368,64 @@ describe("ArduinoCliAdapter board resolution", () => {
         message: "expected ';' before '}' token",
       },
     ]);
+  });
+
+  it("aborts compile mid-execution and kills the spawned bash process", async () => {
+    const controller = new AbortController();
+    let resolveEnded!: (end: { type: "exit"; code: number } | { type: "closed" }) => void;
+    let closeStdout!: () => void;
+    let closeStderr!: () => void;
+
+    const killMock = vi.fn(() => {
+      closeStdout?.();
+      closeStderr?.();
+      resolveEnded({ type: "closed" });
+    });
+
+    const proc = {
+      pid: 77,
+      exitCode: null,
+      version: 1,
+      features: 0,
+      stdin: new WritableStream(),
+      stdout: new ReadableStream<Uint8Array>({
+        start(c) {
+          closeStdout = () => c.close();
+        },
+      }),
+      stderr: new ReadableStream<Uint8Array>({
+        start(c) {
+          closeStderr = () => c.close();
+        },
+      }),
+      kill: killMock,
+      close: vi.fn(async () => {}),
+      ended: new Promise<{ type: "exit"; code: number } | { type: "closed" }>((resolve) => {
+        resolveEnded = resolve;
+      }),
+    };
+
+    const vm = {
+      spawn: vi.fn(async () => proc),
+      exec: vi.fn(),
+    } as unknown as KernelHandle;
+
+    const adapter = new ArduinoCliAdapter();
+    const compilePromise = adapter.compile(vm, {
+      projectKey: "proj",
+      sketchPath: "/sketch.ino",
+      fqbn: "arduino:avr:uno",
+      signal: controller.signal,
+    });
+
+    await vi.waitFor(() => {
+      expect(vm.spawn).toHaveBeenCalledTimes(1);
+    });
+
+    controller.abort();
+
+    await expect(compilePromise).rejects.toSatisfy(isBuildAbortError);
+    expect(killMock).toHaveBeenCalledWith("SIGTERM");
+    expect(vm.exec).not.toHaveBeenCalled();
   });
 });
