@@ -5,7 +5,8 @@ import { prepareCargoDependencies } from "./cargo-dependencies.ts";
 export const RP2040_ZERO_BOARD = { fqbn: "rp2040-zero", name: "Waveshare RP2040-Zero" };
 export const RP2040_RUST_TARGET = "thumbv6m-none-eabi";
 export const RP2040_RUST_VERSION = "1.94.0";
-export const RP2040_RUST_ASSET = `/toolchains/rp2040-rust-${RP2040_RUST_VERSION}-arm64.erofs`;
+export const RP2040_RUST_HOST = "aarch64-unknown-linux-gnu";
+export const RP2040_RUST_ASSET = `/toolchains/rp2040-rust-${RP2040_RUST_VERSION}-arm64-v2.erofs`;
 export const RP2040_RUST_DIR = "/opt/rp2040-rust";
 const TOOLCHAIN_DIR = RP2040_RUST_DIR;
 const CARGO_HOME = "/tmp/embed-ide-rp2040-cargo";
@@ -68,6 +69,7 @@ export async function buildRp2040Rust(
     CARGO_TARGET_DIR: "/tmp/embed-ide-rp2040-target",
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: `${TOOLCHAIN_DIR}/bin/cc`,
     RUSTC: `${TOOLCHAIN_DIR}/bin/rustc`,
+    PATH: `${TOOLCHAIN_DIR}/bin:${TOOLCHAIN_DIR}/lib/rustlib/${RP2040_RUST_HOST}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
   };
   await prepareCargoDependencies(vm, {
     cargo: CARGO,
