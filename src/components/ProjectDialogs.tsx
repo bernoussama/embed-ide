@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { downloadFile } from "../fs/imported-files.ts";
 import { PLATFORMIO_PROJECT_PRESETS, type ProjectKind } from "../fs/new-project.ts";
 import { BOARD_PRESETS } from "../toolchain/arduino-cli.ts";
 import { RP2040_ZERO_BOARD } from "../toolchain/rp2040-rust.ts";
@@ -49,6 +50,68 @@ function ProjectDialog({ title, subtitle, onClose, busy, wide, children }: {
       </div>
       {children}
     </dialog>
+  );
+}
+
+export function SaveUf2Dialog({ firmware, onClose, onSaved }: {
+  firmware: { filename: string; blob: Blob };
+  onClose: () => void;
+  onSaved?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const canPick = typeof window.showSaveFilePicker === "function";
+
+  async function save() {
+    if (!window.showSaveFilePicker) return;
+    setBusy(true);
+    setError(null);
+    let handle: FileSystemFileHandle;
+    try {
+      handle = await window.showSaveFilePicker({
+        id: "uf2-firmware",
+        suggestedName: firmware.filename,
+        types: [{ description: "UF2 firmware", accept: { "application/octet-stream": [".uf2"] } }],
+      });
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setError("Could not open the save dialog. Download the UF2 file and copy it to RPI-RP2 instead.");
+      }
+      setBusy(false);
+      return;
+    }
+
+    let writable: FileSystemWritableFileStream | undefined;
+    try {
+      writable = await handle.createWritable();
+      await writable.write(firmware.blob);
+      await writable.close();
+    } catch {
+      await writable?.abort().catch(() => undefined);
+      setError("Could not finish saving the UF2 file. The board may have rebooted or disconnected. Check the board, or download the file and copy it to RPI-RP2.");
+      setBusy(false);
+      return;
+    }
+    onSaved?.();
+    onClose();
+  }
+
+  return (
+    <ProjectDialog title="Save UF2 firmware" onClose={onClose} busy={busy}>
+      <div className="grid gap-4 p-5 text-ui">
+        <p>
+          Hold <strong>BOOT</strong> while plugging in the board.
+          {canPick && <> Select <strong>RPI-RP2</strong> in the save dialog.</>}
+        </p>
+        <p className="break-all font-mono text-fg-muted">{firmware.filename}</p>
+        <p className="text-fg-muted">{canPick ? "For a manual copy, download the UF2 and move it to RPI-RP2." : "Download the UF2 and copy it to RPI-RP2."}</p>
+        {error && <p role="alert" className="text-err">{error}</p>}
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+          <Button variant={canPick ? "secondary" : "primary"} disabled={busy} onClick={() => downloadFile(firmware.filename, firmware.blob)}>Download UF2</Button>
+          {canPick && <Button variant="primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Choose save location"}</Button>}
+        </div>
+      </div>
+    </ProjectDialog>
   );
 }
 
