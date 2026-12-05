@@ -87,28 +87,109 @@ finally:
     shutil.rmtree(tmp, ignore_errors=True)
 `;
 
+export const CARGO_CRATE_CACHE_NAME = "embed-ide-cargo-crates-v1";
+
+export interface CacheCargoCrateOptions {
+  fetchImpl?: typeof fetch;
+  cacheStorage?: CacheStorage | null;
+  signal?: AbortSignal;
+  onSource?: (source: "cache" | "network") => void;
+}
+
+function getDefaultCacheStorage(): CacheStorage | null {
+  return typeof globalThis.caches !== "undefined" ? globalThis.caches : null;
+}
+
+async function openCrateCache(cacheStorage: CacheStorage | null): Promise<Cache | null> {
+  if (!cacheStorage) return null;
+  try {
+    return await cacheStorage.open(CARGO_CRATE_CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchCrateBytes(
+  url: string,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const response = await fetchImpl(url, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function installCrateIntoVm(
+  vm: KernelHandle,
+  vendorDir: string,
+  identity: string,
+  checksum: string,
+  bytes: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> {
+  const result = await vm.exec("/opt/toolchains/bin/python3", [
+    "-c", INSTALL_SCRIPT, vendorDir, identity, checksum,
+  ], { input: bytes, signal });
+  signal?.throwIfAborted();
+  if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || "installation failed");
+}
+
 /** Fetch and install a locked crates.io package into a Cargo directory source. */
 export async function cacheCargoCrate(
   vm: KernelHandle,
   crate: LockedCrate,
   vendorDir: string,
-  fetchImpl: typeof fetch = globalThis.fetch,
-  signal?: AbortSignal,
+  fetchImplOrOptions: typeof fetch | CacheCargoCrateOptions = globalThis.fetch,
+  signalArg?: AbortSignal,
 ): Promise<void> {
+  const options: CacheCargoCrateOptions =
+    typeof fetchImplOrOptions === "function"
+      ? { fetchImpl: fetchImplOrOptions, signal: signalArg }
+      : fetchImplOrOptions;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const signal = options.signal ?? signalArg;
+  const cacheStorage = options.cacheStorage === undefined ? getDefaultCacheStorage() : options.cacheStorage;
+
   const identity = `${crate.name}-${crate.version}`;
   const checksum = crate.checksum.toLowerCase();
   try {
     signal?.throwIfAborted();
     const url = `https://static.crates.io/crates/${encodeURIComponent(crate.name)}/${encodeURIComponent(identity)}.crate`;
-    const response = await fetchImpl(url, { signal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const cache = await openCrateCache(cacheStorage);
+    const cachedResponse = cache ? await cache.match(url).catch(() => undefined) : undefined;
     signal?.throwIfAborted();
-    const result = await vm.exec("/opt/toolchains/bin/python3", [
-      "-c", INSTALL_SCRIPT, vendorDir, identity, checksum,
-    ], { input: bytes, signal });
+
+    if (cachedResponse?.ok) {
+      const cachedBytes = new Uint8Array(await cachedResponse.arrayBuffer());
+      signal?.throwIfAborted();
+      options.onSource?.("cache");
+      try {
+        await installCrateIntoVm(vm, vendorDir, identity, checksum, cachedBytes, signal);
+        return;
+      } catch (cacheError) {
+        signal?.throwIfAborted();
+        await cache?.delete(url).catch(() => false);
+        if (!(cacheError instanceof Error) || !cacheError.message.includes("checksum mismatch")) {
+          throw cacheError;
+        }
+      }
+    }
+
+    options.onSource?.("network");
+    const bytes = await fetchCrateBytes(url, fetchImpl, signal);
     signal?.throwIfAborted();
-    if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || "installation failed");
+    await installCrateIntoVm(vm, vendorDir, identity, checksum, bytes, signal);
+    if (cache) {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      await cache.put(
+        url,
+        new Response(copy, {
+          status: 200,
+          headers: { "Content-Type": "application/gzip" },
+        }),
+      ).catch(() => undefined);
+    }
   } catch (error) {
     signal?.throwIfAborted();
     throw new Error(`Failed to cache crate ${identity}: ${error instanceof Error ? error.message : String(error)}`);

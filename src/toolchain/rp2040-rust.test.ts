@@ -1,7 +1,12 @@
 import type { KernelHandle } from "unkernel/web";
 import { describe, expect, it, vi } from "vitest";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
-import { buildRp2040Rust, RP2040_RUST_DIR } from "./rp2040-rust.ts";
+import {
+  buildRp2040Rust,
+  RP2040_RUST_CARGO_HOME,
+  RP2040_RUST_DIR,
+  RP2040_RUST_TARGET_DIR,
+} from "./rp2040-rust.ts";
 
 function emptyReadableStream(): ReadableStream<Uint8Array> {
   return new ReadableStream({
@@ -151,5 +156,128 @@ describe("buildRp2040Rust abort handling", () => {
 
     expect(execCalls.at(-1)?.file).toBe(`${RP2040_RUST_DIR}/bin/elf2uf2-rs`);
     expect(execCalls.at(-1)?.signal).toBe(controller.signal);
+  });
+});
+
+describe("buildRp2040Rust persistent caching", () => {
+  it("uses persistent CARGO_HOME and CARGO_TARGET_DIR and syncs VM disk after build", async () => {
+    const artifactLine = JSON.stringify({
+      reason: "compiler-artifact",
+      target: { kind: ["bin"] },
+      executable: `${RP2040_RUST_TARGET_DIR}/thumbv6m-none-eabi/release/app`,
+    });
+
+    const proc = {
+      pid: 7,
+      exitCode: 0,
+      version: 1,
+      features: 0,
+      stdin: new WritableStream(),
+      stdout: new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(`${artifactLine}\n`));
+          c.close();
+        },
+      }),
+      stderr: emptyReadableStream(),
+      kill: vi.fn(),
+      close: vi.fn(async () => {}),
+      ended: Promise.resolve({ type: "exit" as const, code: 0 }),
+    };
+
+    const spawnMock = vi.fn(async () => proc);
+    const syncMock = vi.fn(async () => true);
+    const vm = {
+      exec: vi.fn(async (file: string) => {
+        if (file === "bash") {
+          return { stdout: `target=${RP2040_RUST_TARGET_DIR}\n`, stderr: "", exitCode: 0, signal: null };
+        }
+        return { stdout: "", stderr: "", exitCode: 0, signal: null };
+      }),
+      spawn: spawnMock,
+      sync: syncMock,
+    } as unknown as KernelHandle;
+
+    const result = await buildRp2040Rust(vm, {
+      manifest: "/Cargo.toml",
+      cpus: 2,
+      onLog: () => {},
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.artifact).toEqual({
+      path: `${RP2040_RUST_TARGET_DIR}/thumbv6m-none-eabi/release/app.uf2`,
+      filename: "app.uf2",
+    });
+    expect(spawnMock).toHaveBeenCalledWith(
+      `${RP2040_RUST_DIR}/bin/cargo`,
+      expect.any(Array),
+      expect.objectContaining({
+        env: expect.objectContaining({
+          CARGO_HOME: RP2040_RUST_CARGO_HOME,
+          CARGO_TARGET_DIR: RP2040_RUST_TARGET_DIR,
+        }),
+      }),
+    );
+    expect(syncMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to /tmp target dir when persistent disk space is low", async () => {
+    const fallbackTarget = "/tmp/embed-ide-rp2040-target";
+    const artifactLine = JSON.stringify({
+      reason: "compiler-artifact",
+      target: { kind: ["bin"] },
+      executable: `${fallbackTarget}/thumbv6m-none-eabi/release/app`,
+    });
+
+    const proc = {
+      pid: 8,
+      exitCode: 0,
+      version: 1,
+      features: 0,
+      stdin: new WritableStream(),
+      stdout: new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(`${artifactLine}\n`));
+          c.close();
+        },
+      }),
+      stderr: emptyReadableStream(),
+      kill: vi.fn(),
+      close: vi.fn(async () => {}),
+      ended: Promise.resolve({ type: "exit" as const, code: 0 }),
+    };
+
+    const spawnMock = vi.fn(async () => proc);
+    const syncMock = vi.fn(async () => true);
+    const vm = {
+      exec: vi.fn(async (file: string) => {
+        if (file === "bash") {
+          return { stdout: `target=${fallbackTarget}\n`, stderr: "", exitCode: 0, signal: null };
+        }
+        return { stdout: "", stderr: "", exitCode: 0, signal: null };
+      }),
+      spawn: spawnMock,
+      sync: syncMock,
+    } as unknown as KernelHandle;
+
+    const result = await buildRp2040Rust(vm, {
+      manifest: "/Cargo.toml",
+      cpus: 2,
+      onLog: () => {},
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(spawnMock).toHaveBeenCalledWith(
+      `${RP2040_RUST_DIR}/bin/cargo`,
+      expect.any(Array),
+      expect.objectContaining({
+        env: expect.objectContaining({
+          CARGO_HOME: RP2040_RUST_CARGO_HOME,
+          CARGO_TARGET_DIR: fallbackTarget,
+        }),
+      }),
+    );
+    expect(syncMock).not.toHaveBeenCalled();
   });
 });
