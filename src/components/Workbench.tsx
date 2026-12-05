@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KernelHandle, Pty } from "unkernel/web";
 import {
+  downloadFile,
   downloadTextFile,
   indexImportedFolderFiles,
   readImportedSingleFiles,
@@ -80,6 +81,7 @@ import { ensurePlatformIOLibDeps } from "../toolchain/platformio-libdeps.ts";
 import { findMissingLibrary } from "../toolchain/library-suggestions.ts";
 import { installArduinoLibrary, type LibrarySearchResult } from "../toolchain/library-manager.ts";
 import { upsertPlatformIOLibrary } from "../toolchain/platformio-library-config.ts";
+import { buildRp2040Rust, findCargoManifest, RP2040_ZERO_BOARD } from "../toolchain/rp2040-rust.ts";
 import { detectLanguageLabel } from "../editor/languages.ts";
 import { shellQuote } from "../lsp/paths.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
@@ -495,7 +497,10 @@ export function Workbench() {
   const isBoardResolving =
     !(workspace instanceof RestoringWorkspacePlaceholder) &&
     resolvedBoardKey !== boardResolutionTargetKey;
+  const allFilePaths = useMemo(() => flattenFiles(tree), [tree]);
+  const cargoManifest = pioProject ? null : findCargoManifest(activePath, allFilePaths);
   const buildBlockedReason = useMemo(() => {
+    if (cargoManifest) return null;
     if (isBoardResolving) {
       return "Resolving target board configuration...";
     }
@@ -505,8 +510,7 @@ export function Workbench() {
       activePioAnalysis,
       boardResolution.source,
     );
-  }, [isBoardResolving, pioProject, activePioEnv, activePioAnalysis, boardResolution.source]);
-  const allFilePaths = useMemo(() => flattenFiles(tree), [tree]);
+  }, [cargoManifest, isBoardResolving, pioProject, activePioEnv, activePioAnalysis, boardResolution.source]);
   const quickMatches = useMemo(() => {
     const q = quickQuery.trim().toLowerCase();
     if (!q) return allFilePaths;
@@ -1423,7 +1427,9 @@ export function Workbench() {
     setNeedsLocalReconnect(false);
     setRecentRecord({ id: "last-workspace", name: handle.name, handle, updatedAt: Date.now() });
     setWorkspace(project);
-    setStatusNotice(`Created ${name}. Open Library Manager to add a library.`);
+    setStatusNotice(options.kind === "rust"
+      ? `Created ${name}.`
+      : `Created ${name}. Open Library Manager to add a library.`);
   };
 
   const openLibraryManager = (query = "") => {
@@ -1693,6 +1699,7 @@ export function Workbench() {
   const executeBuild = useCallback(
     async (options?: {
       keepBusyOnSuccess?: boolean;
+      downloadUf2?: boolean;
     }): Promise<{ ok: boolean; snapshot: BuildSnapshot | null }> => {
       const vm = runtimeRef.current?.vm;
       if (!vm) return { ok: false, snapshot: null };
@@ -1708,6 +1715,34 @@ export function Workbench() {
       let snapshot: BuildSnapshot | null = null;
       try {
         const nextRevision = await handleSaveAllDirty();
+        if (cargoManifest) {
+          setLastBuildRemap(undefined);
+          appendBuildLog(`\n=== Building ${cargoManifest} for ${RP2040_ZERO_BOARD.name} ===\n`);
+          const start = performance.now();
+          const { exitCode, artifact } = await buildRp2040Rust(vm, {
+            manifest: cargoManifest,
+            cpus: runtimeState.cpus,
+            onLog: (chunk) => {
+              setLastBuildLog((previous) => previous + chunk);
+              appendBuildLog(chunk);
+            },
+          });
+          ok = exitCode === 0;
+          const durationMs = performance.now() - start;
+          setLastBuildSummary({ ok, durationMs });
+          if (artifact) {
+            const firmware = await vm.exec("cat", [artifact.path], { encoding: "buffer", maxBuffer: 5 * 1024 * 1024 });
+            if (firmware.exitCode !== 0 || firmware.stdout.length === 0) throw new Error("Could not read the built UF2 file.");
+            appendBuildLog(`\n[embed-ide] Built ${artifact.filename} in ${(durationMs / 1000).toFixed(1)}s.\n`);
+            if (options?.downloadUf2) {
+              downloadFile(artifact.filename, new Blob([new Uint8Array(firmware.stdout)], { type: "application/octet-stream" }));
+              appendBuildLog("Hold BOOT while plugging in the board, then copy the UF2 to the RPI-RP2 drive.\n");
+            }
+          } else {
+            appendBuildLog(`\n[embed-ide] Build FAILED (exit ${exitCode}).\n`);
+          }
+          return { ok, snapshot: null };
+        }
         snapshot = await resolveFreshBuildSnapshot(nextRevision);
         if (snapshot.blockedReason) {
           appendBuildLog(`\n[embed-ide] Cannot build: ${snapshot.blockedReason}\n`);
@@ -1812,6 +1847,7 @@ export function Workbench() {
     },
     [
       appendBuildLog,
+      cargoManifest,
       handleSaveAllDirty,
       resolveFreshBuildSnapshot,
       runtimeState.cpus,
@@ -1834,6 +1870,10 @@ export function Workbench() {
   const handleBuildAndFlash = async () => {
     const vm = runtimeRef.current?.vm;
     if (!vm) return;
+    if (cargoManifest) {
+      await executeBuild({ downloadUf2: true });
+      return;
+    }
     if (buildBlockedReason) {
       setShowBottomPanel(true);
       setBottomTab("build");
@@ -2143,7 +2183,7 @@ export function Workbench() {
         </div>
       )}
 
-      {caps && (!caps.support.ok || !caps.canFlashHardware || caps.serialBlockedReason) && (
+      {caps && (!caps.support.ok || (!cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
         <div className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
           {!caps.support.ok ? (
             <span>
@@ -2193,7 +2233,7 @@ export function Workbench() {
               <IconButton
                 label="Library Manager"
                 onClick={() => openLibraryManager()}
-                disabled={isBusy || rebootingVm || showConfigPrompt}
+                disabled={Boolean(cargoManifest) || isBusy || rebootingVm || showConfigPrompt}
               >
                 <LibraryIcon size={16} />
               </IconButton>
@@ -2266,7 +2306,8 @@ export function Workbench() {
               onResolveConflict={(filePath, action) => void handleResolveConflict(filePath, action)}
               onCursorChange={setCursorPos}
               canBuild={isVmReady && !buildBlockedReason}
-              canFlash={isVmReady && Boolean(caps?.canFlashHardware) && !buildBlockedReason}
+              canFlash={isVmReady && Boolean(cargoManifest || caps?.canFlashHardware) && !buildBlockedReason}
+              downloadUf2={cargoManifest !== null}
               busyAction={busyAction}
               onBuild={() => void handleBuild()}
               onBuildAndFlash={() => void handleBuildAndFlash()}
@@ -2318,6 +2359,7 @@ export function Workbench() {
             <HardwareInspectorPane
               onClose={() => setShowRightInspector(false)}
               sketchDir={sketchDir}
+              cargoManifest={cargoManifest}
               boardResolution={boardResolution}
               onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
               onSaveSketchYaml={() => void handleSaveSketchYaml()}
@@ -2445,7 +2487,7 @@ export function Workbench() {
             className={statusChip}
             title="Toggle Hardware Inspector"
           >
-            {"{ }"} {boardResolution.fqbn}
+            {"{ }"} {cargoManifest ? RP2040_ZERO_BOARD.name : boardResolution.fqbn}
           </button>
 
           <button

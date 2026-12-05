@@ -1,5 +1,6 @@
 import type { DiskSpec, KernelHandle, Mount, SupportReport } from "unkernel/web";
 import type { WorkspaceBackend } from "../fs/workspace.ts";
+import { RP2040_RUST_ASSET } from "../toolchain/rp2040-rust.ts";
 import { resolveMachineSettings, type MachineSettings } from "./machine-settings.ts";
 
 let unkernelPromise: Promise<typeof import("unkernel/web")> | null = null;
@@ -185,12 +186,19 @@ export class EmbeddedKernelRuntime {
 
     try {
       const { createKernel } = await loadUnkernel();
+      const rustUrl = resolveImageAssetUrl(RP2040_RUST_ASSET, imageUrlOptions);
+      const rustImage = await fetch(rustUrl, { method: "HEAD", signal: AbortSignal.timeout(5000) })
+        .catch(() => null);
+      const disks = [dataDiskSpec, toolchainDiskSpec];
+      if (rustImage?.ok && rustImage.headers.get("content-type")?.startsWith("application/octet-stream")) {
+        disks.push({ kind: "http", url: rustUrl, readOnly: true, prefetch: false });
+      }
       const vm = await createKernel({
         worker: resolved.worker,
         cpus: resolved.cpus,
         jit: resolved.jit,
         distro: resolveImageAssetUrl("/distros/debian.erofs", imageUrlOptions),
-        disks: [dataDiskSpec, toolchainDiskSpec],
+        disks,
         serial: true,
         usb: true,
         memoryMiB: resolved.memoryMiB,

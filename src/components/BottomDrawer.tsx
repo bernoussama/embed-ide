@@ -222,7 +222,7 @@ export function BottomDrawer({
       {activeTab === "build" && (
         <div className="flex min-h-0 flex-1 flex-col">
           <pre className={logClass}>
-            {buildLogs || "Click Verify or Build & Flash to compile inside unkernel Linux."}
+            {buildLogs || "Click Verify to compile inside unkernel Linux."}
             <div ref={buildEndRef} />
           </pre>
           {onFindLibrary && (

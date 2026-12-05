@@ -116,8 +116,11 @@ export async function readImportedSingleFiles(
 }
 
 export function downloadTextFile(filename: string, content: string): void {
+  downloadFile(filename, new Blob([content], { type: "text/plain;charset=utf-8" }));
+}
+
+export function downloadFile(filename: string, blob: Blob): void {
   if (typeof document === "undefined") return;
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

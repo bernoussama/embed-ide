@@ -15,6 +15,7 @@ import {
   type PlatformIOEnvironment,
   type PlatformIOProject,
 } from "../toolchain/platformio.ts";
+import { RP2040_RUST_TARGET, RP2040_ZERO_BOARD } from "../toolchain/rp2040-rust.ts";
 import {
   Badge,
   Button,
@@ -42,6 +43,7 @@ export interface HardwareInspectorPlatformIOProps {
 interface HardwareInspectorPaneProps {
   onClose: () => void;
   sketchDir: string;
+  cargoManifest?: string | null;
   boardResolution: BoardResolution;
   onChangeBoard: (fqbn: string) => void;
   onSaveSketchYaml: () => void;
@@ -83,6 +85,7 @@ function formatUsbIds(info: ConnectedBoardInfo["usbInfo"]): string | null {
 export function HardwareInspectorPane({
   onClose,
   sketchDir,
+  cargoManifest,
   boardResolution,
   onChangeBoard,
   onSaveSketchYaml,
@@ -107,7 +110,7 @@ export function HardwareInspectorPane({
   const storageMode = caps?.opfsBlockedReason ? "IndexedDB fallback" : "OPFS persistent";
   const hasPresetMatch = BOARD_PRESETS.some((preset) => preset.fqbn === boardResolution.fqbn);
   const customBoardLabel = formatBoardLabel(boardResolution.fqbn);
-  const boardName =
+  const boardName = cargoManifest ? RP2040_ZERO_BOARD.name :
     BOARD_PRESETS.find((preset) => preset.fqbn === boardResolution.fqbn)?.name ??
     customBoardLabel;
   const canFlash = Boolean(caps?.canFlashHardware);
@@ -163,13 +166,13 @@ export function HardwareInspectorPane({
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold text-fg-bright">{boardName}</div>
             <div className="truncate font-mono text-xs text-fg-muted">
-              {boardResolution.fqbn}
+              {cargoManifest ? RP2040_RUST_TARGET : boardResolution.fqbn}
               {platformio && pioActiveEnv ? ` · env:${pioActiveEnv.name}` : ""}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 px-3">
+        {!cargoManifest && <div className="flex items-center gap-2 px-3">
           <Select
             value={boardResolution.fqbn}
             onChange={(e) => onChangeBoard(e.target.value)}
@@ -189,7 +192,7 @@ export function HardwareInspectorPane({
             ))}
           </Select>
           <Badge tone="accent">{boardResolution.source}</Badge>
-        </div>
+        </div>}
 
         <div className="flex gap-1.5 px-3">
           <Button
@@ -198,7 +201,7 @@ export function HardwareInspectorPane({
             icon={<CheckIcon size={13} className="text-ok" />}
             disabled={!isVmReady || busyAction !== null || Boolean(buildBlockedReason)}
             onClick={onBuild}
-            title={buildBlockedReason ?? "Verify / Build Sketch (Ctrl/⌘+Shift+B)"}
+            title={buildBlockedReason ?? "Verify (Ctrl/⌘+Shift+B)"}
           >
             {busyAction === "build" ? "Building..." : "Verify"}
           </Button>
@@ -206,22 +209,30 @@ export function HardwareInspectorPane({
             variant="primary"
             className="flex-1"
             icon={<PlayIcon size={11} />}
-            disabled={!isVmReady || busyAction !== null || !canFlash || Boolean(buildBlockedReason)}
+            disabled={!isVmReady || busyAction !== null || (!cargoManifest && !canFlash) || Boolean(buildBlockedReason)}
             onClick={onBuildAndFlash}
             title={
               buildBlockedReason
                 ? buildBlockedReason
-                : !canFlash
+                : cargoManifest
+                  ? "Build firmware and download the UF2 file"
+                  : !canFlash
                   ? `USB flashing unavailable: ${caps?.serialBlockedReason ?? caps?.usbBlockedReason ?? "unsupported browser"}`
                   : "Compile and flash connected board"
             }
           >
-            {busyAction === "flash" ? "Flashing..." : "Build & Flash"}
+            {cargoManifest ? "Build & Download UF2" : busyAction === "flash" ? "Flashing…" : "Build & Flash"}
           </Button>
         </div>
 
+        {cargoManifest && (
+          <p className="px-3 text-xs text-fg-muted">
+            Hold BOOT while plugging in the board, then copy the UF2 to the RPI-RP2 drive.
+          </p>
+        )}
+
         <div className="grid grid-cols-2 gap-1.5 px-3">
-          <StatTile
+          {!cargoManifest && <StatTile
             label="Flash"
             value={memoryUsage ? `${memoryUsage.flashPercent}%` : "—"}
             detail={
@@ -231,8 +242,8 @@ export function HardwareInspectorPane({
             }
           >
             {memoryUsage && <Meter percent={memoryUsage.flashPercent} />}
-          </StatTile>
-          <StatTile
+          </StatTile>}
+          {!cargoManifest && <StatTile
             label="SRAM"
             value={memoryUsage?.ramPercent !== undefined ? `${memoryUsage.ramPercent}%` : "—"}
             detail={
@@ -242,7 +253,7 @@ export function HardwareInspectorPane({
             }
           >
             {memoryUsage?.ramPercent !== undefined && <Meter percent={memoryUsage.ramPercent} />}
-          </StatTile>
+          </StatTile>}
           <StatTile
             label="Port"
             value={
@@ -341,7 +352,11 @@ export function HardwareInspectorPane({
             </div>
           </Section>
 
-          {platformio ? (
+          {cargoManifest ? (
+            <Section title="Rust">
+              <PropertyRow label="Manifest" value={cargoManifest} />
+            </Section>
+          ) : platformio ? (
             <Section
               title="PlatformIO"
               meta={

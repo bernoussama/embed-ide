@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { PLATFORMIO_PROJECT_PRESETS } from "../fs/new-project.ts";
+import { PLATFORMIO_PROJECT_PRESETS, type ProjectKind } from "../fs/new-project.ts";
 import { BOARD_PRESETS } from "../toolchain/arduino-cli.ts";
+import { RP2040_ZERO_BOARD } from "../toolchain/rp2040-rust.ts";
 import {
   searchArduinoLibraries,
   searchPlatformIOLibraries,
@@ -9,8 +10,6 @@ import {
 import { parseLibDepSpec } from "../toolchain/platformio-libdeps.ts";
 import { Button, IconButton, Select, TextInput } from "../ui/primitives.tsx";
 import { CloseIcon, SearchIcon } from "./icons.tsx";
-
-type ProjectKind = "arduino" | "platformio";
 
 function ProjectDialog({ title, subtitle, onClose, busy, wide, children }: {
   title: string;
@@ -63,6 +62,9 @@ export function NewProjectDialog({ onClose, onCreate, canSelectFolder }: {
   const [kind, setKind] = useState<ProjectKind>("arduino");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const boards = kind === "rust" ? [RP2040_ZERO_BOARD]
+    : kind === "platformio" ? PLATFORMIO_PROJECT_PRESETS : BOARD_PRESETS;
+  const selectedBoard = boards.find((board) => board.fqbn === fqbn) ?? boards[0]!;
 
   return (
     <ProjectDialog title="New project" onClose={onClose} busy={busy}>
@@ -71,7 +73,7 @@ export function NewProjectDialog({ onClose, onCreate, canSelectFolder }: {
         setError(null);
         setBusy(true);
         try {
-          await onCreate({ name: name.trim(), fqbn, kind });
+          await onCreate({ name: name.trim(), fqbn: selectedBoard.fqbn, kind });
           onClose();
         } catch (err) {
           if (!(err instanceof DOMException && err.name === "AbortError")) {
@@ -85,14 +87,15 @@ export function NewProjectDialog({ onClose, onCreate, canSelectFolder }: {
           <TextInput value={name} onChange={(event) => setName(event.target.value)} placeholder="Motor controller" required maxLength={63} disabled={busy} />
         </label>
         <label className="grid gap-1.5 text-ui">Project type
-          <Select value={kind} onChange={(event) => setKind(event.target.value === "platformio" ? "platformio" : "arduino")} disabled={busy}>
+          <Select value={kind} onChange={(event) => setKind(event.target.value as ProjectKind)} disabled={busy}>
             <option value="arduino">Arduino sketch</option>
             <option value="platformio">PlatformIO</option>
+            <option value="rust">Rust</option>
           </Select>
         </label>
         <label className="grid gap-1.5 text-ui">Board
-          <Select value={fqbn} onChange={(event) => setFqbn(event.target.value)} disabled={busy}>
-            {(kind === "platformio" ? PLATFORMIO_PROJECT_PRESETS : BOARD_PRESETS).map((board) => <option key={board.fqbn} value={board.fqbn}>{board.name}</option>)}
+          <Select value={selectedBoard.fqbn} onChange={(event) => setFqbn(event.target.value)} disabled={busy}>
+            {boards.map((board) => <option key={board.fqbn} value={board.fqbn}>{board.name}</option>)}
           </Select>
         </label>
         {error && <p role="alert" className="text-ui text-err">{error}</p>}
@@ -109,7 +112,7 @@ export function NewProjectDialog({ onClose, onCreate, canSelectFolder }: {
 
 export function LibraryManagerDialog({ projectLabel, kind, environment, dependencies, installed, initialQuery, unavailableReason, onClose, onAdd }: {
   projectLabel: string;
-  kind: ProjectKind;
+  kind: Exclude<ProjectKind, "rust">;
   environment?: string;
   dependencies: readonly string[];
   installed: readonly string[];
