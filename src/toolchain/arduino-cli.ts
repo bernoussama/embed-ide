@@ -1,4 +1,5 @@
 import type { KernelHandle } from "unkernel/web";
+import { bindBuildAbort } from "../kernel/build-abort.ts";
 import type { PlatformIOLocalLibDep } from "./platformio.ts";
 
 export interface BoardPreset {
@@ -169,6 +170,7 @@ export interface CompileRequest {
   verbose?: boolean;
   platformio?: PlatformIOCompileOptions;
   onLog?: (chunk: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface UploadRequest {
@@ -178,6 +180,7 @@ export interface UploadRequest {
   port?: string;
   platformio?: PlatformIOCompileOptions;
   onLog?: (chunk: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface CommandOutcome {
@@ -499,8 +502,11 @@ async function runStreamingBash(
   vm: KernelHandle,
   script: string,
   onLog?: (chunk: string) => void,
+  signal?: AbortSignal,
 ): Promise<number> {
-  const proc = await vm.spawn("bash", ["-lc", script], { pty: false });
+  signal?.throwIfAborted();
+  const proc = await vm.spawn("bash", ["-lc", script], { pty: false, signal });
+  const cleanup = bindBuildAbort(proc, signal);
   const decOut = new TextDecoder();
   const decErr = new TextDecoder();
 
@@ -520,12 +526,18 @@ async function runStreamingBash(
     }
   };
 
-  const [end] = await Promise.all([
-    proc.ended,
-    drain(proc.stdout, decOut),
-    drain(proc.stderr, decErr),
-  ]);
+  let end: Awaited<typeof proc.ended>;
+  try {
+    [end] = await Promise.all([
+      proc.ended,
+      drain(proc.stdout, decOut),
+      drain(proc.stderr, decErr),
+    ]);
+  } finally {
+    cleanup();
+  }
 
+  signal?.throwIfAborted();
   if (end.type === "exit") return end.code;
   return 1;
 }
@@ -1369,24 +1381,27 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
   }
 
   async compile(vm: KernelHandle, req: CompileRequest): Promise<CommandOutcome> {
+    req.signal?.throwIfAborted();
     const start = performance.now();
     const buildPath = this.buildPathFor(req.projectKey, req.fqbn, req.platformio?.envName);
     const script = buildCompileScript(req, buildPath);
 
-    const exitCode = await runStreamingBash(vm, script, req.onLog);
+    const exitCode = await runStreamingBash(vm, script, req.onLog, req.signal);
     let stagedFileMap: Record<string, string> | undefined;
     let hasRealSketchIno: boolean | undefined;
 
     if (req.platformio) {
       const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, req.platformio.envName);
       try {
-        const remapRes = await vm.exec("cat", [`${stageRoot}/remap.tsv`]);
+        const remapRes = await vm.exec("cat", [`${stageRoot}/remap.tsv`], { signal: req.signal });
+        req.signal?.throwIfAborted();
         if (remapRes.exitCode === 0 && remapRes.stdout) {
           const parsed = parseStageRemapTsv(remapRes.stdout);
           stagedFileMap = parsed.stagedFileMap;
           hasRealSketchIno = parsed.hasRealSketchIno;
         }
       } catch {
+        req.signal?.throwIfAborted();
         // Ignore remap read failures on aborted early failures.
       }
     } else {
@@ -1405,11 +1420,12 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
   }
 
   async upload(vm: KernelHandle, req: UploadRequest): Promise<CommandOutcome> {
+    req.signal?.throwIfAborted();
     const start = performance.now();
     const buildPath = this.buildPathFor(req.projectKey, req.fqbn, req.platformio?.envName);
     const script = buildUploadScript(req, buildPath);
 
-    const exitCode = await runStreamingBash(vm, script, req.onLog);
+    const exitCode = await runStreamingBash(vm, script, req.onLog, req.signal);
     return {
       exitCode,
       durationMs: Math.round(performance.now() - start),

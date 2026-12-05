@@ -30,7 +30,7 @@ import {
   ViewHeader,
   type Tone,
 } from "../ui/primitives.tsx";
-import { ChipIcon, CheckIcon, CloseIcon, PlayIcon, SettingsIcon } from "./icons.tsx";
+import { ChipIcon, CheckIcon, CloseIcon, PlayIcon, SettingsIcon, StopIcon } from "./icons.tsx";
 
 export interface HardwareInspectorPlatformIOProps {
   project: PlatformIOProject;
@@ -55,7 +55,9 @@ interface HardwareInspectorPaneProps {
   isVmReady: boolean;
   isConnectingBoard?: boolean;
   busyAction: "build" | "flash" | null;
+  isStoppingBuild?: boolean;
   onBuild: () => void;
+  onStopBuild?: () => void;
   onBuildAndFlash: () => void;
   memoryUsage: BuildMemoryUsage | null;
   lastBuildSummary: { ok: boolean; durationMs: number } | null;
@@ -97,7 +99,9 @@ export function HardwareInspectorPane({
   isVmReady,
   isConnectingBoard = false,
   busyAction,
+  isStoppingBuild = false,
   onBuild,
+  onStopBuild,
   onBuildAndFlash,
   memoryUsage,
   lastBuildSummary,
@@ -195,16 +199,29 @@ export function HardwareInspectorPane({
         </div>}
 
         <div className="flex gap-1.5 px-3">
-          <Button
-            variant="secondary"
-            className="flex-1"
-            icon={<CheckIcon size={13} className="text-ok" />}
-            disabled={!isVmReady || busyAction !== null || Boolean(buildBlockedReason)}
-            onClick={onBuild}
-            title={buildBlockedReason ?? "Verify (Ctrl/⌘+Shift+B)"}
-          >
-            {busyAction === "build" ? "Building..." : "Verify"}
-          </Button>
+          {busyAction === "build" && onStopBuild ? (
+            <Button
+              variant="secondary"
+              className="flex-1"
+              icon={<StopIcon size={11} className="text-err" />}
+              disabled={isStoppingBuild}
+              onClick={onStopBuild}
+              title="Stop active build"
+            >
+              {isStoppingBuild ? "Stopping…" : "Stop Build"}
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              className="flex-1"
+              icon={<CheckIcon size={13} className="text-ok" />}
+              disabled={!isVmReady || busyAction !== null || Boolean(buildBlockedReason)}
+              onClick={onBuild}
+              title={buildBlockedReason ?? "Verify (Ctrl/⌘+Shift+B)"}
+            >
+              Verify
+            </Button>
+          )}
           <Button
             variant="primary"
             className="flex-1"

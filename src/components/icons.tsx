@@ -149,6 +149,14 @@ export function PlayIcon({ size = 13, ...props }: IconProps) {
   );
 }
 
+export function StopIcon({ size = 13, ...props }: IconProps) {
+  return (
+    <svg {...svgProps(size, props)} fill="currentColor" stroke="none">
+      <rect x="6" y="6" width="12" height="12" rx="1.5" />
+    </svg>
+  );
+}
+
 export function CheckIcon({ size = 14, ...props }: IconProps) {
   return (
     <svg {...svgProps(size, props)}>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CompilerProblem } from "../toolchain/arduino-cli.ts";
-import { CloseIcon, ErrorCircleIcon, MaximizeIcon, TrashIcon, WarningIcon } from "./icons.tsx";
+import { CloseIcon, ErrorCircleIcon, MaximizeIcon, StopIcon, TrashIcon, WarningIcon } from "./icons.tsx";
 import { Badge, Button, IconButton, Panel, Select, StatusDot, TextInput, cx } from "../ui/primitives.tsx";
 
 export type BottomTab = "build" | "serial" | "shell" | "problems";
@@ -11,6 +11,9 @@ interface BottomDrawerProps {
   onClosePanel: () => void;
   buildLogs: string;
   onClearBuildLogs: () => void;
+  isBuilding?: boolean;
+  isStoppingBuild?: boolean;
+  onStopBuild?: () => void;
   onFindLibrary?: () => void;
   serialLogs: string;
   serialMonitorActive: boolean;
@@ -37,6 +40,9 @@ export function BottomDrawer({
   onClosePanel,
   buildLogs,
   onClearBuildLogs,
+  isBuilding = false,
+  isStoppingBuild = false,
+  onStopBuild,
   onFindLibrary,
   serialLogs,
   serialMonitorActive,
@@ -167,6 +173,18 @@ export function BottomDrawer({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {activeTab === "build" && isBuilding && onStopBuild && (
+            <Button
+              variant="secondary"
+              icon={<StopIcon size={11} className="text-err" />}
+              disabled={isStoppingBuild}
+              onClick={onStopBuild}
+              className="h-6"
+            >
+              {isStoppingBuild ? "Stopping…" : "Stop Build"}
+            </Button>
+          )}
+
           {activeTab === "serial" && (
             <>
               {boardConnected && (

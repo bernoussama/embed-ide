@@ -75,6 +75,7 @@ export interface EnsurePlatformIOLibDepsOptions {
   cacheStorage?: CacheStorage | null;
   preloadedIndex?: CompiledArduinoIndex;
   strictTransitives?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface EnsureLibDepsResult {
@@ -397,20 +398,46 @@ async function decodePossiblyGzippedJson(bytes: Uint8Array): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(unzipped));
 }
 
+function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException("The operation was aborted", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? new DOMException("The operation was aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function loadArduinoLibraryIndex(options?: {
   fetchImpl?: typeof fetch;
   cacheStorage?: CacheStorage | null;
+  signal?: AbortSignal;
 }): Promise<CompiledArduinoIndex> {
+  options?.signal?.throwIfAborted();
   if (
     inMemoryIndexPromise &&
     Date.now() - inMemoryIndexFetchedAt < LIB_INDEX_TTL_MS &&
     !options?.fetchImpl &&
     options?.cacheStorage === undefined
   ) {
-    return inMemoryIndexPromise;
+    return awaitWithSignal(inMemoryIndexPromise, options?.signal);
   }
 
   const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+  const signal = options?.signal;
   const cacheApi =
     options?.cacheStorage !== undefined
       ? options.cacheStorage
@@ -436,11 +463,13 @@ export async function loadArduinoLibraryIndex(options?: {
     }
 
     if (!responseBytes) {
-      const resp = await fetchFn(ARDUINO_LIBRARY_INDEX_URL);
+      signal?.throwIfAborted();
+      const resp = await fetchFn(ARDUINO_LIBRARY_INDEX_URL, { signal });
       if (!resp.ok) {
         throw new Error(`Failed to fetch Arduino Library Index (${resp.status})`);
       }
       responseBytes = new Uint8Array(await resp.arrayBuffer());
+      signal?.throwIfAborted();
       if (cacheApi) {
         try {
           const cache = await cacheApi.open(LIB_INDEX_CACHE_NAME);
@@ -535,14 +564,16 @@ function findMatchingIndexEntries(
 async function lookupPlatformIORegistryFallback(
   spec: Extract<ParsedLibDepSpec, { kind: "registry" }>,
   fetchFn: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<{ owner?: string; name?: string; githubRepo?: string } | null> {
+  signal?.throwIfAborted();
   try {
     let owner = spec.owner;
     let name = spec.name;
 
     if (!owner) {
       const searchUrl = `${PIO_REGISTRY_API_BASE}/search?query=${encodeURIComponent(spec.name)}`;
-      const searchResp = await fetchFn(searchUrl);
+      const searchResp = await fetchFn(searchUrl, { signal });
       if (searchResp.ok) {
         const data = (await searchResp.json()) as {
           items?: Array<{
@@ -567,7 +598,7 @@ async function lookupPlatformIORegistryFallback(
 
     if (owner && name) {
       const pkgUrl = `${PIO_REGISTRY_API_BASE}/packages/${encodeURIComponent(owner)}/library/${encodeURIComponent(name)}`;
-      const resp = await fetchFn(pkgUrl);
+      const resp = await fetchFn(pkgUrl, { signal });
       if (resp.ok) {
         const data = (await resp.json()) as {
           name?: string;
@@ -580,6 +611,7 @@ async function lookupPlatformIORegistryFallback(
       }
     }
   } catch {
+    signal?.throwIfAborted();
     // Offline or registry timeout; fall through cleanly.
   }
   return null;
@@ -589,10 +621,11 @@ export async function findResolvableRegistryEntries(
   spec: Extract<ParsedLibDepSpec, { kind: "registry" }>,
   index: CompiledArduinoIndex,
   fetchFn: typeof fetch = globalThis.fetch,
+  signal?: AbortSignal,
 ): Promise<ArduinoIndexEntry[]> {
   let entries = findMatchingIndexEntries(index, { owner: spec.owner, name: spec.name });
   if (entries.length === 0) {
-    const meta = await lookupPlatformIORegistryFallback(spec, fetchFn);
+    const meta = await lookupPlatformIORegistryFallback(spec, fetchFn, signal);
     if (meta) entries = findMatchingIndexEntries(index, {
       owner: spec.owner ?? meta.owner, name: meta.name ?? spec.name, githubRepo: meta.githubRepo,
     });
@@ -604,6 +637,7 @@ async function resolveSingleTarget(
   spec: ParsedLibDepSpec,
   index: CompiledArduinoIndex | null,
   fetchFn: typeof fetch,
+  signal?: AbortSignal,
 ): Promise<ResolvedArchiveTarget | null> {
   if (spec.kind === "local") return null;
 
@@ -640,7 +674,7 @@ async function resolveSingleTarget(
     };
   }
 
-  const entries = await findResolvableRegistryEntries(spec, index, fetchFn);
+  const entries = await findResolvableRegistryEntries(spec, index, fetchFn, signal);
 
   const picked = selectBestMatchingVersion(entries, spec.versionConstraint);
   if (!picked) return null;
@@ -680,7 +714,9 @@ async function verifySha256IfPresent(bytes: Uint8Array, checksum: string | undef
 async function checkCachedDirectories(
   vm: KernelHandle,
   dirs: readonly string[],
+  signal?: AbortSignal,
 ): Promise<Set<string>> {
+  signal?.throwIfAborted();
   const ready = new Set<string>();
   if (dirs.length === 0) return ready;
 
@@ -691,7 +727,8 @@ async function checkCachedDirectories(
   fi
 done`;
 
-  const res = await vm.exec("bash", ["-lc", script]);
+  const res = await vm.exec("bash", ["-lc", script], { signal });
+  signal?.throwIfAborted();
   if (res.exitCode !== 0) return ready;
   for (const line of res.stdout.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -704,7 +741,9 @@ async function extractZipIntoVmCache(
   vm: KernelHandle,
   zipBytes: Uint8Array,
   targetDir: string,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   const script = `set -eu
 mkdir -p ${shellQuote(VM_ARDUINO_LIB_CACHE_ROOT)}
 TARGET_DIR=${shellQuote(targetDir)}
@@ -783,7 +822,8 @@ mv "$TMP_DIR" "$TARGET_DIR"
 rm -f "$PY_SCRIPT"
 trap - EXIT`;
 
-  const res = await vm.exec("bash", ["-lc", script], { input: zipBytes });
+  const res = await vm.exec("bash", ["-lc", script], { input: zipBytes, signal });
+  signal?.throwIfAborted();
   if (res.exitCode !== 0) {
     throw new Error(
       `Failed to extract library archive into ${targetDir}: ${res.stderr || res.stdout}`,
@@ -806,7 +846,10 @@ export async function ensurePlatformIOLibDeps(
     cacheStorage,
     preloadedIndex,
     strictTransitives,
+    signal,
   } = options;
+
+  signal?.throwIfAborted();
 
   const satisfiedLocal = new Set<string>();
   for (const name of localLibraryNames ?? []) satisfiedLocal.add(name.toLowerCase());
@@ -856,8 +899,9 @@ export async function ensurePlatformIOLibDeps(
   if (needsIndex && !index) {
     onLog?.("[embed-ide] Loading Arduino Library Index for lib_deps resolution...\n");
     try {
-      index = await loadArduinoLibraryIndex({ fetchImpl, cacheStorage });
+      index = await loadArduinoLibraryIndex({ fetchImpl, cacheStorage, signal });
     } catch (err) {
+      signal?.throwIfAborted();
       onLog?.(
         `[embed-ide] Warning: could not load library index (${err instanceof Error ? err.message : String(err)}).\n`,
       );
@@ -874,8 +918,9 @@ export async function ensurePlatformIOLibDeps(
     parsedPending.map((spec) => ({ spec, depth: 0, isRoot: true }));
 
   while (queue.length > 0 && resolvedTargets.length < MAX_RESOLVED_LIBRARIES) {
+    signal?.throwIfAborted();
     const item = queue.shift()!;
-    const target = await resolveSingleTarget(item.spec, index, fetchFn);
+    const target = await resolveSingleTarget(item.spec, index, fetchFn, signal);
     if (!target) {
       if (item.isRoot || strictTransitives) unresolvedDeps.push(item.spec.raw);
       continue;
@@ -924,10 +969,11 @@ export async function ensurePlatformIOLibDeps(
   }
 
   const targetCacheDirs = resolvedTargets.map((t) => cacheDirForLibrary(t.name, t.version));
-  const alreadyCached = await checkCachedDirectories(vm, targetCacheDirs);
+  const alreadyCached = await checkCachedDirectories(vm, targetCacheDirs, signal);
   const cachedLibDirs: string[] = [];
 
   for (let i = 0; i < resolvedTargets.length; i += 1) {
+    signal?.throwIfAborted();
     const target = resolvedTargets[i]!;
     const cacheDir = targetCacheDirs[i]!;
     if (alreadyCached.has(cacheDir)) {
@@ -937,15 +983,17 @@ export async function ensurePlatformIOLibDeps(
 
     onLog?.(`[embed-ide] Downloading ${target.name}@${target.version}...\n`);
     try {
-      const resp = await fetchFn(target.url);
+      const resp = await fetchFn(target.url, { signal });
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}`);
       }
       const bytes = new Uint8Array(await resp.arrayBuffer());
+      signal?.throwIfAborted();
       await verifySha256IfPresent(bytes, target.checksum);
-      await extractZipIntoVmCache(vm, bytes, cacheDir);
+      await extractZipIntoVmCache(vm, bytes, cacheDir, signal);
       cachedLibDirs.push(cacheDir);
     } catch (err) {
+      signal?.throwIfAborted();
       onLog?.(
         `[embed-ide] Failed to fetch ${target.name}@${target.version}: ${err instanceof Error ? err.message : String(err)}\n`,
       );

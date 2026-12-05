@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
 import type { KernelHandle } from "unkernel/web";
 import { Button, cx, IconButton } from "../ui/primitives.tsx";
-import { CheckIcon, ChevronRightIcon, CloseIcon, DownloadIcon, fileExtensionBadge, PlayIcon, SaveIcon } from "./icons.tsx";
+import { CheckIcon, ChevronRightIcon, CloseIcon, DownloadIcon, fileExtensionBadge, PlayIcon, SaveIcon, StopIcon } from "./icons.tsx";
 
 const MonacoCanvas = lazy(() => import("./MonacoCanvas.tsx"));
 
@@ -33,7 +33,9 @@ interface MonacoEditorPaneProps {
   canBuild?: boolean;
   canFlash?: boolean;
   busyAction?: "build" | "flash" | null;
+  isStoppingBuild?: boolean;
   onBuild?: () => void;
+  onStopBuild?: () => void;
   onBuildAndFlash?: () => void;
   onDownloadFile?: (tab: EditorTab) => void;
 }
@@ -80,7 +82,9 @@ export function MonacoEditorPane({
   canBuild = false,
   canFlash = false,
   busyAction = null,
+  isStoppingBuild = false,
   onBuild,
+  onStopBuild,
   onBuildAndFlash,
   onDownloadFile,
 }: MonacoEditorPaneProps) {
@@ -155,15 +159,25 @@ export function MonacoEditorPane({
               <SaveIcon size={14} />
             </IconButton>
           )}
-          {onBuild && (
+          {busyAction === "build" && onStopBuild ? (
             <IconButton
-              label={busyAction === "build" ? "Building…" : "Verify (Ctrl/⌘+Shift+B)"}
-              disabled={!canBuild || busyAction !== null}
-              onClick={onBuild}
-              className={busyAction === "build" ? "animate-pulse" : undefined}
+              label={isStoppingBuild ? "Stopping build…" : "Stop build"}
+              disabled={isStoppingBuild}
+              onClick={onStopBuild}
+              className="text-err hover:text-err"
             >
-              <CheckIcon size={14} />
+              <StopIcon size={13} />
             </IconButton>
+          ) : (
+            onBuild && (
+              <IconButton
+                label="Verify (Ctrl/⌘+Shift+B)"
+                disabled={!canBuild || busyAction !== null}
+                onClick={onBuild}
+              >
+                <CheckIcon size={14} />
+              </IconButton>
+            )
           )}
           {onBuildAndFlash && (
             <IconButton

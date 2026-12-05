@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { KernelHandle } from "unkernel/web";
+import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
   compileArduinoLibraryIndex,
   ensurePlatformIOLibDeps,
@@ -303,5 +304,39 @@ describe("platformio-libdeps", () => {
     expect(res.unresolvedDeps).toEqual([]);
     expect(res.cachedLibDirs).toEqual(["/var/cache/embed-ide/arduino-libs/AccelStepper-1.64.0"]);
     expect(seenUrls.some((u) => u.includes("&type=library"))).toBe(false);
+  });
+
+  it("propagates abort during archive download without swallowing it as unresolved", async () => {
+    const controller = new AbortController();
+    const preloadedIndex = compileArduinoLibraryIndex([
+      {
+        name: "SlowLib",
+        version: "1.0.0",
+        url: "https://downloads.example/SlowLib.zip",
+      },
+    ]);
+
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+        controller.abort();
+      });
+    });
+
+    const vm = {
+      exec: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0, signal: null })),
+    } as unknown as KernelHandle;
+
+    await expect(
+      ensurePlatformIOLibDeps(vm, {
+        libDeps: ["SlowLib"],
+        boardFamily: "avr",
+        preloadedIndex,
+        fetchImpl: fetchMock,
+        signal: controller.signal,
+      }),
+    ).rejects.toSatisfy(isBuildAbortError);
   });
 });
