@@ -3,10 +3,15 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFi
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRp2040ZeroStarterFiles } from "../src/fs/rp2040-zero-starter.ts";
-import { RP2040_RUST_ASSET, RP2040_RUST_DIR, RP2040_RUST_TARGET, RP2040_RUST_VERSION } from "../src/toolchain/rp2040-rust.ts";
+import {
+  RP2040_RUST_ASSET,
+  RP2040_RUST_DIR,
+  RP2040_RUST_HOST,
+  RP2040_RUST_TARGET,
+  RP2040_RUST_VERSION,
+} from "../src/toolchain/rp2040-rust.ts";
 
-const HOST = "aarch64-unknown-linux-gnu";
-const CONVERTER_TARGET = "aarch64-unknown-linux-musl";
+const HOST_TOOLS_TARGET = "aarch64-unknown-linux-musl";
 const cache = path.resolve("tmp/rp2040-rust");
 mkdirSync(cache, { recursive: true });
 const work = mkdtempSync(path.join(tmpdir(), "embed-ide-rp2040-rust-"));
@@ -19,7 +24,7 @@ function run(cmd: string, args: string[], cwd?: string) {
 try {
   mkdirSync(stage);
   for (const [component, target] of [
-    ["rustc", HOST], ["cargo", HOST], ["rust-std", HOST], ["rust-std", RP2040_RUST_TARGET],
+    ["rustc", RP2040_RUST_HOST], ["cargo", RP2040_RUST_HOST], ["rust-std", RP2040_RUST_HOST], ["rust-std", RP2040_RUST_TARGET],
   ]) {
     const name = `${component}-${RP2040_RUST_VERSION}-${target}`;
     const archive = `${name}.tar.xz`;
@@ -35,12 +40,15 @@ try {
     rmSync(path.join(work, name), { recursive: true });
   }
 
-  run("rustup", ["toolchain", "install", RP2040_RUST_VERSION, "--profile", "minimal", "--target", CONVERTER_TARGET]);
-  execFileSync("cargo", [
-    `+${RP2040_RUST_VERSION}`, "install", "--locked", "--version", "2.2.0", "--target",
-    CONVERTER_TARGET, "--root", path.join(cache, "converter"), "elf2uf2-rs",
-  ], { stdio: "inherit", env: { ...process.env, CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: "rust-lld" } });
-  cpSync(path.join(cache, "converter/bin/elf2uf2-rs"), path.join(stage, "bin/elf2uf2-rs"));
+  run("rustup", ["toolchain", "install", RP2040_RUST_VERSION, "--profile", "minimal", "--target", HOST_TOOLS_TARGET]);
+  const hostTools = path.join(cache, "converter");
+  for (const [name, version] of [["elf2uf2-rs", "2.2.0"], ["flip-link", "0.1.12"]] as const) {
+    execFileSync("cargo", [
+      `+${RP2040_RUST_VERSION}`, "install", "--locked", "--version", version, "--target",
+      HOST_TOOLS_TARGET, "--root", hostTools, name,
+    ], { stdio: "inherit", env: { ...process.env, CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: "rust-lld" } });
+    cpSync(path.join(hostTools, "bin", name), path.join(stage, "bin", name));
+  }
 
   const project = path.join(work, "project");
   for (const [file, contents] of createRp2040ZeroStarterFiles()) {
