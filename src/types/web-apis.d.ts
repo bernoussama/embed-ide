@@ -12,6 +12,12 @@ export interface DirectoryPickerOptions {
   startIn?: "desktop" | "documents" | "downloads" | "music" | "pictures" | "videos" | FileSystemHandle;
 }
 
+export interface SaveFilePickerOptions {
+  id?: string;
+  suggestedName?: string;
+  types?: { description?: string; accept: Record<string, string[]> }[];
+}
+
 export interface FileSystemObserverRecord {
   readonly root: FileSystemDirectoryHandle;
   readonly changedHandle: FileSystemHandle | null;
@@ -53,6 +59,7 @@ declare global {
 
   interface Window {
     showOpenFilePicker?: () => Promise<FileSystemFileHandle[]>;
+    showSaveFilePicker?: (options?: SaveFilePickerOptions) => Promise<FileSystemFileHandle>;
     showDirectoryPicker?: (options?: DirectoryPickerOptions) => Promise<FileSystemDirectoryHandle>;
     FileSystemObserver?: FileSystemObserverConstructor;
   }

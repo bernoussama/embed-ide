@@ -32,7 +32,6 @@ interface MonacoEditorPaneProps {
   onCursorChange?: (pos: { line: number; column: number }) => void;
   canBuild?: boolean;
   canFlash?: boolean;
-  downloadUf2?: boolean;
   busyAction?: "build" | "flash" | null;
   onBuild?: () => void;
   onBuildAndFlash?: () => void;
@@ -80,7 +79,6 @@ export function MonacoEditorPane({
   onCursorChange,
   canBuild = false,
   canFlash = false,
-  downloadUf2 = false,
   busyAction = null,
   onBuild,
   onBuildAndFlash,
@@ -169,7 +167,7 @@ export function MonacoEditorPane({
           )}
           {onBuildAndFlash && (
             <IconButton
-              label={downloadUf2 ? "Build & Download UF2" : busyAction === "flash" ? "Flashing…" : "Compile and flash board"}
+              label={busyAction === "flash" ? "Flashing…" : "Compile and flash board"}
               disabled={!canFlash || busyAction !== null}
               onClick={onBuildAndFlash}
               className={cx("text-ok hover:text-ok", busyAction === "flash" && "animate-pulse")}

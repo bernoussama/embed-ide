@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KernelHandle, Pty } from "unkernel/web";
 import {
-  downloadFile,
   downloadTextFile,
   indexImportedFolderFiles,
   readImportedSingleFiles,
@@ -105,7 +104,7 @@ import {
   WarningIcon,
 } from "./icons.tsx";
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
-import { LibraryManagerDialog, NewProjectDialog } from "./ProjectDialogs.tsx";
+import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
 import { Button, cx, IconButton, Panel, StatusDot } from "../ui/primitives.tsx";
 
@@ -392,6 +391,7 @@ export function Workbench() {
   const [serialLogs, setSerialLogs] = useState("");
   const [shellLogs, setShellLogs] = useState("");
   const [busyAction, setBusyAction] = useState<"build" | "flash" | null>(null);
+  const [firmwareToSave, setFirmwareToSave] = useState<{ filename: string; blob: Blob } | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [projectDialog, setProjectDialog] = useState<"new" | "libraries" | null>(null);
   const [libraryQuery, setLibraryQuery] = useState("");
@@ -1699,7 +1699,7 @@ export function Workbench() {
   const executeBuild = useCallback(
     async (options?: {
       keepBusyOnSuccess?: boolean;
-      downloadUf2?: boolean;
+      saveUf2?: boolean;
     }): Promise<{ ok: boolean; snapshot: BuildSnapshot | null }> => {
       const vm = runtimeRef.current?.vm;
       if (!vm) return { ok: false, snapshot: null };
@@ -1734,9 +1734,11 @@ export function Workbench() {
             const firmware = await vm.exec("cat", [artifact.path], { encoding: "buffer", maxBuffer: 5 * 1024 * 1024 });
             if (firmware.exitCode !== 0 || firmware.stdout.length === 0) throw new Error("Could not read the built UF2 file.");
             appendBuildLog(`\n[embed-ide] Built ${artifact.filename} in ${(durationMs / 1000).toFixed(1)}s.\n`);
-            if (options?.downloadUf2) {
-              downloadFile(artifact.filename, new Blob([new Uint8Array(firmware.stdout)], { type: "application/octet-stream" }));
-              appendBuildLog("Hold BOOT while plugging in the board, then copy the UF2 to the RPI-RP2 drive.\n");
+            if (options?.saveUf2 && workspaceRef.current === workspace) {
+              setFirmwareToSave({
+                filename: artifact.filename,
+                blob: new Blob([new Uint8Array(firmware.stdout)], { type: "application/octet-stream" }),
+              });
             }
           } else {
             appendBuildLog(`\n[embed-ide] Build FAILED (exit ${exitCode}).\n`);
@@ -1871,7 +1873,7 @@ export function Workbench() {
     const vm = runtimeRef.current?.vm;
     if (!vm) return;
     if (cargoManifest) {
-      await executeBuild({ downloadUf2: true });
+      await executeBuild({ saveUf2: true });
       return;
     }
     if (buildBlockedReason) {
@@ -2307,7 +2309,6 @@ export function Workbench() {
               onCursorChange={setCursorPos}
               canBuild={isVmReady && !buildBlockedReason}
               canFlash={isVmReady && Boolean(cargoManifest || caps?.canFlashHardware) && !buildBlockedReason}
-              downloadUf2={cargoManifest !== null}
               busyAction={busyAction}
               onBuild={() => void handleBuild()}
               onBuildAndFlash={() => void handleBuildAndFlash()}
@@ -2673,6 +2674,14 @@ export function Workbench() {
             : isVmReady ? undefined : "Wait for the project to mount before installing libraries."}
           onAdd={handleAddLibrary}
           onClose={() => setProjectDialog(null)}
+        />
+      )}
+
+      {firmwareToSave && (
+        <SaveUf2Dialog
+          firmware={firmwareToSave}
+          onClose={() => setFirmwareToSave(null)}
+          onSaved={() => setStatusNotice(`Saved ${firmwareToSave.filename}.`)}
         />
       )}
 

@@ -215,19 +215,19 @@ export function HardwareInspectorPane({
               buildBlockedReason
                 ? buildBlockedReason
                 : cargoManifest
-                  ? "Build firmware and download the UF2 file"
+                  ? "Build firmware and choose where to save the UF2"
                   : !canFlash
                   ? `USB flashing unavailable: ${caps?.serialBlockedReason ?? caps?.usbBlockedReason ?? "unsupported browser"}`
                   : "Compile and flash connected board"
             }
           >
-            {cargoManifest ? "Build & Download UF2" : busyAction === "flash" ? "Flashing…" : "Build & Flash"}
+            {busyAction === "flash" ? "Flashing…" : "Build & Flash"}
           </Button>
         </div>
 
         {cargoManifest && (
           <p className="px-3 text-xs text-fg-muted">
-            Hold BOOT while plugging in the board, then copy the UF2 to the RPI-RP2 drive.
+            Hold BOOT while plugging in the board to open the RPI-RP2 drive.
           </p>
         )}
 
