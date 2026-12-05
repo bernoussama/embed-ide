@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { RP2040_RUST_ASSET } from "../src/toolchain/rp2040-rust.ts";
 
 const BUCKET_NAME = "embed-ide-images";
 const DEFAULT_IMAGES_BASE_URL = "https://embed-ide-images.bernoussama.com";
@@ -10,6 +11,11 @@ interface ImageAssetSpec {
   localPath: string;
   key: string;
 }
+
+const RUST_ASSET: ImageAssetSpec = {
+  localPath: path.resolve(`public${RP2040_RUST_ASSET}`),
+  key: RP2040_RUST_ASSET.slice(1),
+};
 
 const ASSETS: readonly ImageAssetSpec[] = [
   {
@@ -85,7 +91,7 @@ async function main() {
   }
 
   const pending: Array<{ spec: ImageAssetSpec; size: number }> = [];
-  for (const spec of ASSETS) {
+  for (const spec of args.includes("--rust-only") ? [RUST_ASSET] : ASSETS) {
     const st = await stat(spec.localPath);
     if (skipExisting && (await checkExistingRemoteSize(baseUrl, spec.key, st.size))) {
       console.log(`[deploy:images] Skipping ${spec.key} (already uploaded with size ${st.size})`);
@@ -95,7 +101,7 @@ async function main() {
   }
 
   if (pending.length === 0) {
-    console.log(`[deploy:images] All EROFS images already present on ${baseUrl}.`);
+    console.log(`[deploy:images] All selected assets already present on ${baseUrl}.`);
     return;
   }
 

@@ -11,6 +11,7 @@
     "test": "vitest run",
     "spike:compile": "tsx scripts/spike-compile.ts",
     "build:toolchain": "tsx scripts/build-toolchain-image.ts",
+    "build:toolchain:rust": "tsx scripts/build-rp2040-rust-toolchain.ts",
     "deploy": "vite build && cf deploy --prebuilt",
     "deploy:images": "tsx scripts/upload-r2-images.ts"
   },
