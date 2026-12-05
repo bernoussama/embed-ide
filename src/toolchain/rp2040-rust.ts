@@ -1,5 +1,6 @@
 import type { KernelHandle } from "unkernel/web";
 import { shellQuote } from "../lsp/paths.ts";
+import { prepareCargoDependencies } from "./cargo-dependencies.ts";
 
 export const RP2040_ZERO_BOARD = { fqbn: "rp2040-zero", name: "Waveshare RP2040-Zero" };
 export const RP2040_RUST_TARGET = "thumbv6m-none-eabi";
@@ -41,7 +42,9 @@ if [ ! -x "$dir/bin/cargo" ]; then
   exit 1
 fi
 mkdir -p ${shellQuote(CARGO_HOME)}
-cp "$dir/cargo-home/config.toml" ${shellQuote(CARGO_HOME)}/config.toml`]);
+if [ ! -f ${shellQuote(CARGO_HOME)}/config.toml ]; then
+  cp "$dir/cargo-home/config.toml" ${shellQuote(CARGO_HOME)}/config.toml
+fi`]);
   if (result.exitCode !== 0) {
     throw new Error(result.stderr.trim() || "Could not mount the RP2040 Rust toolchain.");
   }
@@ -60,18 +63,28 @@ export async function buildRp2040Rust(
   await ensureToolchain(vm);
 
   const cwd = `/workspace${manifest.slice(0, manifest.lastIndexOf("/"))}`;
+  const env = {
+    CARGO_HOME,
+    CARGO_TARGET_DIR: "/tmp/embed-ide-rp2040-target",
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: `${TOOLCHAIN_DIR}/bin/cc`,
+    RUSTC: `${TOOLCHAIN_DIR}/bin/rustc`,
+  };
+  await prepareCargoDependencies(vm, {
+    cargo: CARGO,
+    cargoHome: CARGO_HOME,
+    bundledVendor: `${TOOLCHAIN_DIR}/cargo-home/vendor`,
+    target: RP2040_RUST_TARGET,
+    cwd,
+    env,
+    onLog,
+  });
   const proc = await vm.spawn(CARGO, [
     "build", "--offline", "--release", "--target", RP2040_RUST_TARGET,
     "--jobs", String(cpus), "--message-format=json-render-diagnostics",
   ], {
     pty: false,
     cwd,
-    env: {
-      CARGO_HOME,
-      CARGO_TARGET_DIR: "/tmp/embed-ide-rp2040-target",
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: `${TOOLCHAIN_DIR}/bin/cc`,
-      RUSTC: `${TOOLCHAIN_DIR}/bin/rustc`,
-    },
+    env,
   });
 
   const decoder = new TextDecoder();
