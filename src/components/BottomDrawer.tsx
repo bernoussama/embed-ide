@@ -10,6 +10,8 @@ interface BottomDrawerProps {
   onSelectTab: (tab: BottomTab) => void;
   onClosePanel: () => void;
   buildLogs: string;
+  /** Shown when there are no build logs yet (e.g. the current VM boot step). */
+  buildPlaceholder: string;
   onClearBuildLogs: () => void;
   isBuilding?: boolean;
   isStoppingBuild?: boolean;
@@ -39,6 +41,7 @@ export function BottomDrawer({
   onSelectTab,
   onClosePanel,
   buildLogs,
+  buildPlaceholder,
   onClearBuildLogs,
   isBuilding = false,
   isStoppingBuild = false,
@@ -227,7 +230,7 @@ export function BottomDrawer({
       {activeTab === "build" && (
         <div className="flex min-h-0 flex-1 flex-col">
           <pre className={logClass}>
-            {buildLogs || "Click Verify to compile inside unkernel Linux."}
+            {buildLogs || buildPlaceholder}
             <div ref={buildEndRef} />
           </pre>
           {onFindLibrary && (
