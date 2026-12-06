@@ -1,3 +1,4 @@
+import { isLinuxDesktop, LINUX_BOARD_ACCESS_URL } from "./linux-access.ts";
 import {
   serialPortLabel,
   usbDeviceLabel,
@@ -606,8 +607,11 @@ export class DevicePortManager {
           errName === "NetworkError" ||
           /claim|busy|protected|access denied|unable to claim/i.test(msg)
         ) {
+          const linuxHint = isLinuxDesktop()
+            ? ` On Linux, the browser may also lack permission to open the board: ${LINUX_BOARD_ACCESS_URL}`
+            : "";
           throw new Error(
-            `Host OS already claimed this USB serial interface (${msg}). Use Web Serial instead, or detach the host driver to use Direct USB.`,
+            `Host OS already claimed this USB serial interface (${msg}). Use Web Serial instead, or detach the host driver to use Direct USB.${linuxHint}`,
           );
         }
         throw err;
