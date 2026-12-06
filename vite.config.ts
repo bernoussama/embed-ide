@@ -1,10 +1,13 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+
+const require = createRequire(import.meta.url);
 
 const ISOLATION_HEADERS: Record<string, string> = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -174,6 +177,7 @@ function embedIdeAssetsPlugin(): Plugin {
           "pwa/manifest.webmanifest",
           "pwa/icon-192.png",
           "pwa/icon-512.png",
+          "og.png",
         ]) {
           this.emitFile({
             type: "asset",
@@ -181,6 +185,20 @@ function embedIdeAssetsPlugin(): Plugin {
             source: readFileSync(path.join(publicDir, fileName)),
           });
         }
+        // Upstream unkernel notices (GPL-2.0 text, MIT text, third-party list), copied from node_modules so they match the shipped kernel.
+        const unkernelDir = path.dirname(require.resolve("unkernel/package.json"));
+        for (const fileName of ["LICENSE", "LICENSE-MIT", "THIRD-PARTY.md"]) {
+          this.emitFile({
+            type: "asset",
+            fileName: `licenses/unkernel/${fileName}`,
+            source: readFileSync(path.join(unkernelDir, fileName)),
+          });
+        }
+        this.emitFile({
+          type: "asset",
+          fileName: "THIRD-PARTY-NOTICES.md",
+          source: readFileSync(path.join(import.meta.dirname, "THIRD-PARTY-NOTICES.md")),
+        });
         this.emitFile({
           type: "asset",
           fileName: "_headers",
