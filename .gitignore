@@ -13,3 +13,5 @@ public/toolchains/
 .DS_Store
 *.img
 *.erofs
+.agents/skills/launch-video/
+.claude/skills/launch-video

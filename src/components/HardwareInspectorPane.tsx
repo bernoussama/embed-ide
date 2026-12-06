@@ -2,6 +2,7 @@ import {
   identifyUsbBridge,
   type ConnectedBoardInfo,
 } from "../hardware/device-port-manager.ts";
+import { isLinuxDesktop, LINUX_BOARD_ACCESS_URL } from "../hardware/linux-access.ts";
 import { formatMemoryMiB } from "../kernel/machine-settings.ts";
 import type { BrowserCapabilities, KernelRuntimeState } from "../kernel/runtime.ts";
 import {
@@ -366,6 +367,20 @@ export function HardwareInspectorPane({
               <div className="px-3 text-[11px] text-fg-dim">
                 Built-in VM drivers: ch341 · cp210x · ftdi_sio · pl2303
               </div>
+
+              {!boardInfo && canFlash && isLinuxDesktop() && (
+                <div className="px-3 text-xs text-fg-muted">
+                  On Linux, the browser needs a one-time permission to open USB boards.{" "}
+                  <a
+                    className="text-accent-fg hover:underline"
+                    href={LINUX_BOARD_ACCESS_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Set up board access
+                  </a>
+                </div>
+              )}
             </div>
           </Section>
 
