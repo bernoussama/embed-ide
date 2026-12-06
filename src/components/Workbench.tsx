@@ -107,7 +107,7 @@ import {
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
 import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
-import { Button, cx, IconButton, Panel, StatusDot } from "../ui/primitives.tsx";
+import { Button, cx, IconButton, Panel, ResizeSash, StatusDot } from "../ui/primitives.tsx";
 
 function flattenFiles(entries: readonly WorkspaceEntry[]): string[] {
   const out: string[] = [];
@@ -377,6 +377,9 @@ export function Workbench() {
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
   );
   const [showBottomPanel, setShowBottomPanel] = useState(true);
+  const [primarySidebarWidth, setPrimarySidebarWidth] = useState(264);
+  const [rightInspectorWidth, setRightInspectorWidth] = useState(320);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [bottomTab, setBottomTab] = useState<BottomTab>("build");
 
   const [buildLogs, setBuildLogs] = useState("");
@@ -2260,10 +2263,29 @@ export function Workbench() {
       )}
 
       {/* Body: floating panels on the chrome */}
-      <div className="flex min-h-0 flex-1 gap-1.5 px-1.5">
+      <div ref={bodyRef} className="flex min-h-0 flex-1 gap-1.5 px-1.5">
         {/* Primary sidebar */}
         {showPrimarySidebar && (
-          <Panel className="w-[264px] shrink-0">
+          <Panel style={{ width: `${primarySidebarWidth}px` }} className="relative shrink-0">
+            <ResizeSash
+              edge="right"
+              size={primarySidebarWidth}
+              min={200}
+              max={() =>
+                Math.max(
+                  200,
+                  Math.min(
+                    480,
+                    (bodyRef.current?.clientWidth ?? window.innerWidth) -
+                      (showRightInspector ? rightInspectorWidth : 0) -
+                      320 -
+                      24,
+                  ),
+                )
+              }
+              onResize={setPrimarySidebarWidth}
+              title="Drag to resize sidebar"
+            />
             <div className="flex h-[38px] shrink-0 items-center gap-1 px-2">
               <IconButton
                 label="Explorer"
@@ -2401,7 +2423,26 @@ export function Workbench() {
 
         {/* Right: hardware inspector */}
         {showRightInspector && (
-          <Panel className="w-[320px] shrink-0">
+          <Panel style={{ width: `${rightInspectorWidth}px` }} className="relative shrink-0">
+            <ResizeSash
+              edge="left"
+              size={rightInspectorWidth}
+              min={260}
+              max={() =>
+                Math.max(
+                  260,
+                  Math.min(
+                    520,
+                    (bodyRef.current?.clientWidth ?? window.innerWidth) -
+                      (showPrimarySidebar ? primarySidebarWidth : 0) -
+                      320 -
+                      24,
+                  ),
+                )
+              }
+              onResize={setRightInspectorWidth}
+              title="Drag to resize hardware panel"
+            />
             <HardwareInspectorPane
               onClose={() => setShowRightInspector(false)}
               sketchDir={sketchDir}

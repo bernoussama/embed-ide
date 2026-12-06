@@ -2,7 +2,7 @@
  * Shared UI primitives for the embed-ide design system.
  * Build new UI from these plus the tokens in src/styles.css; see docs/design-system.md.
  */
-import { useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
 import { ChevronDownIcon, ChevronRightIcon } from "../components/icons.tsx";
 
 /** Joins class names, skipping falsy values. */
@@ -24,6 +24,62 @@ export function Panel({ className, children, ...rest }: HTMLAttributes<HTMLEleme
     >
       {children}
     </section>
+  );
+}
+
+const SASH_EDGE = {
+  top: "inset-x-0 top-0 h-1 cursor-ns-resize",
+  left: "inset-y-0 left-0 w-1 cursor-ew-resize",
+  right: "inset-y-0 right-0 w-1 cursor-ew-resize",
+} as const;
+
+/**
+ * 4px drag handle overlaying one edge of a `relative` Panel. Dragging the edge
+ * outward grows the panel; reports the new size, clamped to [min, max].
+ */
+export function ResizeSash({
+  edge,
+  size,
+  min,
+  max,
+  onResize,
+  title,
+}: {
+  edge: keyof typeof SASH_EDGE;
+  size: number;
+  min: number;
+  max: number | (() => number);
+  onResize: (size: number) => void;
+  title: string;
+}) {
+  const cleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => cleanupRef.current?.(), []);
+
+  const startResize = (e: ReactMouseEvent) => {
+    e.preventDefault();
+    cleanupRef.current?.();
+    const start = edge === "top" ? e.clientY : e.clientX;
+    const upper = typeof max === "function" ? max() : max;
+    const onMove = (moveEvt: MouseEvent) => {
+      const pos = edge === "top" ? moveEvt.clientY : moveEvt.clientX;
+      const delta = edge === "right" ? pos - start : start - pos;
+      onResize(Math.min(upper, Math.max(min, size + delta)));
+    };
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", cleanup);
+      cleanupRef.current = null;
+    };
+    cleanupRef.current = cleanup;
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", cleanup);
+  };
+  return (
+    <div
+      onMouseDown={startResize}
+      className={cx("absolute z-10 transition-colors hover:bg-accent", SASH_EDGE[edge])}
+      title={title}
+    />
   );
 }
 
