@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CompilerProblem } from "../toolchain/arduino-cli.ts";
 import { CloseIcon, ErrorCircleIcon, MaximizeIcon, StopIcon, TrashIcon, WarningIcon } from "./icons.tsx";
-import { Badge, Button, IconButton, Panel, Select, StatusDot, TextInput, cx } from "../ui/primitives.tsx";
+import { Badge, Button, IconButton, Panel, ResizeSash, Select, StatusDot, TextInput, cx } from "../ui/primitives.tsx";
 
 export type BottomTab = "build" | "serial" | "shell" | "problems";
 
@@ -80,24 +80,6 @@ export function BottomDrawer({
     if (activeTab === "shell") shellEndRef.current?.scrollIntoView({ block: "end" });
   }, [shellLogs, activeTab]);
 
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startHeight = maximized ? 420 : height;
-    setMaximized(false);
-
-    const onMove = (moveEvt: MouseEvent) => {
-      const next = Math.min(520, Math.max(120, startHeight + (startY - moveEvt.clientY)));
-      setHeight(next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
-
   const submitSerial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!serialInput) return;
@@ -131,10 +113,15 @@ export function BottomDrawer({
 
   return (
     <Panel style={{ height: `${effectiveHeight}px` }} className="relative shrink-0">
-      {/* Top 4px drag resize sash, overlays the top edge */}
-      <div
-        onMouseDown={startResize}
-        className="absolute inset-x-0 top-0 z-10 h-1 cursor-ns-resize transition-colors hover:bg-accent"
+      <ResizeSash
+        edge="top"
+        size={effectiveHeight}
+        min={120}
+        max={520}
+        onResize={(next) => {
+          setMaximized(false);
+          setHeight(next);
+        }}
         title="Drag to resize bottom panel"
       />
 
