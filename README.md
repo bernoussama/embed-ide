@@ -32,16 +32,19 @@ On Linux, serial ports (`/dev/ttyACM*`, `/dev/ttyUSB*`) and raw USB devices are 
 
 ```sh
 sudo tee /etc/udev/rules.d/70-embed-ide.rules >/dev/null <<'EOF'
-# Boards and USB-serial chips embed-ide connects to. uaccess grants the active desktop user access.
-SUBSYSTEMS=="usb", ATTRS{idVendor}=="2341", TAG+="uaccess"  # Arduino SA
-SUBSYSTEMS=="usb", ATTRS{idVendor}=="2a03", TAG+="uaccess"  # Arduino.org
-SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", TAG+="uaccess"  # WCH CH340 / CH341 / CH9102 / CH343
-SUBSYSTEMS=="usb", ATTRS{idVendor}=="10c4", TAG+="uaccess"  # Silicon Labs CP210x
-SUBSYSTEMS=="usb", ATTRS{idVendor}=="0403", TAG+="uaccess"  # FTDI
-SUBSYSTEMS=="usb", ATTRS{idVendor}=="067b", TAG+="uaccess"  # Prolific PL2303
-SUBSYSTEMS=="usb", ATTRS{idVendor}=="303a", TAG+="uaccess"  # Espressif
+# Boards and USB-serial chips embed-ide connects to:
+# 2341 Arduino SA, 2a03 Arduino.org, 1a86 WCH CH340/CH341/CH9102/CH343,
+# 10c4 Silicon Labs CP210x, 0403 FTDI, 067b Prolific PL2303, 303a Espressif.
+# TAG+="uaccess" grants the active desktop user access to serial ports and raw USB devices.
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2341", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2a03", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1a86", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="10c4", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0403", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="067b", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="303a", TAG+="uaccess"
 EOF
-sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=tty --subsystem-match=usb
 ```
 
 Unplug and replug the board afterwards. Alternatively, add yourself to the group that owns serial ports (`uucp` on Arch, `dialout` on Debian and Ubuntu) and log in again; that covers **Web Serial** only, not **Direct USB**.
