@@ -2055,6 +2055,15 @@ export function Workbench() {
 
   const isVmReady = runtimeState.status === "ready" && mountedWorkspace === workspace;
   const isBusy = busyAction !== null || projectDialog !== null;
+  // Shown in Build Output before the first build: why Verify is unavailable, or how to start.
+  const buildPlaceholder =
+    runtimeState.status === "error"
+      ? `${runtimeState.stageLabel}: ${runtimeState.errorMessage ?? "unknown error"}`
+      : runtimeState.status !== "ready"
+        ? runtimeState.stageLabel
+        : !isVmReady
+          ? "Mounting project..."
+          : (buildBlockedReason ?? "Click Verify to compile inside unkernel Linux.");
 
   // Global VS Code keyboard shortcuts.
   useEffect(() => {
@@ -2390,6 +2399,7 @@ export function Workbench() {
               onSelectTab={setBottomTab}
               onClosePanel={() => setShowBottomPanel(false)}
               buildLogs={buildLogs}
+              buildPlaceholder={buildPlaceholder}
               onClearBuildLogs={() => {
                 setBuildLogs("");
                 setLastBuildLog("");
