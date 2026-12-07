@@ -1,5 +1,5 @@
 import { MemoryFs } from "unkernel/web";
-import { STARTER_BLINK_AVR, STARTER_BLINK_ESP32, STARTER_README } from "./starter-files.ts";
+import { STARTER_BLINK_AVR, STARTER_BLINK_ESP32, STARTER_README, STARTER_SIM_DEMO, STARTER_SIM_DEMO_DIAGRAM } from "./starter-files.ts";
 import { normalizeWorkspacePath, type WorkspaceBackend, type WorkspaceEntry } from "./workspace.ts";
 
 export { STARTER_BLINK_AVR, STARTER_BLINK_ESP32, STARTER_README };
@@ -36,6 +36,10 @@ export class MemoryWorkspaceBackend implements WorkspaceBackend {
             },
             "blink-esp32": {
               "blink-esp32.ino": STARTER_BLINK_ESP32,
+            },
+            "simulator-demo": {
+              "simulator-demo.ino": STARTER_SIM_DEMO,
+              "diagram.json": STARTER_SIM_DEMO_DIAGRAM,
             },
           });
   }

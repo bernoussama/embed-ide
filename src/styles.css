@@ -158,3 +158,31 @@ body {
   outline-offset: 2px;
 }
 
+
+/* React Flow (simulator canvas) mapped to the design tokens. */
+.react-flow {
+  --xy-background-color: var(--color-card);
+  --xy-background-pattern-color: var(--color-border-strong);
+  --xy-controls-button-background-color: var(--color-input);
+  --xy-controls-button-background-color-hover: var(--color-hover);
+  --xy-controls-button-color: var(--color-fg);
+  --xy-controls-button-border-color: var(--color-border-strong);
+  --xy-controls-box-shadow: var(--shadow-popover);
+  --xy-attribution-background-color: transparent;
+  --xy-edge-stroke: var(--color-fg-muted);
+}
+
+.react-flow__attribution {
+  color: var(--color-fg-dim);
+  font-size: var(--text-label);
+}
+
+.react-flow__attribution a {
+  color: inherit;
+}
+
+/* Wires are display only: they must never swallow presses meant for a part. */
+.react-flow__edge,
+.react-flow__edge * {
+  pointer-events: none !important;
+}
