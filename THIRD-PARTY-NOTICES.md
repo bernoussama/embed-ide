@@ -26,4 +26,4 @@ A per-package license inventory for these images has not been compiled. Source f
 
 ## npm dependencies
 
-React, TanStack Router, Monaco Editor and others are bundled into `/assets`. Their licenses are in each package's `LICENSE` in `node_modules` (React, TanStack Router, Monaco: MIT).
+React, TanStack Router, Monaco Editor and others are bundled into `/assets`. Their licenses are in each package's `LICENSE` in `node_modules` (React, TanStack Router, Monaco: MIT). The firmware simulator uses avr8js and @wokwi/elements (both MIT, Wokwi) and React Flow (`@xyflow/react`, MIT).

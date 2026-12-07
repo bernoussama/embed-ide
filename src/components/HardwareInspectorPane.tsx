@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   identifyUsbBridge,
   type ConnectedBoardInfo,
@@ -42,6 +43,8 @@ export interface HardwareInspectorPlatformIOProps {
 }
 
 interface HardwareInspectorPaneProps {
+  /** Replaces the "Hardware" header title, e.g. with the right sidebar tabs. */
+  headerTitle?: ReactNode;
   onClose: () => void;
   sketchDir: string;
   cargoManifest?: string | null;
@@ -86,6 +89,7 @@ function formatUsbIds(info: ConnectedBoardInfo["usbInfo"]): string | null {
 }
 
 export function HardwareInspectorPane({
+  headerTitle,
   onClose,
   sketchDir,
   cargoManifest,
@@ -148,7 +152,7 @@ export function HardwareInspectorPane({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ViewHeader
-        title="Hardware"
+        title={headerTitle ?? "Hardware"}
         actions={
           <>
             {onOpenSettings && (

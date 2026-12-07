@@ -156,6 +156,38 @@ export function ViewHeader({ title, actions }: { title: ReactNode; actions?: Rea
   );
 }
 
+/** Tab strip for a ViewHeader title slot. */
+export function HeaderTabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+}: {
+  tabs: ReadonlyArray<readonly [id: T, label: string]>;
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div role="tablist" className="flex h-full items-center gap-1">
+      {tabs.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={value === id}
+          onClick={() => onChange(id)}
+          className={cx(
+            "relative flex h-full items-center px-2 text-label font-semibold tracking-wider uppercase transition-colors",
+            value === id ? "text-fg-bright" : "text-fg-muted hover:text-fg",
+          )}
+        >
+          {label}
+          {value === id && <span className="absolute inset-x-2 bottom-1 h-px bg-fg-bright" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * Collapsible section inside a sidebar view, like Explorer's OUTLINE / TIMELINE.
  * `meta` sits on the right of the header; `actions` show on hover.

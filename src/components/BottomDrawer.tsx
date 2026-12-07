@@ -17,6 +17,10 @@ interface BottomDrawerProps {
   isStoppingBuild?: boolean;
   onStopBuild?: () => void;
   onFindLibrary?: () => void;
+  /** Offered after a successful AVR build. */
+  onRunInSimulator?: () => void;
+  /** Where Serial Monitor traffic goes: a connected board, or the in-browser AVR simulator. */
+  serialSource: "board" | "simulator";
   serialLogs: string;
   serialMonitorActive: boolean;
   serialBaudRate: number;
@@ -47,6 +51,8 @@ export function BottomDrawer({
   isStoppingBuild = false,
   onStopBuild,
   onFindLibrary,
+  onRunInSimulator,
+  serialSource,
   serialLogs,
   serialMonitorActive,
   serialBaudRate,
@@ -175,7 +181,17 @@ export function BottomDrawer({
             </Button>
           )}
 
-          {activeTab === "serial" && (
+          {activeTab === "serial" && serialSource === "simulator" && (
+            <span
+              className="flex h-5 items-center gap-1.5 rounded-full bg-accent/20 px-2 font-mono text-xs text-accent-fg"
+              title="Serial output comes from the in-browser simulator, not a connected board"
+            >
+              <StatusDot tone="ok" />
+              Simulator · UART0
+            </span>
+          )}
+
+          {activeTab === "serial" && serialSource === "board" && (
             <>
               {boardConnected && (
                 <span
@@ -233,9 +249,12 @@ export function BottomDrawer({
             {buildLogs || buildPlaceholder}
             <div ref={buildEndRef} />
           </pre>
-          {onFindLibrary && (
-            <div className="flex shrink-0 justify-end border-t border-border px-2 py-1">
-              <Button variant="ghost" className="h-6" onClick={onFindLibrary}>Find library</Button>
+          {(onFindLibrary || onRunInSimulator) && (
+            <div className="flex shrink-0 justify-end gap-1 border-t border-border px-2 py-1">
+              {onRunInSimulator && (
+                <Button variant="ghost" className="h-6" onClick={onRunInSimulator}>Run in Simulator</Button>
+              )}
+              {onFindLibrary && <Button variant="ghost" className="h-6" onClick={onFindLibrary}>Find library</Button>}
             </div>
           )}
         </div>
@@ -245,7 +264,9 @@ export function BottomDrawer({
         <div className="flex min-h-0 flex-1 flex-col">
           <pre className={logClass}>
             {serialLogs ||
-              (boardConnected
+              (serialSource === "simulator"
+                ? "Simulator running. Serial output from the sketch appears here."
+                : boardConnected
                 ? `Board attached on ${boardPortPath ?? "/dev/ttyACM0"}. Click Start Monitor to stream serial output.`
                 : "Connect an Arduino or ESP32 board over Web Serial or Direct USB to use the Serial Monitor.")}
             <div ref={serialEndRef} />
@@ -253,13 +274,19 @@ export function BottomDrawer({
           <form onSubmit={(e) => void submitSerial(e)} className={inputBarClass}>
             <TextInput
               type="text"
-              disabled={!boardConnected}
+              disabled={!boardConnected && serialSource === "board"}
               value={serialInput}
               onChange={(e) => setSerialInput(e.target.value)}
-              placeholder={`Send line to ${boardPortPath ?? "/dev/ttyACM0"}...`}
+              placeholder={
+                serialSource === "simulator" ? "Send line to simulator..." : `Send line to ${boardPortPath ?? "/dev/ttyACM0"}...`
+              }
               className="h-6 flex-1 font-mono text-xs disabled:opacity-40"
             />
-            <Button type="submit" disabled={!boardConnected || !serialInput} className="h-6">
+            <Button
+              type="submit"
+              disabled={(!boardConnected && serialSource === "board") || !serialInput}
+              className="h-6"
+            >
               Send
             </Button>
           </form>

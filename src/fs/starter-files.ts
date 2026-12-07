@@ -39,12 +39,190 @@ void loop() {
 }
 `;
 
+/** Uses every simulator part; pairs with STARTER_SIM_DEMO_DIAGRAM. */
+export const STARTER_SIM_DEMO = `/*
+  Simulator demo: one of every part in the simulator, wired to an Arduino Uno.
+  Open the Simulator tab (right sidebar) and press Run, then:
+
+    - turn the knob (A1)                     -> dims the yellow LED (D5, PWM)
+    - press the button (D2)                  -> RGB LED goes to the next color
+    - slide the switch (D4) to the right     -> sound on: beeps on button presses
+    - drag the light slider under the board  -> green LED (D13) turns on when it's dark
+    - type r, g, b, w or x in Serial Monitor -> RGB LED red, green, blue, white, off
+
+  A status line is printed every half second.
+*/
+
+const int BUTTON_PIN = 2;     // pushbutton to GND
+const int SWITCH_PIN = 4;     // slide switch to GND
+const int KNOB_LED_PIN = 5;   // LED dimmed by the knob (PWM pin)
+const int RGB_BLUE_PIN = 6;   // RGB LED, common cathode (PWM pins)
+const int RGB_GREEN_PIN = 9;
+const int RGB_RED_PIN = 10;
+const int BUZZER_PIN = 12;    // passive buzzer
+const int NIGHT_LED_PIN = 13; // LED that lights up in the dark (also the Uno's built-in LED)
+const int LIGHT_PIN = A0;     // light sensor module, AO
+const int KNOB_PIN = A1;      // potentiometer
+
+const float DARK_LUX = 50;    // below this it counts as dark
+
+struct Color {
+  const char *name;
+  byte red, green, blue;
+};
+
+const Color COLORS[] = {
+  {"red", 255, 0, 0},
+  {"green", 0, 255, 0},
+  {"blue", 0, 0, 255},
+  {"purple", 120, 0, 255},
+  {"white", 255, 255, 255},
+  {"off", 0, 0, 0},
+};
+const int COLOR_COUNT = sizeof(COLORS) / sizeof(COLORS[0]);
+
+int colorIndex = 0;
+bool wasPressed = false;
+bool wasDark = false;
+unsigned long lastPressMs = 0;
+unsigned long lastStatusMs = 0;
+
+void showColor(int index) {
+  colorIndex = index;
+  analogWrite(RGB_RED_PIN, COLORS[index].red);
+  analogWrite(RGB_GREEN_PIN, COLORS[index].green);
+  analogWrite(RGB_BLUE_PIN, COLORS[index].blue);
+}
+
+// The switch connects the pin to GND when slid left; INPUT_PULLUP reads HIGH when slid right.
+bool soundOn() {
+  return digitalRead(SWITCH_PIN) == HIGH;
+}
+
+void beep(int hz, int ms) {
+  if (soundOn()) tone(BUZZER_PIN, hz, ms);
+}
+
+// Converts the light sensor reading to lux (formula for the Wokwi photoresistor module).
+float readLux() {
+  const float GAMMA = 0.7;
+  const float RL10 = 50;
+  float volts = analogRead(LIGHT_PIN) / 1024.0 * 5;
+  float resistance = 2000 * volts / (1 - volts / 5);
+  return pow(RL10 * 1e3 * pow(10, GAMMA) / resistance, 1 / GAMMA);
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  pinMode(SWITCH_PIN, INPUT_PULLUP);
+  pinMode(KNOB_LED_PIN, OUTPUT);
+  pinMode(RGB_RED_PIN, OUTPUT);
+  pinMode(RGB_GREEN_PIN, OUTPUT);
+  pinMode(RGB_BLUE_PIN, OUTPUT);
+  pinMode(NIGHT_LED_PIN, OUTPUT);
+  showColor(0);
+  Serial.println("Simulator demo ready. Send r, g, b, w or x to set the RGB LED.");
+}
+
+void loop() {
+  // 1. Knob -> LED brightness. analogRead gives 0-1023, analogWrite takes 0-255.
+  int knob = analogRead(KNOB_PIN);
+  int brightness = map(knob, 0, 1023, 0, 255);
+  analogWrite(KNOB_LED_PIN, brightness);
+
+  // 2. Button -> next color. Pressed reads LOW; ignore bounces within 50 ms.
+  bool pressed = digitalRead(BUTTON_PIN) == LOW;
+  if (pressed && !wasPressed && millis() - lastPressMs > 50) {
+    lastPressMs = millis();
+    showColor((colorIndex + 1) % COLOR_COUNT);
+    beep(880, 80);
+  }
+  wasPressed = pressed;
+
+  // 3. Light sensor -> night light, with a low beep when it gets dark.
+  float lux = readLux();
+  bool dark = lux < DARK_LUX;
+  digitalWrite(NIGHT_LED_PIN, dark ? HIGH : LOW);
+  if (dark && !wasDark) beep(440, 200);
+  wasDark = dark;
+
+  // 4. Serial commands: one letter picks a color.
+  if (Serial.available() > 0) {
+    char command = Serial.read();
+    const char *letters = "rgbwx";
+    const int colorFor[] = {0, 1, 2, 4, 5};
+    for (int i = 0; i < 5; i++) {
+      if (command == letters[i]) showColor(colorFor[i]);
+    }
+  }
+
+  // 5. Status line every 500 ms.
+  if (millis() - lastStatusMs >= 500) {
+    lastStatusMs = millis();
+    Serial.print("knob=");
+    Serial.print(knob);
+    Serial.print(" led=");
+    Serial.print(brightness);
+    Serial.print(" lux=");
+    Serial.print(lux, 0);
+    Serial.print(dark ? " (dark)" : "");
+    Serial.print(" color=");
+    Serial.print(COLORS[colorIndex].name);
+    Serial.print(" sound=");
+    Serial.println(soundOn() ? "on" : "off");
+  }
+}
+`;
+
+/** Wokwi diagram.json for STARTER_SIM_DEMO: an Uno with one of each simulator part. */
+export const STARTER_SIM_DEMO_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-led","id":"night","top":-105,"left":-55,"attrs":{"color":"green","label":"D13"}},
+    {"type":"wokwi-buzzer","id":"bz1","top":-135,"left":5,"attrs":{}},
+    {"type":"wokwi-rgb-led","id":"rgb1","top":-130,"left":95,"attrs":{}},
+    {"type":"wokwi-led","id":"knobled","top":-105,"left":165,"attrs":{"color":"yellow","label":"D5"}},
+    {"type":"wokwi-slide-switch","id":"sw1","top":-90,"left":225,"attrs":{}},
+    {"type":"wokwi-pushbutton","id":"btn1","top":-95,"left":285,"attrs":{"color":"blue","label":"D2"}},
+    {"type":"wokwi-photoresistor-sensor","id":"ldr1","top":250,"left":-10,"attrs":{"lux":"500"}},
+    {"type":"wokwi-potentiometer","id":"pot1","top":245,"left":240,"attrs":{"value":"512"}}
+  ],
+  "connections": [
+    ["night:A","uno:13","green",[]],
+    ["night:C","uno:GND.1","black",[]],
+    ["bz1:2","uno:12","gold",[]],
+    ["bz1:1","uno:GND.1","black",[]],
+    ["rgb1:R","uno:10","red",[]],
+    ["rgb1:G","uno:9","green",[]],
+    ["rgb1:B","uno:6","blue",[]],
+    ["rgb1:COM","uno:GND.1","black",[]],
+    ["knobled:A","uno:5","green",[]],
+    ["knobled:C","uno:GND.1","black",[]],
+    ["sw1:2","uno:4","violet",[]],
+    ["sw1:1","uno:GND.1","black",[]],
+    ["btn1:1.l","uno:2","orange",[]],
+    ["btn1:2.l","uno:GND.1","black",[]],
+    ["ldr1:AO","uno:A0","orange",[]],
+    ["ldr1:VCC","uno:5V","red",[]],
+    ["ldr1:GND","uno:GND.2","black",[]],
+    ["pot1:SIG","uno:A1","blue",[]],
+    ["pot1:VCC","uno:5V","red",[]],
+    ["pot1:GND","uno:GND.3","black",[]]
+  ]
+}
+`;
+
 export const STARTER_README = `# embed-ide Starter Workspace
 
 Built-in sketches ready to compile and flash over Web Serial:
 
 - \`blink-avr/blink-avr.ino\` — Arduino Uno / Nano (\`arduino:avr:uno\`)
 - \`blink-esp32/blink-esp32.ino\` — ESP32 Dev Module / S3 / C3 (\`esp32:esp32:esp32\`)
+- \`simulator-demo/simulator-demo.ino\` — Arduino Uno with LEDs, an RGB LED, a button, a switch, a knob, a light sensor and a buzzer. Open it and press **Run** in the Simulator tab; no board needed.
 
 Click **Open Folder** in the top bar anytime to mount a local project directory from your machine.
 `;
@@ -57,8 +235,10 @@ export class PreviewStarterWorkspace implements EditableWorkspace {
     ["/README.md", STARTER_README],
     ["/blink-avr/blink-avr.ino", STARTER_BLINK_AVR],
     ["/blink-esp32/blink-esp32.ino", STARTER_BLINK_ESP32],
+    ["/simulator-demo/simulator-demo.ino", STARTER_SIM_DEMO],
+    ["/simulator-demo/diagram.json", STARTER_SIM_DEMO_DIAGRAM],
   ]);
-  readonly #dirs = new Set<string>(["/", "/blink-avr", "/blink-esp32"]);
+  readonly #dirs = new Set<string>(["/", "/blink-avr", "/blink-esp32", "/simulator-demo"]);
 
   async listTree(): Promise<WorkspaceEntry[]> {
     const walk = (dirPath: string): WorkspaceEntry[] => {

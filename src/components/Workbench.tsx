@@ -84,6 +84,9 @@ import { upsertPlatformIOLibrary } from "../toolchain/platformio-library-config.
 import { buildRp2040Rust, findCargoManifest, RP2040_ZERO_BOARD } from "../toolchain/rp2040-rust.ts";
 import { detectLanguageLabel } from "../editor/languages.ts";
 import { shellQuote } from "../lsp/paths.ts";
+import { readBuiltHex } from "../simulator/build-hex.ts";
+import { useSimulator } from "../simulator/use-simulator.ts";
+import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
@@ -105,9 +108,10 @@ import {
   WarningIcon,
 } from "./icons.tsx";
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
+import { SimulatorPane } from "./SimulatorPane.tsx";
 import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
-import { Button, cx, IconButton, Panel, ResizeSash, StatusDot } from "../ui/primitives.tsx";
+import { Button, cx, HeaderTabs, IconButton, Panel, ResizeSash, StatusDot } from "../ui/primitives.tsx";
 
 function flattenFiles(entries: readonly WorkspaceEntry[]): string[] {
   const out: string[] = [];
@@ -379,6 +383,7 @@ export function Workbench() {
   const [showBottomPanel, setShowBottomPanel] = useState(true);
   const [primarySidebarWidth, setPrimarySidebarWidth] = useState(264);
   const [rightInspectorWidth, setRightInspectorWidth] = useState(320);
+  const [rightTab, setRightTab] = useState<"hardware" | "simulator">("hardware");
   const bodyRef = useRef<HTMLDivElement>(null);
   const [bottomTab, setBottomTab] = useState<BottomTab>("build");
 
@@ -504,6 +509,31 @@ export function Workbench() {
     !(workspace instanceof RestoringWorkspacePlaceholder) &&
     resolvedBoardKey !== boardResolutionTargetKey;
   const allFilePaths = useMemo(() => flattenFiles(tree), [tree]);
+  /** Build directory of the last successful AVR build, which the simulator can load. */
+  const [simulatableBuild, setSimulatableBuild] = useState<{ buildPath: string; id: number } | null>(null);
+  const simulator = useSimulator(
+    (text) => setSerialLogs((prev) => `${prev}${text}`),
+    (name) => {
+      setSerialLogs((prev) => `${prev}${prev && !prev.endsWith("\n") ? "\n" : ""}--- Simulator: ${name} ---\n`);
+      setShowBottomPanel(true);
+      setBottomTab("serial");
+    },
+  );
+  const rightTabs = (
+    <HeaderTabs
+      tabs={[["hardware", "Hardware"], ["simulator", "Simulator"]] as const}
+      value={rightTab}
+      onChange={setRightTab}
+    />
+  );
+  const simulatorDiagram = useWorkspaceDiagram(
+    workspace,
+    allFilePaths,
+    sketchDir,
+    simulator.loaded || (showRightInspector && rightTab === "simulator"),
+    simulatableBuild?.id,
+    (path) => void refreshTreeAndOpenTabs(workspace, [path]),
+  );
   const cargoManifest = pioProject ? null : findCargoManifest(activePath, allFilePaths);
   const buildBlockedReason = useMemo(() => {
     if (cargoManifest) return null;
@@ -1720,7 +1750,7 @@ export function Workbench() {
     async (options?: {
       keepBusyOnSuccess?: boolean;
       saveUf2?: boolean;
-    }): Promise<{ ok: boolean; snapshot: BuildSnapshot | null }> => {
+    }): Promise<{ ok: boolean; snapshot: BuildSnapshot | null; simulatableBuildPath?: string }> => {
       const vm = runtimeRef.current?.vm;
       if (!vm) return { ok: false, snapshot: null };
 
@@ -1862,6 +1892,10 @@ export function Workbench() {
         }
 
         ok = outcome.exitCode === 0;
+        const simulatableBuildPath = ok && snapshot.fqbn.includes(":avr:") ? outcome.buildPath : undefined;
+        if (simulatableBuildPath) {
+          setSimulatableBuild((prev) => ({ buildPath: simulatableBuildPath, id: (prev?.id ?? 0) + 1 }));
+        }
         setLastBuildSummary({
           ok,
           durationMs: outcome.durationMs,
@@ -1869,7 +1903,7 @@ export function Workbench() {
         appendBuildLog(
           `\n[embed-ide] Build ${ok ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
         );
-        return { ok, snapshot };
+        return { ok, snapshot, simulatableBuildPath };
       } catch (error) {
         if (isBuildAbortError(error) || signal.aborted) {
           ok = false;
@@ -1911,6 +1945,34 @@ export function Workbench() {
     const result = await executeBuild();
     return result.ok;
   }, [appendBuildLog, buildBlockedReason, executeBuild]);
+
+  /** Runs the last AVR build in the simulator, building first when there is none. */
+  const handleRunInSimulator = useCallback(async () => {
+    const vm = runtimeRef.current?.vm;
+    if (!vm) return;
+    setShowRightInspector(true);
+    setRightTab("simulator");
+    let buildPath = simulatableBuild?.buildPath;
+    if (!buildPath) {
+      if (buildBlockedReason) {
+        await handleBuild(); // logs why the build is blocked
+        return;
+      }
+      const result = await executeBuild();
+      if (!result.ok) return;
+      buildPath = result.simulatableBuildPath;
+      if (!buildPath) {
+        setStatusNotice("The simulator runs AVR boards only (Arduino Uno, Nano).");
+        return;
+      }
+    }
+    try {
+      const hex = await readBuiltHex(vm, buildPath);
+      simulator.runHex(hex.text, hex.name);
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : String(error));
+    }
+  }, [simulatableBuild, simulator.runHex, buildBlockedReason, handleBuild, executeBuild]);
 
   const handleBuildAndFlash = async () => {
     const vm = runtimeRef.current?.vm;
@@ -2415,9 +2477,12 @@ export function Workbench() {
               boardPortPath={boardInfo?.portPath ?? null}
               onChangeBaudRate={(b) => void handleChangeBaudRate(b)}
               onToggleMonitor={() => void handleToggleMonitor()}
-              onSendSerial={(text) =>
-                ensurePortManager().then((pm) => pm.sendMonitorInput(text))
-              }
+              serialSource={simulator.loaded ? "simulator" : "board"}
+              onRunInSimulator={simulatableBuild && isVmReady && !isBusy ? () => void handleRunInSimulator() : undefined}
+              onSendSerial={async (text) => {
+                if (simulator.loaded) simulator.sendSerial(text);
+                else await ensurePortManager().then((pm) => pm.sendMonitorInput(text));
+              }}
               onClearSerialLogs={() => setSerialLogs("")}
               shellLogs={shellLogs}
               shellReady={shellPtyRef.current !== null && isVmReady}
@@ -2451,9 +2516,11 @@ export function Workbench() {
                 )
               }
               onResize={setRightInspectorWidth}
-              title="Drag to resize hardware panel"
+              title="Drag to resize right sidebar"
             />
+            <div className={cx("h-full min-h-0 flex-col", rightTab === "hardware" ? "flex" : "hidden")}>
             <HardwareInspectorPane
+              headerTitle={rightTabs}
               onClose={() => setShowRightInspector(false)}
               sketchDir={sketchDir}
               cargoManifest={cargoManifest}
@@ -2498,6 +2565,25 @@ export function Workbench() {
               }
               buildBlockedReason={buildBlockedReason}
             />
+            </div>
+            {/* Stays mounted while the Hardware tab shows so the stage keeps its state. */}
+            {(rightTab === "simulator" || simulator.loaded) && (
+              <div className={cx("h-full min-h-0 flex-col", rightTab === "simulator" ? "flex" : "hidden")}>
+                <SimulatorPane
+                  headerTitle={rightTabs}
+                  sim={simulator}
+                  diagram={simulatorDiagram.diagram}
+                  diagramSource={simulatorDiagram.source}
+                  diagramError={simulatorDiagram.error}
+                  diagramSaveError={simulatorDiagram.saveError}
+                  onDiagramChange={simulatorDiagram.update}
+                  canRun={isVmReady && !isBusy}
+                  hasBuild={simulatableBuild !== null}
+                  onRunBuild={() => void handleRunInSimulator()}
+                  onClose={() => setShowRightInspector(false)}
+                />
+              </div>
+            )}
           </Panel>
         )}
       </div>
