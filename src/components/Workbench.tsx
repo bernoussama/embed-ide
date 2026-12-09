@@ -114,6 +114,7 @@ import { SimulatorPane } from "./SimulatorPane.tsx";
 import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
 import {
+  Badge,
   Button,
   cx,
   HeaderTabs,
@@ -558,7 +559,13 @@ export function Workbench() {
       tabs={
         [
           ["hardware", "Hardware"],
-          ["simulator", "Simulator"],
+          [
+            "simulator",
+            "Simulator",
+            <Badge tone="warn" title="Still in development: expect missing parts and bugs.">
+              Alpha
+            </Badge>,
+          ],
         ] as const
       }
       value={rightTab}

@@ -172,13 +172,14 @@ export function HeaderTabs<T extends string>({
   value,
   onChange,
 }: {
-  tabs: ReadonlyArray<readonly [id: T, label: string]>;
+  /** Optional `badge` sits after the label, outside the selected underline. */
+  tabs: ReadonlyArray<readonly [id: T, label: string, badge?: ReactNode]>;
   value: T;
   onChange: (id: T) => void;
 }) {
   return (
     <div role="tablist" className="flex h-full items-center gap-1">
-      {tabs.map(([id, label]) => (
+      {tabs.map(([id, label, badge]) => (
         <button
           key={id}
           type="button"
@@ -186,12 +187,15 @@ export function HeaderTabs<T extends string>({
           aria-selected={value === id}
           onClick={() => onChange(id)}
           className={cx(
-            "relative flex h-full items-center px-2 text-label font-semibold tracking-wider uppercase transition-colors",
+            "flex h-full items-center gap-1.5 px-2 text-label font-semibold tracking-wider uppercase transition-colors",
             value === id ? "text-fg-bright" : "text-fg-muted hover:text-fg",
           )}
         >
-          {label}
-          {value === id && <span className="absolute inset-x-2 bottom-1 h-px bg-fg-bright" />}
+          <span className="relative flex h-full items-center">
+            {label}
+            {value === id && <span className="absolute inset-x-0 bottom-1 h-px bg-fg-bright" />}
+          </span>
+          {badge}
         </button>
       ))}
     </div>

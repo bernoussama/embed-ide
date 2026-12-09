@@ -226,6 +226,17 @@ export function SimulatorPane({
             </span>
           )}
         </div>
+        <p className="text-label text-fg-dim">
+          Alpha, still in development. Behavior may differ from real hardware.{" "}
+          <a
+            href="https://github.com/bernoussama/embed-ide/issues"
+            target="_blank"
+            rel="noreferrer"
+            className="text-accent-fg hover:underline"
+          >
+            Report an issue
+          </a>
+        </p>
         <div className="truncate text-label text-fg-dim">
           {sim.programName ?? "Build an AVR board (Uno, Nano), then run it here."} · diagram:{" "}
           {diagramSource}
