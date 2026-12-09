@@ -240,7 +240,7 @@ export function SimulatorStage({
       }
       // Lit elements only render once connected; measure them off-canvas at native scale.
       holder.replaceChildren(...created.values());
-      await Promise.all([...created.values()].map((el) => el.updateComplete));
+      await Promise.all([...created.values()].map((el) => el.updateComplete ?? Promise.resolve()));
       if (cancelled) return;
       elements.current = created;
 

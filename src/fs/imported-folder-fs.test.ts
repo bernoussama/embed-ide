@@ -121,7 +121,7 @@ describe("ImportedFolderFs", () => {
       append: true,
     });
     const tail = new TextEncoder().encode("void loop() {}\n");
-    appended.write?.(0, tail);
+    await appended.write?.(0, tail);
     await appended.close?.();
     expect(await fs.readFileText("/src/main.ino")).toBe("int x = 1;\nvoid loop() {}\n");
 
@@ -190,7 +190,7 @@ describe("ImportedFolderFs", () => {
       truncate: false,
       append: true,
     });
-    fh.write?.(0, new TextEncoder().encode('version = "0.1.0"\n'));
+    await fh.write?.(0, new TextEncoder().encode('version = "0.1.0"\n'));
     await fh.close?.();
 
     await fs.setattr("/src/lib.rs", { size: 7 });

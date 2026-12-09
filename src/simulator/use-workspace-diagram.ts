@@ -58,7 +58,7 @@ export function useWorkspaceDiagram(
       return;
     }
     let cancelled = false;
-    workspace
+    void workspace
       .readFileText(path)
       .then((text): Loaded => ({
         diagram: parseDiagram(text),

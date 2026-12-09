@@ -30,17 +30,18 @@ const IDLE: SimulatorState = {
   error: null,
 };
 
+// Plain functions (not methods), so they can be passed around unbound.
 export interface SimulatorController extends SimulatorState {
   /** Parses Intel HEX text, loads it into a fresh worker program and starts running. */
-  runHex(hexText: string, programName: string): void;
-  start(): void;
-  pause(): void;
-  reset(): void;
+  runHex: (hexText: string, programName: string) => void;
+  start: () => void;
+  pause: () => void;
+  reset: () => void;
   /** Stops and discards the program and worker. */
-  unload(): void;
-  setPin(pin: number, high: boolean): void;
-  setAnalog(pin: number, volts: number): void;
-  sendSerial(text: string): void;
+  unload: () => void;
+  setPin: (pin: number, high: boolean) => void;
+  setAnalog: (pin: number, volts: number) => void;
+  sendSerial: (text: string) => void;
 }
 
 /**

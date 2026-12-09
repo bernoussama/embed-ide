@@ -224,6 +224,17 @@ export default defineConfig({
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },
+    // Rules that misfire on Vitest mocks and fetch stubs.
+    overrides: [
+      {
+        files: ["**/*.test.ts", "**/*.test.tsx"],
+        rules: {
+          "typescript/unbound-method": "off",
+          "typescript/no-base-to-string": "off",
+          "typescript/no-misused-spread": "off",
+        },
+      },
+    ],
   },
   plugins: lazyPlugins(() => [
     react(),

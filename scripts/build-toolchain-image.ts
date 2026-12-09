@@ -130,8 +130,8 @@ async function stageFromSpikeDisk(
 #!/bin/sh
 export PYTHONHOME=/opt/toolchains/python
 export PYTHONPATH=/opt/toolchains/python/lib/python3.13/site-packages
-export LD_LIBRARY_PATH="/opt/toolchains/python/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-exec /opt/toolchains/python/bin/python3.13 "\$@"
+export LD_LIBRARY_PATH="/opt/toolchains/python/lib\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec /opt/toolchains/python/bin/python3.13 "$@"
 SH
        sudo chmod +x /opt/toolchains/bin/python3 /opt/toolchains/python/bin/python3.13
        /opt/toolchains/bin/python3 -c "import serial; print('bundled python3 + pyserial OK')"

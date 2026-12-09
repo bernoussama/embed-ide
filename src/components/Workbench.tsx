@@ -167,6 +167,7 @@ export function inferSketchDirectory(
 }
 
 function stripTerminalAnsi(text: string): string {
+  // oxlint-disable-next-line no-control-regex -- strips ANSI escape sequences
   return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
 }
 
@@ -2685,7 +2686,7 @@ export function Workbench() {
               shellLogs={shellLogs}
               shellReady={shellPtyRef.current !== null && isVmReady}
               onSendShellCommand={(cmd) => {
-                shellPtyRef.current?.write(`${cmd}\n`);
+                void shellPtyRef.current?.write(`${cmd}\n`);
               }}
               onClearShellLogs={() => setShellLogs("")}
               problems={problems}
