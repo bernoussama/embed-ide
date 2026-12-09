@@ -139,11 +139,14 @@ export function UnkernelSettingsModal({
         </div>
 
         {/* Status */}
-        <div className="mt-6 flex items-center justify-between gap-3 text-xs">
+        <div className="mt-6 flex items-start justify-between gap-3 text-xs">
           <span className="text-fg-muted">Status</span>
-          <span className="flex min-w-0 items-center gap-2 text-fg-bright">
-            <StatusDot tone={statusTone} pulse={statusTone === "warn"} />
-            <span className="truncate">{statusText}</span>
+          <span className="flex min-w-0 items-start gap-2 text-fg-bright">
+            <span className="mt-1">
+              <StatusDot tone={statusTone} pulse={statusTone === "warn"} />
+            </span>
+            {/* Errors wrap so the full reason is readable; the ready summary is short. */}
+            <span className={statusTone === "err" ? "break-words whitespace-pre-wrap" : "truncate"}>{statusText}</span>
           </span>
         </div>
         <div className="mt-2 flex items-center justify-between gap-3 text-xs">

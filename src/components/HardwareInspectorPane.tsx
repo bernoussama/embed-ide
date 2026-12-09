@@ -65,9 +65,9 @@ interface HardwareInspectorPaneProps {
   onBuildAndFlash: () => void;
   memoryUsage: BuildMemoryUsage | null;
   lastBuildSummary: { ok: boolean; durationMs: number } | null;
-  /** The last build reached the board (Rust: its UF2 was offered for saving). */
-  uploaded: boolean;
-  /** Non-null when build tools failed to start; a user-facing reason. */
+  /** Last upload to the current target (Rust: UF2 offered for saving); null when none. */
+  uploadState: "ok" | "failed" | null;
+  /** Non-null when build tools aren't usable; a full user-facing sentence. */
   vmError: string | null;
   onRetryBoot: () => void;
   onOpenSettings?: () => void;
@@ -172,7 +172,7 @@ export function HardwareInspectorPane({
   onBuildAndFlash,
   memoryUsage,
   lastBuildSummary,
-  uploaded,
+  uploadState,
   vmError,
   onRetryBoot,
   onOpenSettings,
@@ -201,10 +201,13 @@ export function HardwareInspectorPane({
     pioDiagnostics.some((d) => d.severity === "error") ||
     (platformio?.analysis ? !platformio.analysis.isArduinoFramework : false);
 
-  const boardStatus: StepStatus = platformio && pioBlocked ? "blocked" : "done";
+  // Diagnostics stay visible, but only an actual build blocker (e.g. no board override yet) marks the step.
+  const boardStatus: StepStatus = platformio && pioBlocked && buildBlockedReason ? "blocked" : "done";
   const uploadStatus: StepStatus = vmError
     ? "blocked"
-    : uploaded
+    : uploadState === "failed"
+      ? "blocked"
+      : uploadState === "ok"
       ? "done"
       : cargoManifest || boardInfo
         ? "current"
@@ -220,10 +223,48 @@ export function HardwareInspectorPane({
           ? `Upload to ${boardInfo.portPath} (Ctrl/⌘+U)`
           : "Upload (Ctrl/⌘+U). Asks for a port first.";
 
+  // Preset picker shown under Change; for PlatformIO it overrides the board from platformio.ini.
+  const boardPicker = changingBoard && (
+    <>
+      <Select
+        aria-label="Target board"
+        value={boardResolution.fqbn}
+        onChange={(e) => onChangeBoard(e.target.value)}
+      >
+        {!hasPresetMatch && (
+          <option value={boardResolution.fqbn}>
+            {customBoardLabel === boardResolution.fqbn
+              ? boardResolution.fqbn
+              : `${customBoardLabel} (${boardResolution.fqbn})`}
+          </option>
+        )}
+        {BOARD_PRESETS.map((preset) => (
+          <option key={preset.fqbn} value={preset.fqbn}>
+            {preset.name} ({preset.fqbn})
+          </option>
+        ))}
+      </Select>
+      {!platformio && (
+        <Button className="w-full" onClick={onSaveSketchYaml} title="Write the board to sketch.yaml">
+          Save as sketch default
+        </Button>
+      )}
+    </>
+  );
+  const boardValue = (
+    <>
+      <span className="truncate" title={boardResolution.fqbn}>
+        {boardName}
+      </span>
+      <LinkButton onClick={() => setChangingBoard((v) => !v)}>Change</LinkButton>
+    </>
+  );
+
   const renderBoardStep = () => {
     if (platformio) {
       return (
-        <Step n={1} title="Board" status={boardStatus} value={boardName}>
+        <Step n={1} title="Board" status={boardStatus} value={boardValue}>
+          {boardPicker}
           {platformio.project.environments.length > 0 && (
             <Select
               value={pioActiveEnv?.name ?? ""}
@@ -304,44 +345,8 @@ export function HardwareInspectorPane({
       );
     }
     return (
-      <Step
-        n={1}
-        title="Board"
-        status="done"
-        value={
-          <>
-            <span className="truncate" title={boardResolution.fqbn}>
-              {boardName}
-            </span>
-            <LinkButton onClick={() => setChangingBoard((v) => !v)}>Change</LinkButton>
-          </>
-        }
-      >
-        {changingBoard && (
-          <>
-            <Select value={boardResolution.fqbn} onChange={(e) => onChangeBoard(e.target.value)}>
-              {!hasPresetMatch && (
-                <option value={boardResolution.fqbn}>
-                  {customBoardLabel === boardResolution.fqbn
-                    ? boardResolution.fqbn
-                    : `${customBoardLabel} (${boardResolution.fqbn})`}
-                </option>
-              )}
-              {BOARD_PRESETS.map((preset) => (
-                <option key={preset.fqbn} value={preset.fqbn}>
-                  {preset.name} ({preset.fqbn})
-                </option>
-              ))}
-            </Select>
-            <Button
-              className="w-full"
-              onClick={onSaveSketchYaml}
-              title="Write the board to sketch.yaml"
-            >
-              Save as sketch default
-            </Button>
-          </>
-        )}
+      <Step n={1} title="Board" status="done" value={boardValue}>
+        {boardPicker}
       </Step>
     );
   };
@@ -349,7 +354,7 @@ export function HardwareInspectorPane({
   const renderPortStep = () => {
     if (cargoManifest) {
       return (
-        <Step n={2} title="Bootloader" status={uploaded ? "done" : "current"}>
+        <Step n={2} title="Bootloader" status="current">
           <p className="text-xs text-fg-muted">
             Hold BOOT while plugging in the board. It shows up as a drive named{" "}
             <span className="font-mono text-fg-bright">RPI-RP2</span>.
@@ -437,21 +442,31 @@ export function HardwareInspectorPane({
       status={uploadStatus}
       value={
         lastBuildSummary ? (
-          <span className={!lastBuildSummary.ok ? "text-err" : uploaded ? "text-ok" : undefined}>
+          <span
+            className={
+              !lastBuildSummary.ok || uploadState === "failed"
+                ? "text-err"
+                : uploadState === "ok"
+                  ? "text-ok"
+                  : undefined
+            }
+          >
             {!lastBuildSummary.ok
               ? "Build failed"
-              : uploaded
-                ? cargoManifest
-                  ? "UF2 ready"
-                  : "Uploaded"
-                : `Built in ${(lastBuildSummary.durationMs / 1000).toFixed(1)} s`}
+              : uploadState === "failed"
+                ? "Upload failed"
+                : uploadState === "ok"
+                  ? cargoManifest
+                    ? "UF2 ready"
+                    : "Uploaded"
+                  : `Built in ${(lastBuildSummary.durationMs / 1000).toFixed(1)} s`}
           </span>
         ) : undefined
       }
     >
       {vmError ? (
         <Callout tone="err">
-          Build tools didn't start. {vmError}{" "}
+          {vmError}{" "}
           <LinkButton onClick={onRetryBoot}>Retry</LinkButton>
         </Callout>
       ) : (

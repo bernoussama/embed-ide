@@ -396,8 +396,10 @@ export function Workbench() {
   const [lastBuildRemap, setLastBuildRemap] = useState<CompilerProblemRemapOptions | undefined>(
     undefined,
   );
-  // True once the current build reached the board (or, for Rust, was offered as a UF2). Reset by the next build.
-  const [uploaded, setUploaded] = useState(false);
+  // Result of the last upload (Rust: UF2 offered for saving), tagged with the target it went to. Reset by the next build.
+  const [uploadResult, setUploadResult] = useState<{ ok: boolean; target: string } | null>(null);
+  const uploadTargetRef = useRef("");
+  const rebootInFlightRef = useRef(false);
   const [lastBuildSummary, setLastBuildSummary] = useState<{
     ok: boolean;
     durationMs: number;
@@ -540,6 +542,11 @@ export function Workbench() {
     (path) => void refreshTreeAndOpenTabs(workspace, [path]),
   );
   const cargoManifest = pioProject ? null : findCargoManifest(activePath, allFilePaths);
+  // Identifies what an upload goes to, so a result is only shown for the same target.
+  const uploadTarget = [workspace.id, cargoManifest ?? sketchDir, boardResolution.fqbn, activePioEnv?.name ?? ""].join("|");
+  uploadTargetRef.current = uploadTarget;
+  const uploadState =
+    uploadResult && uploadResult.target === uploadTarget ? (uploadResult.ok ? "ok" : "failed") : null;
   const buildBlockedReason = useMemo(() => {
     if (cargoManifest) return null;
     if (isBoardResolving) {
@@ -1204,8 +1211,10 @@ export function Workbench() {
   /** Restarts the build-tools VM with `settings`; also used to retry a failed boot. */
   const rebootVm = async (next: Partial<MachineSettings> | null) => {
     const runtime = runtimeRef.current;
-    if (!runtime) return;
+    // A ref, not state: a second click must see the first reboot before any re-render.
+    if (!runtime || rebootInFlightRef.current) return;
 
+    rebootInFlightRef.current = true;
     setRebootingVm(true);
     try {
       const detected = caps ?? (await detectBrowserCapabilities());
@@ -1246,6 +1255,7 @@ export function Workbench() {
     } catch (err) {
       setStatusNotice(err instanceof Error ? err.message : String(err));
     } finally {
+      rebootInFlightRef.current = false;
       setRebootingVm(false);
     }
   };
@@ -1768,7 +1778,7 @@ export function Workbench() {
       buildAbortControllerRef.current = controller;
       const { signal } = controller;
       setStoppingBuild(false);
-      setUploaded(false);
+      setUploadResult(null);
       setBusyAction("build");
       setShowBottomPanel(true);
       setBottomTab("build");
@@ -1804,7 +1814,7 @@ export function Workbench() {
             if (firmware.exitCode !== 0 || firmware.stdout.length === 0) throw new Error("Could not read the built UF2 file.");
             appendBuildLog(`\n[embed-ide] Built ${artifact.filename} in ${(durationMs / 1000).toFixed(1)}s.\n`);
             if (options?.saveUf2 && workspaceRef.current === workspace) {
-              setUploaded(true);
+              setUploadResult({ ok: true, target: uploadTargetRef.current });
               setFirmwareToSave({
                 filename: artifact.filename,
                 blob: new Blob([new Uint8Array(firmware.stdout)], { type: "application/octet-stream" }),
@@ -2020,6 +2030,7 @@ export function Workbench() {
     const targetBoard = pm.board;
     if (!targetBoard) return;
     const expectedConnectionId = targetBoard.connectionId;
+    const target = uploadTargetRef.current;
 
     const buildResult = await executeBuild({ keepBusyOnSuccess: true });
     if (!buildResult.ok || !buildResult.snapshot) return;
@@ -2032,6 +2043,7 @@ export function Workbench() {
         appendBuildLog(
           "\nUpload stopped: the board was unplugged during the build.\n",
         );
+        setUploadResult({ ok: false, target });
         return;
       }
 
@@ -2047,7 +2059,7 @@ export function Workbench() {
             platformio: snap.pioCompileOptions,
             onLog: appendBuildLog,
           });
-          if (outcome.exitCode === 0) setUploaded(true);
+          setUploadResult({ ok: outcome.exitCode === 0, target });
           appendBuildLog(
             outcome.exitCode === 0
               ? `\nUploaded to ${portPath} in ${(outcome.durationMs / 1000).toFixed(1)} s\n`
@@ -2057,6 +2069,7 @@ export function Workbench() {
         { expectedConnectionId },
       );
     } catch (err) {
+      setUploadResult({ ok: false, target });
       appendBuildLog(
         `\nUpload failed: ${err instanceof Error ? err.message : String(err)}\n`,
       );
@@ -2131,13 +2144,21 @@ export function Workbench() {
   );
 
   const isVmReady = runtimeState.status === "ready" && mountedWorkspace === workspace;
+  // Why the build tools aren't usable: failed to boot, or the kernel exited after booting.
+  const vmStopped = runtimeState.status === "idle" && runtimeState.stageLabel.startsWith("Exited");
+  const vmProblem =
+    runtimeState.status === "error"
+      ? `Build tools didn't start: ${runtimeState.errorMessage ?? runtimeState.stageLabel}`
+      : vmStopped
+        ? `Build tools stopped: ${runtimeState.stageLabel}`
+        : null;
   const isExamplesWorkspace = !workspace.isLocal && !workspace.id.startsWith("imported:");
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const isBusy = busyAction !== null || projectDialog !== null;
   // Shown in Build Output before the first build: why Verify is unavailable, or how to start.
   const buildPlaceholder =
-    runtimeState.status === "error"
-      ? `Build tools didn't start: ${runtimeState.errorMessage ?? runtimeState.stageLabel}`
+    vmProblem
+      ? vmProblem
       : runtimeState.status !== "ready"
         ? "Starting build tools… Verify is available once they are ready."
         : !isVmReady
@@ -2164,10 +2185,6 @@ export function Workbench() {
       } else if (lower === "b" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         setShowPrimarySidebar((v) => !v);
-      } else if (lower === "u" && !e.shiftKey && !e.altKey) {
-        // Upload, as in Arduino IDE. Also stops the browser's view-source shortcut.
-        e.preventDefault();
-        if (isVmReady && !isBusy && !buildBlockedReason) void handleBuildAndFlash();
       } else if (lower === "j" && !e.shiftKey) {
         e.preventDefault();
         setShowBottomPanel((v) => !v);
@@ -2179,7 +2196,22 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [buildBlockedReason, handleBuild, handleBuildAndFlash, isBusy, isVmReady, quickOpen]);
+  }, [buildBlockedReason, handleBuild, isBusy, isVmReady, quickOpen]);
+
+  // Ctrl/⌘+U uploads, as in Arduino IDE. Capture phase so it wins over Monaco's
+  // Cursor Undo binding and the browser's view-source shortcut.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "u") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (isVmReady && !isBusy && !settingsOpen && !quickOpen && !buildBlockedReason) {
+        void handleBuildAndFlash();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [buildBlockedReason, handleBuildAndFlash, isBusy, isVmReady, quickOpen, settingsOpen]);
 
   const activeFileName = activePath ? activePath.split("/").pop() ?? activePath : "No file";
 
@@ -2569,12 +2601,8 @@ export function Workbench() {
               onBuildAndFlash={() => void handleBuildAndFlash()}
               memoryUsage={memoryUsage}
               lastBuildSummary={lastBuildSummary}
-              uploaded={uploaded}
-              vmError={
-                runtimeState.status === "error"
-                  ? (runtimeState.errorMessage ?? runtimeState.stageLabel)
-                  : null
-              }
+              uploadState={uploadState}
+              vmError={vmProblem}
               onRetryBoot={() => void rebootVm(machineSettings)}
               onOpenSettings={() => setSettingsOpen(true)}
               platformio={
@@ -2625,11 +2653,17 @@ export function Workbench() {
                 setShowBottomPanel(true);
                 setBottomTab("build");
               }}
-              className={cx(statusChip, runtimeState.status === "error" && "text-err")}
-              title={runtimeState.errorMessage ?? runtimeState.stageLabel}
+              className={cx(statusChip, vmProblem && "text-err")}
+              title={vmProblem ?? runtimeState.stageLabel}
             >
-              <StatusDot tone={vmTone} pulse={vmTone === "warn"} />
-              <span>{runtimeState.status === "error" ? "Build tools failed" : "Starting build tools"}</span>
+              <StatusDot tone={vmProblem ? "err" : vmTone} pulse={!vmProblem && vmTone === "warn"} />
+              <span>
+                {runtimeState.status === "error"
+                  ? "Build tools failed"
+                  : vmStopped
+                    ? "Build tools stopped"
+                    : "Starting build tools"}
+              </span>
             </button>
           )}
 

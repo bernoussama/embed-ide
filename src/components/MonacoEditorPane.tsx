@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
 import type { KernelHandle } from "unkernel/web";
 import { Button, cx, IconButton } from "../ui/primitives.tsx";
@@ -65,7 +65,8 @@ function InstantCodeFallback({ tab }: { tab: EditorTab | null }) {
   );
 }
 
-// Popover at the cursor; closes on outside click, Escape, or after an action.
+// Popover at the cursor; focuses its first item, arrow keys move between items,
+// and focus returns to where it was on close (outside click, Escape, or an action).
 function TabContextMenu({
   x,
   y,
@@ -77,11 +78,25 @@ function TabContextMenu({
   items: Array<{ label: string; run: () => void }>;
   onClose: () => void;
 }) {
+  const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    menuRef.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      previous?.focus();
+    };
   }, [onClose]);
+  const onMenuKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    items[(index + step + items.length) % items.length]?.focus();
+  };
   return (
     <>
       <div
@@ -93,7 +108,9 @@ function TabContextMenu({
         }}
       />
       <div
+        ref={menuRef}
         role="menu"
+        onKeyDown={onMenuKeyDown}
         style={{ left: x, top: y }}
         className="fixed z-50 min-w-[140px] rounded-ctl border border-border-strong bg-raised py-1 shadow-popover"
       >
@@ -106,7 +123,7 @@ function TabContextMenu({
               item.run();
               onClose();
             }}
-            className="flex h-[22px] w-full items-center px-3 text-left text-ui hover:bg-list-active"
+            className="flex h-[22px] w-full items-center px-3 text-left text-ui outline-none hover:bg-list-active focus:bg-list-active"
           >
             {item.label}
           </button>
@@ -143,7 +160,10 @@ export function MonacoEditorPane({
   showRunActions,
   uploadLabel = "Upload",
 }: MonacoEditorPaneProps) {
-  const [tabMenu, setTabMenu] = useState<{ tab: EditorTab; x: number; y: number } | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ path: string; x: number; y: number } | null>(null);
+  const closeTabMenu = useCallback(() => setTabMenu(null), []);
+  // Resolved on each render so actions use the tab's current content.
+  const menuTab = tabMenu ? (tabs.find((t) => t.path === tabMenu.path) ?? null) : null;
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const breadcrumbSegments = activeTab
     ? activeTab.path.split("/").filter(Boolean)
@@ -168,7 +188,7 @@ export function MonacoEditorPane({
                   key={tab.path}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    setTabMenu({ tab, x: e.clientX, y: e.clientY });
+                    setTabMenu({ path: tab.path, x: e.clientX, y: e.clientY });
                   }}
                   className={cx(
                     "group relative flex h-[35px] shrink-0 items-center gap-1.5 border-r border-border px-3 text-ui",
@@ -252,15 +272,15 @@ export function MonacoEditorPane({
         </div>
       </div>
 
-      {tabMenu && (
+      {tabMenu && menuTab && (
         <TabContextMenu
           x={tabMenu.x}
           y={tabMenu.y}
-          onClose={() => setTabMenu(null)}
+          onClose={closeTabMenu}
           items={[
-            { label: "Close", run: () => onCloseTab(tabMenu.tab.path) },
-            { label: "Copy Path", run: () => void navigator.clipboard.writeText(tabMenu.tab.path) },
-            ...(onDownloadFile ? [{ label: "Download", run: () => onDownloadFile(tabMenu.tab) }] : []),
+            { label: "Close", run: () => onCloseTab(menuTab.path) },
+            { label: "Copy Path", run: () => void navigator.clipboard.writeText(menuTab.path) },
+            ...(onDownloadFile ? [{ label: "Download", run: () => onDownloadFile(menuTab) }] : []),
           ]}
         />
       )}
