@@ -1,11 +1,26 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { KernelHandle } from "unkernel/web";
 import { compileArduinoLibraryIndex } from "./platformio-libdeps.ts";
-import { installArduinoLibrary, searchArduinoLibraries, searchPlatformIOLibraries } from "./library-manager.ts";
+import {
+  installArduinoLibrary,
+  searchArduinoLibraries,
+  searchPlatformIOLibraries,
+} from "./library-manager.ts";
 
 const index = compileArduinoLibraryIndex([
-  { name: "Example", version: "1.0.0", url: "https://example.test/1.zip", repository: "https://github.com/acme/Example", dependencies: [{ name: "Helper" }] },
-  { name: "Example", version: "2.0.0", url: "https://example.test/2.zip", repository: "https://github.com/acme/Example" },
+  {
+    name: "Example",
+    version: "1.0.0",
+    url: "https://example.test/1.zip",
+    repository: "https://github.com/acme/Example",
+    dependencies: [{ name: "Helper" }],
+  },
+  {
+    name: "Example",
+    version: "2.0.0",
+    url: "https://example.test/2.zip",
+    repository: "https://github.com/acme/Example",
+  },
   { name: "Helper", version: "1.0.0", url: "https://example.test/helper.zip" },
 ]);
 
@@ -18,24 +33,44 @@ describe("library manager", () => {
 
   it("marks PlatformIO packages absent from the resolver as unavailable", async () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
-      if (String(url).includes("/search?")) return Response.json({ items: [
-        { type: "library", name: "Example", owner: { username: "acme" } },
-        { type: "library", name: "Missing", owner: { username: "acme" }, version: { name: "3.0.0" } },
-      ] });
-      if (String(url).endsWith("/acme/library/Example")) return Response.json({ versions: [{ name: "3.0.0" }, { name: "2.0" }] });
+      if (String(url).includes("/search?"))
+        return Response.json({
+          items: [
+            { type: "library", name: "Example", owner: { username: "acme" } },
+            {
+              type: "library",
+              name: "Missing",
+              owner: { username: "acme" },
+              version: { name: "3.0.0" },
+            },
+          ],
+        });
+      if (String(url).endsWith("/acme/library/Example"))
+        return Response.json({ versions: [{ name: "3.0.0" }, { name: "2.0" }] });
       return new Response("", { status: 404 });
     }) as typeof fetch;
-    expect(await searchPlatformIOLibraries("ex", { preloadedIndex: index, fetchImpl })).toMatchObject([
+    expect(
+      await searchPlatformIOLibraries("ex", { preloadedIndex: index, fetchImpl }),
+    ).toMatchObject([
       { name: "Example", versions: ["2.0"], availability: "available" },
       { name: "Missing", versions: [], latestVersion: "3.0.0", availability: "unavailable" },
     ]);
   });
 
   it("installs the selected archive and transitives without overwriting project paths", async () => {
-    const exec = vi.fn(async (_command: string, _args: string[]) => ({ exitCode: 0, stdout: "", stderr: "" }));
+    const exec = vi.fn(async (_command: string, _args: string[]) => ({
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+    }));
     const vm = { exec } as unknown as KernelHandle;
     const fetchImpl = vi.fn(async () => new Response(new Uint8Array([1]))) as typeof fetch;
-    const result = await installArduinoLibrary(vm, { name: "Example", version: "1.0.0", preloadedIndex: index, fetchImpl });
+    const result = await installArduinoLibrary(vm, {
+      name: "Example",
+      version: "1.0.0",
+      preloadedIndex: index,
+      fetchImpl,
+    });
     expect(result.installed).toEqual(["Example-1.0.0", "Helper-1.0.0"]);
     const script = exec.mock.calls.at(-1)?.[1]?.[1] as string;
     expect(script).toContain("Library already exists:");
@@ -45,11 +80,29 @@ describe("library manager", () => {
   });
 
   it("does not write when a transitive dependency cannot be resolved", async () => {
-    const missing = compileArduinoLibraryIndex([{ name: "Example", version: "1.0.0", url: "https://example.test/a.zip", dependencies: [{ name: "Missing" }] }]);
-    const exec = vi.fn(async (_command: string, _args: string[]) => ({ exitCode: 0, stdout: "", stderr: "" }));
+    const missing = compileArduinoLibraryIndex([
+      {
+        name: "Example",
+        version: "1.0.0",
+        url: "https://example.test/a.zip",
+        dependencies: [{ name: "Missing" }],
+      },
+    ]);
+    const exec = vi.fn(async (_command: string, _args: string[]) => ({
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+    }));
     const fetchImpl = vi.fn(async () => new Response(new Uint8Array([1]))) as typeof fetch;
-    const result = await installArduinoLibrary({ exec } as unknown as KernelHandle, { name: "Example", version: "1.0.0", preloadedIndex: missing, fetchImpl });
+    const result = await installArduinoLibrary({ exec } as unknown as KernelHandle, {
+      name: "Example",
+      version: "1.0.0",
+      preloadedIndex: missing,
+      fetchImpl,
+    });
     expect(result.unresolvedDeps).toContain("Missing");
-    expect(exec.mock.calls.every((args) => !String(args[1]?.[1]).includes("/workspace/libraries"))).toBe(true);
+    expect(
+      exec.mock.calls.every((args) => !String(args[1]?.[1]).includes("/workspace/libraries")),
+    ).toBe(true);
   });
 });

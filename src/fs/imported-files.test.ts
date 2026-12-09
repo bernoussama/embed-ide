@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import {
   indexImportedFolderFiles,
   readImportedFolderFiles,
@@ -43,7 +43,11 @@ describe("imported-files", () => {
       makeFakeFile("index.js", "console.log(1);", "app/node_modules/pkg/index.js"),
       makeFakeFile("main.o", "obj", "app/.pio/build/uno/main.o"),
       makeFakeFile("integrity.dat", "ok", "app/.pio/libdeps/uno/integrity.dat"),
-      makeFakeFile("AccelStepper.h", "class AccelStepper {};", "app/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h"),
+      makeFakeFile(
+        "AccelStepper.h",
+        "class AccelStepper {};",
+        "app/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h",
+      ),
       makeFakeFile("HEAD", "bad", "app/.pio/libdeps/uno/AccelStepper/.git/HEAD"),
       makeFakeFile("lib.rs", "fn main() {}", "app/target/debug/lib.rs"),
       makeFakeFile("mod.py", "x = 1", "app/.venv/lib/mod.py"),
@@ -80,9 +84,7 @@ describe("imported-files", () => {
       "/blink-avr",
     );
 
-    expect([...imported.entries()]).toEqual([
-      ["/blink-avr/sensor.h", "#define SENSOR_PIN 4\n"],
-    ]);
+    expect([...imported.entries()]).toEqual([["/blink-avr/sensor.h", "#define SENSOR_PIN 4\n"]]);
 
     await expect(
       readImportedSingleFiles(

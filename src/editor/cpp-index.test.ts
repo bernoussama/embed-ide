@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   clearCppIndexCache,
   completionSymbols,
@@ -35,7 +35,9 @@ void setup() {
 void loop() {}
 `;
 
-function memoryAccess(files: Readonly<Record<string, string>>): Pick<CppSourceAccess, "readText" | "listDir"> {
+function memoryAccess(
+  files: Readonly<Record<string, string>>,
+): Pick<CppSourceAccess, "readText" | "listDir"> {
   const dirs = new Map<string, Map<string, "file" | "dir">>();
   const addDir = (dir: string) => {
     if (!dirs.has(dir)) dirs.set(dir, new Map());
@@ -91,7 +93,9 @@ describe("C++ library index", () => {
 
     const owner = ownerBefore(index, "/src/main.cpp", "  motor.");
     expect(owner).toBe("Stepper");
-    expect(completionSymbols(index, "/src/main.cpp", "Stepper").map((symbol) => symbol.name)).toContain("step");
+    expect(
+      completionSymbols(index, "/src/main.cpp", "Stepper").map((symbol) => symbol.name),
+    ).toContain("step");
 
     const signature = signatureAt(index, "/src/main.cpp", "  motor.step(10);", 15);
     expect(signature?.symbol.name).toBe("step");
@@ -122,11 +126,13 @@ describe("C++ library index", () => {
 
     const begin = symbolAt(index, "/src/main.cpp", "begin", { call: true });
     expect(begin?.location.path).toBe("/.pio/libdeps/uno/Wire/Wire.h");
-    expect(index.files.get("/src/main.cpp")?.symbols.map((symbol) => symbol.name)).toEqual(["setup"]);
+    expect(index.files.get("/src/main.cpp")?.symbols.map((symbol) => symbol.name)).toEqual([
+      "setup",
+    ]);
   });
 
   it("follows a quoted header next to the sketch", async () => {
-    const sketch = "#include \"pins.h\"\nvoid setup() { pinWrite(LED); }\n";
+    const sketch = '#include "pins.h"\nvoid setup() { pinWrite(LED); }\n';
     const access = memoryAccess({
       "/blink/blink.ino": sketch,
       "/blink/pins.h": "/// Board LED.\n#define LED 13\nvoid pinWrite(int pin);\n",
@@ -138,6 +144,8 @@ describe("C++ library index", () => {
     });
 
     expect(symbolAt(index, "/blink/blink.ino", "LED")?.kind).toBe("macro");
-    expect(symbolAt(index, "/blink/blink.ino", "pinWrite", { call: true })?.location.path).toBe("/blink/pins.h");
+    expect(symbolAt(index, "/blink/blink.ino", "pinWrite", { call: true })?.location.path).toBe(
+      "/blink/pins.h",
+    );
   });
 });

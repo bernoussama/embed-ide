@@ -1,11 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { PinMeter } from "./pin-meter.ts";
 
 const CLOCK = 16_000_000;
 const FRAME = CLOCK / 60;
 
 /** Drives `pin` as a square wave with the given period and high time (cycles) from `start` to `end`. */
-function square(meter: PinMeter, pin: number, period: number, high: number, start: number, end: number) {
+function square(
+  meter: PinMeter,
+  pin: number,
+  period: number,
+  high: number,
+  start: number,
+  end: number,
+) {
   for (let t = start; t + period <= end; t += period) {
     meter.set(pin, true, t);
     meter.set(pin, false, t + high);

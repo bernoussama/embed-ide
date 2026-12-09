@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { encodeMessage, isRequest, isResponse, LspFrameParser, type JsonRpcMessage } from "./jsonrpc.ts";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  encodeMessage,
+  isRequest,
+  isResponse,
+  LspFrameParser,
+  type JsonRpcMessage,
+} from "./jsonrpc.ts";
 
 describe("LSP framing", () => {
   it("splits and rejoins messages on arbitrary chunk boundaries", () => {
@@ -21,8 +27,8 @@ describe("LSP framing", () => {
 
   it("rejects a frame that never declares its length", () => {
     const parser = new LspFrameParser();
-    expect(() => parser.push(new TextEncoder().encode("Content-Type: application/vscode-jsonrpc\r\n\r\n{}"))).toThrow(
-      /Content-Length/,
-    );
+    expect(() =>
+      parser.push(new TextEncoder().encode("Content-Type: application/vscode-jsonrpc\r\n\r\n{}")),
+    ).toThrow(/Content-Length/);
   });
 });

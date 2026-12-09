@@ -1,16 +1,18 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { AvrRunner, CLOCK_HZ } from "./avr-runner.ts";
 import { parseIntelHex } from "./intel-hex.ts";
 import { PinMeter } from "./pin-meter.ts";
 import { PinLevel } from "./pins.ts";
 
-const fixture = (name: string) => parseIntelHex(readFileSync(new URL(`./fixtures/${name}.hex`, import.meta.url), "utf8"));
+const fixture = (name: string) =>
+  parseIntelHex(readFileSync(new URL(`./fixtures/${name}.hex`, import.meta.url), "utf8"));
 
 function runBlink(simSeconds: number) {
   const runner = new AvrRunner(fixture("blink"));
   const toggles: Array<{ cycle: number; high: boolean }> = [];
-  runner.onPinsChanged = () => toggles.push({ cycle: runner.cycles, high: runner.pinLevels[13] === PinLevel.High });
+  runner.onPinsChanged = () =>
+    toggles.push({ cycle: runner.cycles, high: runner.pinLevels[13] === PinLevel.High });
   runner.runCycles(simSeconds * CLOCK_HZ);
   return toggles;
 }
@@ -55,7 +57,8 @@ describe("AvrRunner", () => {
     const runner = new AvrRunner(fixture("demo"));
     const meter = new PinMeter(20, 0, CLOCK_HZ);
     runner.onPinsChanged = () => {
-      for (const pin of [5, 10, 12]) meter.set(pin, runner.pinLevels[pin] === PinLevel.High, runner.cycles);
+      for (const pin of [5, 10, 12])
+        meter.set(pin, runner.pinLevels[pin] === PinLevel.High, runner.cycles);
     };
     runner.setPin(2, true);
     runner.setPin(4, true);

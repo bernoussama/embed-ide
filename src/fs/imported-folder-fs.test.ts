@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { FsError } from "unkernel/web";
 import { indexImportedFolderFiles } from "./imported-files.ts";
 import { ImportedFolderFs, type ImportedFsMutation } from "./imported-folder-fs.ts";
@@ -75,10 +75,7 @@ describe("ImportedFolderFs", () => {
       id: "imported:slice",
       label: "slice",
       files: new Map([
-        [
-          "/assets/blob.bin",
-          makeLazyFile("blob.bin", new Uint8Array([10, 0, 20, 30, 40, 50])),
-        ],
+        ["/assets/blob.bin", makeLazyFile("blob.bin", new Uint8Array([10, 0, 20, 30, 40, 50]))],
       ]),
     });
 
@@ -157,7 +154,7 @@ describe("ImportedFolderFs", () => {
     const fs = new ImportedFolderFs({
       id: "imported:persist",
       label: "persist",
-      files: new Map([["/Cargo.toml", makeLazyFile("Cargo.toml", "[package]\nname = \"fw\"\n")]]),
+      files: new Map([["/Cargo.toml", makeLazyFile("Cargo.toml", '[package]\nname = "fw"\n')]]),
       dirs: ["/empty-dir", "/nested/empty", "/.git/ignored"],
       onMutation: (m) => mutations.push(m),
     });
@@ -171,12 +168,17 @@ describe("ImportedFolderFs", () => {
       label: "pio",
       files: new Map([
         ["/platformio.ini", makeLazyFile("platformio.ini", "[env:uno]\n")],
-        ["/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h", makeLazyFile("AccelStepper.h", "class AccelStepper {};\n")],
+        [
+          "/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h",
+          makeLazyFile("AccelStepper.h", "class AccelStepper {};\n"),
+        ],
       ]),
     });
     expect((await pioFs.listTree()).map((e) => e.path)).toEqual(["/platformio.ini"]);
     expect((await pioFs.readdir("/.pio/libdeps/uno")).map((e) => e.name)).toEqual(["AccelStepper"]);
-    expect(await pioFs.readFileText("/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h")).toContain("AccelStepper");
+    expect(await pioFs.readFileText("/.pio/libdeps/uno/AccelStepper/src/AccelStepper.h")).toContain(
+      "AccelStepper",
+    );
 
     await fs.createDir("/src/drivers");
     await fs.writeFileText("/src/drivers/i2c.rs", "pub fn init() {}\n");
@@ -188,7 +190,7 @@ describe("ImportedFolderFs", () => {
       truncate: false,
       append: true,
     });
-    fh.write?.(0, new TextEncoder().encode("version = \"0.1.0\"\n"));
+    fh.write?.(0, new TextEncoder().encode('version = "0.1.0"\n'));
     await fh.close?.();
 
     await fs.setattr("/src/lib.rs", { size: 7 });

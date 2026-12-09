@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { bindBuildAbort, isBuildAbortError, type AbortableProcess } from "./build-abort.ts";
 
 describe("bindBuildAbort", () => {

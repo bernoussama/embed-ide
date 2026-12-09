@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { WorkspaceEntry } from "../fs/workspace.ts";
 import {
   analyzePlatformIOEnvironment,
@@ -291,7 +291,12 @@ describe("PlatformIO board mapping and diagnostics", () => {
       exact: false,
     });
 
-    for (const prunedBoard of ["lolin_s2_mini", "esp32-c6-devkitm-1", "esp32-h2-devkitm-1", "esp32-p4-evboard"]) {
+    for (const prunedBoard of [
+      "lolin_s2_mini",
+      "esp32-c6-devkitm-1",
+      "esp32-h2-devkitm-1",
+      "esp32-p4-evboard",
+    ]) {
       const res = mapPlatformIOBoardToFqbn(prunedBoard, "espressif32");
       expect(res.fqbn).toBeNull();
       expect(res.family).toBe("esp32");
@@ -340,7 +345,9 @@ lib_deps =
     const idf = analyzePlatformIOEnvironment(parsed.environments[0]!);
     expect(idf.isArduinoFramework).toBe(false);
     expect(idf.canCompileOffline).toBe(false);
-    expect(idf.diagnostics.some((d) => d.code === "unsupported-framework" && d.severity === "error")).toBe(true);
+    expect(
+      idf.diagnostics.some((d) => d.code === "unsupported-framework" && d.severity === "error"),
+    ).toBe(true);
 
     const hybrid = analyzePlatformIOEnvironment(parsed.environments[1]!);
     expect(hybrid.isArduinoFramework).toBe(false);
@@ -350,7 +357,9 @@ lib_deps =
     const noFw = analyzePlatformIOEnvironment(parsed.environments[2]!);
     expect(noFw.isArduinoFramework).toBe(true);
     expect(noFw.canCompileOffline).toBe(true);
-    expect(noFw.diagnostics.some((d) => d.code === "missing-framework" && d.severity === "warning")).toBe(true);
+    expect(
+      noFw.diagnostics.some((d) => d.code === "missing-framework" && d.severity === "warning"),
+    ).toBe(true);
 
     const libs = analyzePlatformIOEnvironment(parsed.environments[3]!, {
       localLibraryNames: ["MyVendoredLib"],
@@ -408,12 +417,24 @@ lib_extra_dirs =
     const brokenEnv = broken.environments[0]!;
     expect(brokenEnv.buildSrcFilter).toEqual(["+<*>", "-<tests/>"]);
     expect(brokenEnv.localLibDeps).toEqual([
-      { path: "../shared/AliasLib", alias: "AliasLib", raw: "AliasLib = symlink://../shared/AliasLib" },
+      {
+        path: "../shared/AliasLib",
+        alias: "AliasLib",
+        raw: "AliasLib = symlink://../shared/AliasLib",
+      },
     ]);
     expect(brokenEnv.libExtraDirs).toEqual(["vendor"]);
-    expect(brokenEnv.envDiagnostics.some((d) => d.code === "missing-extends" && d.severity === "error")).toBe(true);
-    expect(brokenEnv.envDiagnostics.some((d) => d.code === "unresolved-interpolation" && d.severity === "error")).toBe(true);
-    expect(brokenEnv.envDiagnostics.some((d) => d.code === "invalid-lib-path" && d.severity === "error")).toBe(true);
+    expect(
+      brokenEnv.envDiagnostics.some((d) => d.code === "missing-extends" && d.severity === "error"),
+    ).toBe(true);
+    expect(
+      brokenEnv.envDiagnostics.some(
+        (d) => d.code === "unresolved-interpolation" && d.severity === "error",
+      ),
+    ).toBe(true);
+    expect(
+      brokenEnv.envDiagnostics.some((d) => d.code === "invalid-lib-path" && d.severity === "error"),
+    ).toBe(true);
     const analysis = analyzePlatformIOEnvironment(brokenEnv);
     expect(analysis.canCompileOffline).toBe(false);
 
@@ -481,7 +502,9 @@ describe("PlatformIO workspace discovery helpers", () => {
   ];
 
   it("prefers src/main.cpp over nested library example .ino files", () => {
-    const pio = parsePlatformIOIni("[env:uno]\nplatform = atmelavr\nboard = uno\nframework = arduino\n");
+    const pio = parsePlatformIOIni(
+      "[env:uno]\nplatform = atmelavr\nboard = uno\nframework = arduino\n",
+    );
     expect(inferPlatformIOConfigPath(null, sampleTree)).toBe("/platformio.ini");
     expect(inferPlatformIOConfigPath("/src/main.cpp", sampleTree)).toBe("/platformio.ini");
     expect(selectInitialWorkspaceFile(sampleTree, pio)).toBe("/src/main.cpp");

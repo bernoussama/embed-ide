@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { KernelHandle } from "unkernel/web";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
@@ -128,7 +128,8 @@ describe("platformio-libdeps", () => {
       "AccelStepper-1.64.0/src/AccelStepper.h": "#pragma once\n",
     });
     const gfxZip = makeFakeZipBytes({
-      "Adafruit_GFX_Library-1.11.9/library.properties": "name=Adafruit GFX Library\nversion=1.11.9\n",
+      "Adafruit_GFX_Library-1.11.9/library.properties":
+        "name=Adafruit GFX Library\nversion=1.11.9\n",
     });
     const busIoZip = makeFakeZipBytes({
       "Adafruit_BusIO-1.16.0/library.properties": "name=Adafruit BusIO\nversion=1.16.0\n",
@@ -275,7 +276,9 @@ describe("platformio-libdeps", () => {
           { status: 200 },
         );
       }
-      if (url === "https://api.registry.platformio.org/v3/packages/waspinator/library/AccelStepper") {
+      if (
+        url === "https://api.registry.platformio.org/v3/packages/waspinator/library/AccelStepper"
+      ) {
         return new Response(
           JSON.stringify({
             name: "AccelStepper",
@@ -318,9 +321,13 @@ describe("platformio-libdeps", () => {
 
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => {
-          reject(new DOMException("Aborted", "AbortError"));
-        }, { once: true });
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          },
+          { once: true },
+        );
         controller.abort();
       });
     });
