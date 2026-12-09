@@ -15,3 +15,4 @@ public/toolchains/
 *.erofs
 .agents/skills/launch-video/
 .claude/skills/launch-video
+.vitest/

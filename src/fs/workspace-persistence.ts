@@ -115,7 +115,8 @@ export function loadOpenTabsSnapshot(storage?: StorageLike): OpenTabsSnapshot | 
       .filter((p): p is string => typeof p === "string" && p.startsWith("/"))
       .slice(0, MAX_RESTORED_TABS);
     const activePath =
-      obj.activePath === null || (typeof obj.activePath === "string" && obj.activePath.startsWith("/"))
+      obj.activePath === null ||
+      (typeof obj.activePath === "string" && obj.activePath.startsWith("/"))
         ? (obj.activePath as string | null)
         : null;
     return {

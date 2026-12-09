@@ -1,7 +1,6 @@
 # Checks every PR and push to main, then deploys the Worker on push to main.
 # Deploy needs repo secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
-# Bun installs (reads pnpm-lock.yaml; faster than pnpm in CI). Node runs the
-# scripts because the Cloudflare config loader refuses to run on Bun.
+# setup-vp installs Vite+, Node and pnpm, then runs `vp install`.
 name: CI
 
 on:
@@ -20,20 +19,15 @@ jobs:
       CF_SEND_TELEMETRY: "false"
     steps:
       - uses: actions/checkout@v6
-      - uses: oven-sh/setup-bun@v2
+      - uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          bun-version: latest
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 26
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run test
-      - run: bun run build
-      - run: bunx cf deploy --prebuilt --dry-run
+          node-version: "26"
+      - run: vp check
+      - run: vp test run
+      - run: vp build
+      - run: vp exec cf deploy --prebuilt --dry-run
       - if: github.event_name == 'push'
-        run: bunx cf deploy --prebuilt --message "${{ github.sha }}"
+        run: vp exec cf deploy --prebuilt --message "${{ github.sha }}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-

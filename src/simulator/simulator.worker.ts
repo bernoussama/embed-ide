@@ -9,7 +9,8 @@ const STATS_MS = 250;
 /** Real time spent simulating per loop turn; the rest of the turn yields to messages. */
 const SLICE_BUDGET_MS = 10;
 
-const post = (message: FromWorker, transfer: Transferable[] = []) => self.postMessage(message, transfer);
+const post = (message: FromWorker, transfer: Transferable[] = []) =>
+  self.postMessage(message, transfer);
 
 let flash: Uint8Array | null = null;
 let runner: AvrRunner | null = null;
@@ -62,7 +63,11 @@ function outputsDiffer(
   b: { levels: Uint8Array; duty: Float32Array; freq: Float32Array },
 ): boolean {
   for (let pin = 0; pin < PIN_COUNT; pin++) {
-    if (Math.abs(a.duty[pin]! - b.duty[pin]!) > 0.002 || Math.abs(a.freq[pin]! - b.freq[pin]!) > 0.5) return true;
+    if (
+      Math.abs(a.duty[pin]! - b.duty[pin]!) > 0.002 ||
+      Math.abs(a.freq[pin]! - b.freq[pin]!) > 0.5
+    )
+      return true;
     if (b.freq[pin] === 0 && a.levels[pin] !== b.levels[pin]) return true;
   }
   return false;
@@ -89,7 +94,10 @@ function flushFrame(force = false): void {
       speedPct = ((runner.cycles - lastStats.cycles) / 16_000 / (now - lastStats.at)) * 100;
     }
     lastStats = { at: now, cycles: runner.cycles };
-    post({ type: "stats", stats: { running, simSeconds: runner.simSeconds, speedPct: running ? speedPct : 0 } });
+    post({
+      type: "stats",
+      stats: { running, simSeconds: runner.simSeconds, speedPct: running ? speedPct : 0 },
+    });
   }
 }
 

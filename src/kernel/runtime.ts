@@ -139,8 +139,7 @@ export class EmbeddedKernelRuntime {
       throw new Error(msg);
     }
 
-    const hwConcurrency =
-      typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
+    const hwConcurrency = typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
     const deviceMemoryGb =
       typeof navigator !== "undefined"
         ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
@@ -187,10 +186,15 @@ export class EmbeddedKernelRuntime {
     try {
       const { createKernel } = await loadUnkernel();
       const rustUrl = resolveImageAssetUrl(RP2040_RUST_ASSET, imageUrlOptions);
-      const rustImage = await fetch(rustUrl, { method: "HEAD", signal: AbortSignal.timeout(5000) })
-        .catch(() => null);
+      const rustImage = await fetch(rustUrl, {
+        method: "HEAD",
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => null);
       const disks = [dataDiskSpec, toolchainDiskSpec];
-      if (rustImage?.ok && rustImage.headers.get("content-type")?.startsWith("application/octet-stream")) {
+      if (
+        rustImage?.ok &&
+        rustImage.headers.get("content-type")?.startsWith("application/octet-stream")
+      ) {
         disks.push({ kind: "http", url: rustUrl, readOnly: true, prefetch: false });
       }
       const vm = await createKernel({

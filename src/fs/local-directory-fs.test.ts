@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { FsError } from "unkernel/web";
 import { LocalDirectoryFs } from "./local-directory-fs.ts";
-import { inferPlatformIOConfigPath, readWorkspacePlatformIOProject } from "../toolchain/platformio.ts";
+import {
+  inferPlatformIOConfigPath,
+  readWorkspacePlatformIOProject,
+} from "../toolchain/platformio.ts";
 import { MAX_EDITOR_FILE_BYTES, MAX_IMPORTED_FILES } from "./workspace.ts";
 
 class InMemoryFileHandle {
@@ -22,7 +25,9 @@ class InMemoryFileHandle {
     return new File([copy], this.name, { lastModified: this.#lastModified });
   }
 
-  async createWritable(options?: { keepExistingData?: boolean }): Promise<FileSystemWritableFileStream> {
+  async createWritable(options?: {
+    keepExistingData?: boolean;
+  }): Promise<FileSystemWritableFileStream> {
     let buffer = options?.keepExistingData ? this.#bytes.slice() : new Uint8Array(0);
     const commit = (next: Uint8Array) => {
       this.#bytes = next;
@@ -35,7 +40,9 @@ class InMemoryFileHandle {
         } else if (data instanceof ArrayBuffer) {
           buffer = new Uint8Array(data.slice(0));
         } else {
-          buffer = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+          buffer = new Uint8Array(
+            data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+          );
         }
       },
       truncate: async (size: number) => {
@@ -85,7 +92,10 @@ class InMemoryDirHandle {
     return created as unknown as FileSystemFileHandle;
   }
 
-  async getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<FileSystemDirectoryHandle> {
+  async getDirectoryHandle(
+    name: string,
+    options?: { create?: boolean },
+  ): Promise<FileSystemDirectoryHandle> {
     const existing = this.children.get(name);
     if (existing) {
       if (existing.kind !== "directory") {
@@ -124,7 +134,10 @@ function makeFixtureRoot(): InMemoryDirHandle {
   root.children.set(".git", git);
 
   const src = new InMemoryDirHandle("src");
-  src.children.set("main.ino", new InMemoryFileHandle("main.ino", "void setup() {}\nvoid loop() {}\n"));
+  src.children.set(
+    "main.ino",
+    new InMemoryFileHandle("main.ino", "void setup() {}\nvoid loop() {}\n"),
+  );
   root.children.set("src", src);
   root.children.set("README.md", new InMemoryFileHandle("README.md", "# Firmware\n"));
   return root;
@@ -147,13 +160,17 @@ describe("LocalDirectoryFs", () => {
     const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
 
     await expect(fs.getattr("/.git/HEAD")).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(fs.open("/.git/HEAD", { read: true, write: false, truncate: false, append: false })).rejects.toMatchObject({
+    await expect(
+      fs.open("/.git/HEAD", { read: true, write: false, truncate: false, append: false }),
+    ).rejects.toMatchObject({
       code: "ENOENT",
     });
     await expect(fs.create("/.git/hack", 0o644)).rejects.toMatchObject({ code: "EACCES" });
     await expect(fs.mkdir("/.git/sub", 0o755)).rejects.toMatchObject({ code: "EACCES" });
     await expect(fs.remove("/.git/HEAD", false)).rejects.toMatchObject({ code: "EACCES" });
-    await expect(fs.writeFileText("/.git/HEAD", "corrupted")).rejects.toMatchObject({ code: "EACCES" });
+    await expect(fs.writeFileText("/.git/HEAD", "corrupted")).rejects.toMatchObject({
+      code: "EACCES",
+    });
 
     const gitDir = root.children.get(".git") as InMemoryDirHandle;
     const headFile = await (gitDir.children.get("HEAD") as InMemoryFileHandle).getFile();
@@ -190,7 +207,10 @@ describe("LocalDirectoryFs", () => {
     const root = makeFixtureRoot();
     root.children.set(
       "platformio.ini",
-      new InMemoryFileHandle("platformio.ini", "[env:uno]\nplatform = atmelavr\nboard = uno\nframework = arduino\n"),
+      new InMemoryFileHandle(
+        "platformio.ini",
+        "[env:uno]\nplatform = atmelavr\nboard = uno\nframework = arduino\n",
+      ),
     );
     const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
     const tree = (await fs.listTree()).filter((entry) => entry.name !== "platformio.ini");
@@ -218,16 +238,21 @@ describe("LocalDirectoryFs", () => {
     const config = new InMemoryFileHandle("platformio.ini", "[env:uno]");
     const handle = config as unknown as FileSystemFileHandle;
     const directory = root as unknown as FileSystemDirectoryHandle;
-    directory.resolve = async (entry) => entry === handle ? ["platformio.ini"] : null;
+    directory.resolve = async (entry) => (entry === handle ? ["platformio.ini"] : null);
     const rejectIni = async () => {
-      throw new TypeError("Failed to execute 'getFileHandle' on 'FileSystemDirectoryHandle': Name is not allowed.");
+      throw new TypeError(
+        "Failed to execute 'getFileHandle' on 'FileSystemDirectoryHandle': Name is not allowed.",
+      );
     };
     root.getFileHandle = rejectIni;
     const src = root.children.get("src") as InMemoryDirHandle;
     src.getFileHandle = rejectIni;
     const fs = new LocalDirectoryFs(directory);
-    await expect(fs.linkPlatformIOConfig(new InMemoryFileHandle("platformio.ini", "") as unknown as FileSystemFileHandle))
-      .rejects.toThrow("inside the mounted folder");
+    await expect(
+      fs.linkPlatformIOConfig(
+        new InMemoryFileHandle("platformio.ini", "") as unknown as FileSystemFileHandle,
+      ),
+    ).rejects.toThrow("inside the mounted folder");
     const linked = await fs.linkPlatformIOConfig(handle);
 
     const reopened = new LocalDirectoryFs(directory, { platformIOConfig: linked });
@@ -270,7 +295,10 @@ describe("LocalDirectoryFs", () => {
 
     root.children.set(".DS_Store", new InMemoryFileHandle(".DS_Store", "junk"));
     root.children.set("target.h", new InMemoryFileHandle("target.h", "#pragma once\n"));
-    root.children.set("fw.bin", new InMemoryFileHandle("fw.bin", new Uint8Array([0x01, 0x00, 0x02])));
+    root.children.set(
+      "fw.bin",
+      new InMemoryFileHandle("fw.bin", new Uint8Array([0x01, 0x00, 0x02])),
+    );
 
     const huge = new InMemoryFileHandle("huge.txt", "tiny");
     huge.getFile = async () => {
@@ -282,7 +310,13 @@ describe("LocalDirectoryFs", () => {
 
     const fs = new LocalDirectoryFs(root as unknown as FileSystemDirectoryHandle);
     const tree = await fs.listTree();
-    expect(tree.map((e) => e.path)).toEqual(["/src", "/fw.bin", "/huge.txt", "/README.md", "/target.h"]);
+    expect(tree.map((e) => e.path)).toEqual([
+      "/src",
+      "/fw.bin",
+      "/huge.txt",
+      "/README.md",
+      "/target.h",
+    ]);
 
     expect(await fs.readFileText("/target.h")).toBe("#pragma once\n");
     await expect(fs.readFileText("/fw.bin")).rejects.toThrow(/binary/i);

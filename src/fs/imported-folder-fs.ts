@@ -729,14 +729,14 @@ export class ImportedFolderFs implements Fs, WorkspaceBackend {
     if (this.#dirs.has(p)) {
       const prefix = `${p}/`;
       const deletedPaths: string[] = [];
-      for (const d of [...this.#dirs]) {
+      for (const d of this.#dirs) {
         if (d === p || d.startsWith(prefix)) {
           this.#dirs.delete(d);
           this.#children.delete(d);
           deletedPaths.push(d);
         }
       }
-      for (const f of [...this.#files.keys()]) {
+      for (const f of this.#files.keys()) {
         if (f.startsWith(prefix)) {
           this.#files.delete(f);
           deletedPaths.push(f);

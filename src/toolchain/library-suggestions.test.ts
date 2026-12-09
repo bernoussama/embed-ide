@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { parseCompilerProblems } from "./arduino-cli.ts";
 import { findMissingLibrary } from "./library-suggestions.ts";
 
 describe("missing library suggestions", () => {
-  const problems = parseCompilerProblems("/src/main.cpp:1:10: fatal error: AccelStepper.h: No such file or directory\n");
+  const problems = parseCompilerProblems(
+    "/src/main.cpp:1:10: fatal error: AccelStepper.h: No such file or directory\n",
+  );
 
   it("prefills a library search from a missing header", () => {
     expect(findMissingLibrary(problems, [], ["/src/main.cpp"])).toBe("AccelStepper");

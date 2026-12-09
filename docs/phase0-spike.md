@@ -12,14 +12,15 @@ This document records the empirical benchmarks, architectural discoveries, and l
 
 ## 2. Image Footprint & EROFS Findings
 
-| Artifact | Size | Notes |
-| --- | --- | --- |
-| Stock `public/distros/debian.erofs` | **74.2 MiB** | Read-only base rootfs streamed via HTTP Range requests |
-| Unpruned `/opt/toolchains` (`arduino:avr` + `esp32:esp32@4.0.0`) | **7.5 GiB** | Included all 10 SoC lib packs, `gdb`, `openocd`, `library_index.json` |
-| Pruned `tmp/toolchain-stage` (unpacked) | **5,563.2 MiB** | Removed staging/tmp/`library_index.json*`, pruned `gdb`/`openocd`/`dfu-util` & unused SoC libs (`s2`, `c5`, `c6`, `h2`, `p4`, `p4_es`, `s31`) to stub dirs; added bundled `python3.13` + `pyserial` + pre-warmed `core-cache` |
-| Packed `public/toolchains/arduino-avr-esp32.erofs` | **1,405.3 MiB** (`1,473,613,824` bytes) | Packed with `mkfs.erofs -zzstd,level=9 -C131072 -L embedtc` |
+| Artifact                                                         | Size                                    | Notes                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stock `public/distros/debian.erofs`                              | **74.2 MiB**                            | Read-only base rootfs streamed via HTTP Range requests                                                                                                                                                                        |
+| Unpruned `/opt/toolchains` (`arduino:avr` + `esp32:esp32@4.0.0`) | **7.5 GiB**                             | Included all 10 SoC lib packs, `gdb`, `openocd`, `library_index.json`                                                                                                                                                         |
+| Pruned `tmp/toolchain-stage` (unpacked)                          | **5,563.2 MiB**                         | Removed staging/tmp/`library_index.json*`, pruned `gdb`/`openocd`/`dfu-util` & unused SoC libs (`s2`, `c5`, `c6`, `h2`, `p4`, `p4_es`, `s31`) to stub dirs; added bundled `python3.13` + `pyserial` + pre-warmed `core-cache` |
+| Packed `public/toolchains/arduino-avr-esp32.erofs`               | **1,405.3 MiB** (`1,473,613,824` bytes) | Packed with `mkfs.erofs -zzstd,level=9 -C131072 -L embedtc`                                                                                                                                                                   |
 
 ### Critical Discoveries During Packing
+
 1. **`zstd` EROFS compression is required (not `lz4`/`lz4hc`)**: An initial `lz4hc` EROFS image (`2,370.7 MiB`) triggered `Bus error` / `Segmentation fault` when executing ELF binaries inside `unkernel`. Per `unkernel`'s own `guest/lib/image.sh`, `lz4`/`lz4hc` EROFS reads hit `ENOMEM` on `unkernel`'s flat `vmalloc`, whereas `zstd` (`-zzstd,level=9 -C131072`) works reliably under both UP and SMP kernels.
 2. **Self-contained `python3` + `pyserial` inside `/opt/toolchains`**: Stock `debian.erofs` does not ship `python3` or `ccache`, yet `esp32:esp32` invokes `python3` during compilation (`gen_esp32part.py`) and upload (`flasher.py`). Bundling `/opt/toolchains/python` (`python3.13`, stdlib, `pyserial`, and required `.so` libraries like `libexpat.so.1`) behind `/opt/toolchains/bin/python3` keeps compilation and flashing 100% self-contained on unmodified stock `debian.erofs`.
 3. **10 MiB+ download space in guest `/tmp`**: `tmpfs` `/tmp` in a `2048 MiB` guest defaults to `1024 MiB`, which `esp-x32` (314 MiB) + `esp-rv32` (777 MiB) exceed during installation. Staging downloads on `/data` (`/var/tmp/arduino-dl`) with a `12 GiB` sparse `ext4` image solved installation cleanly.
@@ -28,19 +29,21 @@ This document records the empirical benchmarks, architectural discoveries, and l
 
 All timings measured with `2048 MiB` guest memory, `worker: true, cpus: 4, transport: shared`:
 
-| Measurement | Duration | Notes / Output |
-| --- | --- | --- |
-| `unkernel` boot time (Node SMP `cpus=4`) | **1.8s – 2.3s** | `2239 ms` / `2275 ms` / `1832 ms` |
-| `arduino:avr:uno` cold compile | **39.6s** (`39,589 ms`) | `5,532 B` `.hex` |
-| `arduino:avr:uno` incremental compile | **16.3s** (`16,291 ms`) | After `.ino` edit in mounted `MemoryFs` |
-| `arduino:avr:uno` **100% offline** `.erofs` compile | **20.3s** (`20,288 ms`) | Unmodified `debian.erofs` + read-only `embedtc` EROFS, seeded `core.a`, `5,418 B` `.hex` |
-| `esp32:esp32:esp32` cold compile | **>12 minutes** | Aborted at `12m06s` after `core.a` and `.elf` completed; drove pre-warmed `core-cache` design |
-| `esp32:esp32:esp32` incremental (`core.a` cached, `-j 4`) | **194.3s** (`194,302 ms`) | `291,360 B` `.bin`, `4,194,304 B` `.merged.bin` |
-| `esp32:esp32:esp32` **100% offline** `.erofs` compile | **186.2s** (`186,162 ms`) | Fresh `/workspace/custom-esp32` path, `reused core.a=true`, `291,184 B` `.bin` |
-| `FakeSerialBackend` (`/dev/ttyACM0`, `115200` baud) | **PASS** | Verified `open(115200)`, 5 `setSignals` (DTR/RTS) transitions, `EMBED_IDE_OK\n` loopback |
+| Measurement                                               | Duration                  | Notes / Output                                                                                |
+| --------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------- |
+| `unkernel` boot time (Node SMP `cpus=4`)                  | **1.8s – 2.3s**           | `2239 ms` / `2275 ms` / `1832 ms`                                                             |
+| `arduino:avr:uno` cold compile                            | **39.6s** (`39,589 ms`)   | `5,532 B` `.hex`                                                                              |
+| `arduino:avr:uno` incremental compile                     | **16.3s** (`16,291 ms`)   | After `.ino` edit in mounted `MemoryFs`                                                       |
+| `arduino:avr:uno` **100% offline** `.erofs` compile       | **20.3s** (`20,288 ms`)   | Unmodified `debian.erofs` + read-only `embedtc` EROFS, seeded `core.a`, `5,418 B` `.hex`      |
+| `esp32:esp32:esp32` cold compile                          | **>12 minutes**           | Aborted at `12m06s` after `core.a` and `.elf` completed; drove pre-warmed `core-cache` design |
+| `esp32:esp32:esp32` incremental (`core.a` cached, `-j 4`) | **194.3s** (`194,302 ms`) | `291,360 B` `.bin`, `4,194,304 B` `.merged.bin`                                               |
+| `esp32:esp32:esp32` **100% offline** `.erofs` compile     | **186.2s** (`186,162 ms`) | Fresh `/workspace/custom-esp32` path, `reused core.a=true`, `291,184 B` `.bin`                |
+| `FakeSerialBackend` (`/dev/ttyACM0`, `115200` baud)       | **PASS**                  | Verified `open(115200)`, 5 `setSignals` (DTR/RTS) transitions, `EMBED_IDE_OK\n` loopback      |
 
 ### ESP32 Incremental Phase Breakdown (`194.3s` total)
+
 From timestamped `arduino-cli compile -v -j 4`:
+
 - `0.0s → 10.4s` (**10.4s**): `arduino-cli` startup and platform discovery
 - `11.5s → 19.1s` (**7.6s**): Bootloader `esptool elf2image`
 - `19.7s → 31.6s` (**11.9s**): `xtensa-esp32-elf-g++ -E` (library detection across IDF headers)

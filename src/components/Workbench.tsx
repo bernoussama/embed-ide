@@ -112,7 +112,15 @@ import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
 import { SimulatorPane } from "./SimulatorPane.tsx";
 import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
-import { Button, cx, HeaderTabs, IconButton, Panel, ResizeSash, StatusDot } from "../ui/primitives.tsx";
+import {
+  Button,
+  cx,
+  HeaderTabs,
+  IconButton,
+  Panel,
+  ResizeSash,
+  StatusDot,
+} from "../ui/primitives.tsx";
 
 function flattenFiles(entries: readonly WorkspaceEntry[]): string[] {
   const out: string[] = [];
@@ -159,6 +167,7 @@ export function inferSketchDirectory(
 }
 
 function stripTerminalAnsi(text: string): string {
+  // oxlint-disable-next-line no-control-regex -- strips ANSI escape sequences
   return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
 }
 
@@ -409,7 +418,9 @@ export function Workbench() {
   const [busyAction, setBusyAction] = useState<"build" | "flash" | null>(null);
   const [stoppingBuild, setStoppingBuild] = useState(false);
   const buildAbortControllerRef = useRef<AbortController | null>(null);
-  const [firmwareToSave, setFirmwareToSave] = useState<{ filename: string; blob: Blob } | null>(null);
+  const [firmwareToSave, setFirmwareToSave] = useState<{ filename: string; blob: Blob } | null>(
+    null,
+  );
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [projectDialog, setProjectDialog] = useState<"new" | "libraries" | null>(null);
   const [libraryQuery, setLibraryQuery] = useState("");
@@ -417,7 +428,9 @@ export function Workbench() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState("");
   const [pioProject, setPioProject] = useState<PlatformIOProject | null>(null);
-  const [configPromptWorkspace, setConfigPromptWorkspace] = useState<EditableWorkspace | null>(null);
+  const [configPromptWorkspace, setConfigPromptWorkspace] = useState<EditableWorkspace | null>(
+    null,
+  );
   const [configPromptError, setConfigPromptError] = useState<string | null>(null);
   const dismissedConfigPrompt = useRef<EditableWorkspace | null>(null);
   const configDialogRef = useRef<HTMLDialogElement>(null);
@@ -440,7 +453,9 @@ export function Workbench() {
       if (matched) return matched;
     }
     if (pioProject.defaultEnvName) {
-      const fallback = pioProject.environments.find((env) => env.name === pioProject.defaultEnvName);
+      const fallback = pioProject.environments.find(
+        (env) => env.name === pioProject.defaultEnvName,
+      );
       if (fallback) return fallback;
     }
     return pioProject.environments[0] ?? null;
@@ -478,9 +493,15 @@ export function Workbench() {
         for (const dep of activePioEnv.localLibDeps) {
           add(libraryRoots, resolveWorkspaceContainedPath(projectDir, dep.path));
         }
-        const libdepsRoot = resolveWorkspaceContainedPath(projectDir, pioProject.platformio.libdepsDir);
+        const libdepsRoot = resolveWorkspaceContainedPath(
+          projectDir,
+          pioProject.platformio.libdepsDir,
+        );
         if (libdepsRoot) {
-          add(libraryRoots, libdepsRoot === "/" ? `/${activePioEnv.name}` : `${libdepsRoot}/${activePioEnv.name}`);
+          add(
+            libraryRoots,
+            libdepsRoot === "/" ? `/${activePioEnv.name}` : `${libdepsRoot}/${activePioEnv.name}`,
+          );
         }
       }
     }
@@ -517,18 +538,28 @@ export function Workbench() {
     resolvedBoardKey !== boardResolutionTargetKey;
   const allFilePaths = useMemo(() => flattenFiles(tree), [tree]);
   /** Build directory of the last successful AVR build, which the simulator can load. */
-  const [simulatableBuild, setSimulatableBuild] = useState<{ buildPath: string; id: number } | null>(null);
+  const [simulatableBuild, setSimulatableBuild] = useState<{
+    buildPath: string;
+    id: number;
+  } | null>(null);
   const simulator = useSimulator(
     (text) => setSerialLogs((prev) => `${prev}${text}`),
     (name) => {
-      setSerialLogs((prev) => `${prev}${prev && !prev.endsWith("\n") ? "\n" : ""}--- Simulator: ${name} ---\n`);
+      setSerialLogs(
+        (prev) => `${prev}${prev && !prev.endsWith("\n") ? "\n" : ""}--- Simulator: ${name} ---\n`,
+      );
       setShowBottomPanel(true);
       setBottomTab("serial");
     },
   );
   const rightTabs = (
     <HeaderTabs
-      tabs={[["hardware", "Hardware"], ["simulator", "Simulator"]] as const}
+      tabs={
+        [
+          ["hardware", "Hardware"],
+          ["simulator", "Simulator"],
+        ] as const
+      }
       value={rightTab}
       onChange={setRightTab}
     />
@@ -543,10 +574,19 @@ export function Workbench() {
   );
   const cargoManifest = pioProject ? null : findCargoManifest(activePath, allFilePaths);
   // Identifies what an upload goes to, so a result is only shown for the same target.
-  const uploadTarget = [workspace.id, cargoManifest ?? sketchDir, boardResolution.fqbn, activePioEnv?.name ?? ""].join("|");
+  const uploadTarget = [
+    workspace.id,
+    cargoManifest ?? sketchDir,
+    boardResolution.fqbn,
+    activePioEnv?.name ?? "",
+  ].join("|");
   uploadTargetRef.current = uploadTarget;
   const uploadState =
-    uploadResult && uploadResult.target === uploadTarget ? (uploadResult.ok ? "ok" : "failed") : null;
+    uploadResult && uploadResult.target === uploadTarget
+      ? uploadResult.ok
+        ? "ok"
+        : "failed"
+      : null;
   const buildBlockedReason = useMemo(() => {
     if (cargoManifest) return null;
     if (isBoardResolving) {
@@ -558,7 +598,14 @@ export function Workbench() {
       activePioAnalysis,
       boardResolution.source,
     );
-  }, [cargoManifest, isBoardResolving, pioProject, activePioEnv, activePioAnalysis, boardResolution.source]);
+  }, [
+    cargoManifest,
+    isBoardResolving,
+    pioProject,
+    activePioEnv,
+    activePioAnalysis,
+    boardResolution.source,
+  ]);
   const quickMatches = useMemo(() => {
     const q = quickQuery.trim().toLowerCase();
     if (!q) return allFilePaths;
@@ -570,12 +617,15 @@ export function Workbench() {
     () => parseCompilerProblems(lastBuildLog, lastBuildRemap),
     [lastBuildLog, lastBuildRemap],
   );
-  const arduinoLibraries = tree.find((entry) => entry.path === "/libraries")?.children
-    ?.filter((entry) => entry.type === "dir" && !entry.name.startsWith("."))
-    .map((entry) => entry.name) ?? [];
-  const missingLibrary = lastBuildWorkspace === workspace && lastBuildSummary?.ok === false
-    ? findMissingLibrary(problems, activePioEnv?.libDeps ?? arduinoLibraries, allFilePaths)
-    : null;
+  const arduinoLibraries =
+    tree
+      .find((entry) => entry.path === "/libraries")
+      ?.children?.filter((entry) => entry.type === "dir" && !entry.name.startsWith("."))
+      .map((entry) => entry.name) ?? [];
+  const missingLibrary =
+    lastBuildWorkspace === workspace && lastBuildSummary?.ok === false
+      ? findMissingLibrary(problems, activePioEnv?.libDeps ?? arduinoLibraries, allFilePaths)
+      : null;
   const errorCount = useMemo(
     () => problems.filter((p) => p.severity === "error").length,
     [problems],
@@ -627,8 +677,11 @@ export function Workbench() {
 
   const readGuestText = async (filePath: string): Promise<string | null> => {
     const vm = runtimeRef.current?.vm;
-    if (!vm || !filePath.startsWith("/") || filePath.includes("\n") || filePath.includes("\0")) return null;
-    const result = await vm.exec("bash", ["-lc", `cat ${shellQuote(filePath)}`], { maxBuffer: 2 * 1024 * 1024 });
+    if (!vm || !filePath.startsWith("/") || filePath.includes("\n") || filePath.includes("\0"))
+      return null;
+    const result = await vm.exec("bash", ["-lc", `cat ${shellQuote(filePath)}`], {
+      maxBuffer: 2 * 1024 * 1024,
+    });
     if (result.exitCode !== 0) return null;
     return result.stdout;
   };
@@ -670,31 +723,34 @@ export function Workbench() {
   );
   const openFileRef = useRef(openFile);
   openFileRef.current = openFile;
-  const getSourceAccess = useCallback(() => ({
-    async readText(path: string) {
-      try {
-        return await workspaceRef.current.readFileText(path);
-      } catch {
-        return readGuestText(path);
-      }
-    },
-    async listDir(path: string) {
-      const current = workspaceRef.current;
-      if (!isWorkspaceBackend(current)) return [];
-      try {
-        const entries = await current.fs.readdir(path);
-        return entries.map((entry) => ({
-          name: entry.name,
-          type: entry.type === "dir" ? "dir" as const : "file" as const,
-        }));
-      } catch {
-        return [];
-      }
-    },
-    openFile(path: string) {
-      return openFileRef.current(path);
-    },
-  }), []);
+  const getSourceAccess = useCallback(
+    () => ({
+      async readText(path: string) {
+        try {
+          return await workspaceRef.current.readFileText(path);
+        } catch {
+          return readGuestText(path);
+        }
+      },
+      async listDir(path: string) {
+        const current = workspaceRef.current;
+        if (!isWorkspaceBackend(current)) return [];
+        try {
+          const entries = await current.fs.readdir(path);
+          return entries.map((entry) => ({
+            name: entry.name,
+            type: entry.type === "dir" ? ("dir" as const) : ("file" as const),
+          }));
+        } catch {
+          return [];
+        }
+      },
+      openFile(path: string) {
+        return openFileRef.current(path);
+      },
+    }),
+    [],
+  );
 
   const closeTab = useCallback(
     (filePath: string) => {
@@ -713,9 +769,8 @@ export function Workbench() {
     if (portManagerRef.current) return portManagerRef.current;
     if (!portManagerPromiseRef.current) {
       portManagerPromiseRef.current = (async () => {
-        const { DevicePortManager: PortManagerCtor } = await import(
-          "../hardware/device-port-manager.ts"
-        );
+        const { DevicePortManager: PortManagerCtor } =
+          await import("../hardware/device-port-manager.ts");
         const pm = new PortManagerCtor({
           onLog: (msg) => setBuildLogs((prev) => `${prev}${msg}\n`),
         });
@@ -871,12 +926,15 @@ export function Workbench() {
         setSelectedPioEnv((prev) =>
           prev && parsed?.environments.some((env) => env.name === prev)
             ? prev
-            : parsed?.defaultEnvName ?? null,
+            : (parsed?.defaultEnvName ?? null),
         );
       } catch (error) {
         if (!cancelled) {
-          if (error instanceof PlatformIOConfigAccessError && window.showOpenFilePicker &&
-              dismissedConfigPrompt.current !== workspace) {
+          if (
+            error instanceof PlatformIOConfigAccessError &&
+            window.showOpenFilePicker &&
+            dismissedConfigPrompt.current !== workspace
+          ) {
             setConfigPromptError(null);
             setConfigPromptWorkspace(workspace);
           }
@@ -1032,28 +1090,31 @@ export function Workbench() {
     })();
   }, []);
 
-  const mountWorkspace = useCallback((next: WorkspaceBackend) => {
-    const runtime = runtimeRef.current!;
-    const vm = runtime.vm;
-    const mount = workspaceMountQueue.current.then(async () => {
-      if (!vm || runtime.vm !== vm || workspaceRef.current !== next) return;
+  const mountWorkspace = useCallback(
+    (next: WorkspaceBackend) => {
+      const runtime = runtimeRef.current!;
+      const vm = runtime.vm;
+      const mount = workspaceMountQueue.current.then(async () => {
+        if (!vm || runtime.vm !== vm || workspaceRef.current !== next) return;
 
-      // The shell starts in /workspace and keeps the old mount busy until it exits.
-      const shell = shellPtyRef.current;
-      shellPtyRef.current = null;
-      await shell?.close();
-      await runtime.mountWorkspace(next);
-      setMountedWorkspace(next);
-      if (workspaceRef.current === next) await attachShellPty(vm);
-    });
-    workspaceMountQueue.current = mount.catch((error) => {
-      if (workspaceRef.current !== next) return;
-      const message = `Could not mount workspace: ${error instanceof Error ? error.message : String(error)}`;
-      setStatusNotice(message);
-      appendBuildLog(`\n[embed-ide] ${message}\n`);
-    });
-    return workspaceMountQueue.current;
-  }, [appendBuildLog, attachShellPty]);
+        // The shell starts in /workspace and keeps the old mount busy until it exits.
+        const shell = shellPtyRef.current;
+        shellPtyRef.current = null;
+        await shell?.close();
+        await runtime.mountWorkspace(next);
+        setMountedWorkspace(next);
+        if (workspaceRef.current === next) await attachShellPty(vm);
+      });
+      workspaceMountQueue.current = mount.catch((error) => {
+        if (workspaceRef.current !== next) return;
+        const message = `Could not mount workspace: ${error instanceof Error ? error.message : String(error)}`;
+        setStatusNotice(message);
+        appendBuildLog(`\n[embed-ide] ${message}\n`);
+      });
+      return workspaceMountQueue.current;
+    },
+    [appendBuildLog, attachShellPty],
+  );
 
   useEffect(() => {
     if (runtimeRef.current?.state.status === "ready" && isWorkspaceBackend(workspace)) {
@@ -1135,7 +1196,9 @@ export function Workbench() {
             const { LocalDirectoryFs } = await import("../fs/local-directory-fs.ts");
             if (!active) return;
             if (!isWorkspaceBackend(workspaceRef.current)) {
-              const localWs = new LocalDirectoryFs(recent.handle, { platformIOConfig: recent.platformIOConfig });
+              const localWs = new LocalDirectoryFs(recent.handle, {
+                platformIOConfig: recent.platformIOConfig,
+              });
               setWorkspace(localWs);
               bootWorkspace = localWs;
             } else {
@@ -1182,7 +1245,9 @@ export function Workbench() {
             await attachShellPty(vm);
           }
         } catch (err) {
-          appendBuildLog(`\nBuild tools didn't start: ${err instanceof Error ? err.message : String(err)}\n`);
+          appendBuildLog(
+            `\nBuild tools didn't start: ${err instanceof Error ? err.message : String(err)}\n`,
+          );
         }
       })();
     });
@@ -1236,8 +1301,9 @@ export function Workbench() {
       const pm = await ensurePortManager();
       pm.unbindKernel();
       shellPtyRef.current = null;
-      setShellLogs((prev) =>
-        `${prev}\n[embed-ide] Rebooting unkernel (${next?.cpus ?? "default"} CPUs, ${next?.memoryMiB ? formatMemoryMiB(next.memoryMiB) : "default memory"}, JIT ${next?.jit === false ? "off" : "on"}, worker ${next?.worker === false ? "off" : "on"})...\n`,
+      setShellLogs(
+        (prev) =>
+          `${prev}\n[embed-ide] Rebooting unkernel (${next?.cpus ?? "default"} CPUs, ${next?.memoryMiB ? formatMemoryMiB(next.memoryMiB) : "default memory"}, JIT ${next?.jit === false ? "off" : "on"}, worker ${next?.worker === false ? "off" : "on"})...\n`,
       );
 
       const vm = await runtime.reboot(ws, detected, next);
@@ -1276,10 +1342,11 @@ export function Workbench() {
       const gen = persistGenRef.current;
       const id = `imported:${Date.now()}`;
 
-      const persistImport = () => savePersistedImportedWorkspace(
-        { id, label: rootName, files },
-        () => persistGenRef.current !== gen,
-      );
+      const persistImport = () =>
+        savePersistedImportedWorkspace(
+          { id, label: rootName, files },
+          () => persistGenRef.current !== gen,
+        );
 
       if (workspace.isLocal) {
         // The running shell can hold the old mount open. Boot on the imported copy.
@@ -1292,18 +1359,22 @@ export function Workbench() {
 
       saveWorkspaceSessionHint({ kind: "imported", id, label: rootName });
       setNeedsLocalReconnect(false);
-      setWorkspace(new ImportedFolderFs({
-        id,
-        label: rootName,
-        files,
-        onMutation: makeMutationHandler(gen),
-      }));
+      setWorkspace(
+        new ImportedFolderFs({
+          id,
+          label: rootName,
+          files,
+          onMutation: makeMutationHandler(gen),
+        }),
+      );
       void persistImport().catch(() => undefined);
 
       const details: string[] = [`${files.size} files`];
       if (skippedCount > 0) details.push(`${skippedCount} ignored`);
       if (truncatedCount > 0) {
-        details.push(`${truncatedCount} omitted beyond ${MAX_IMPORTED_FILES.toLocaleString()} limit`);
+        details.push(
+          `${truncatedCount} omitted beyond ${MAX_IMPORTED_FILES.toLocaleString()} limit`,
+        );
       }
       setStatusNotice(
         `Opened folder "${rootName}" (${details.join(", ")}). Saved in browser across refreshes; use Download to export edits.`,
@@ -1325,7 +1396,9 @@ export function Workbench() {
       if (paths[0]) {
         await openFile(paths[0]);
       }
-      setStatusNotice(`Imported ${paths.length} file${paths.length === 1 ? "" : "s"} into ${sketchDir}`);
+      setStatusNotice(
+        `Imported ${paths.length} file${paths.length === 1 ? "" : "s"} into ${sketchDir}`,
+      );
     } catch (err) {
       setStatusNotice(err instanceof Error ? err.message : String(err));
     }
@@ -1373,7 +1446,8 @@ export function Workbench() {
         window.showOpenFilePicker(),
         import("../fs/local-directory-fs.ts"),
       ]);
-      if (!handle || !(workspace instanceof LocalDirectoryFs) || workspaceRef.current !== workspace) return;
+      if (!handle || !(workspace instanceof LocalDirectoryFs) || workspaceRef.current !== workspace)
+        return;
       const platformIOConfig = await workspace.linkPlatformIOConfig(handle);
       configRevisionRef.current += 1;
       setConfigRevision(configRevisionRef.current);
@@ -1404,7 +1478,11 @@ export function Workbench() {
     saveWorkspaceSessionHint({ kind: "local", name: recentRecord.name });
     setNeedsLocalReconnect(false);
     void clearPersistedImportedWorkspace().catch(() => undefined);
-    setWorkspace(new LocalDirectoryFs(recentRecord.handle, { platformIOConfig: recentRecord.platformIOConfig }));
+    setWorkspace(
+      new LocalDirectoryFs(recentRecord.handle, {
+        platformIOConfig: recentRecord.platformIOConfig,
+      }),
+    );
     setStatusNotice(null);
   };
 
@@ -1458,7 +1536,8 @@ export function Workbench() {
 
   const handleCreateProject = async (options: Parameters<typeof createNewProjectFiles>[0]) => {
     const files = createNewProjectFiles(options);
-    if (!window.showDirectoryPicker) throw new Error("This browser does not support creating project folders.");
+    if (!window.showDirectoryPicker)
+      throw new Error("This browser does not support creating project folders.");
     if (tabsRef.current.some((tab) => tab.externalConflict && tab.content !== tab.savedContent)) {
       throw new Error("Resolve the conflicting editor changes before creating a project.");
     }
@@ -1469,7 +1548,9 @@ export function Workbench() {
     const name = options.name.trim();
     for await (const [entry] of parent.entries()) {
       if (entry.toLowerCase() === name.toLowerCase()) {
-        throw new Error(`“${name}” already exists in the selected folder. Choose another name or parent folder.`);
+        throw new Error(
+          `“${name}” already exists in the selected folder. Choose another name or parent folder.`,
+        );
       }
     }
 
@@ -1483,9 +1564,11 @@ export function Workbench() {
     setNeedsLocalReconnect(false);
     setRecentRecord({ id: "last-workspace", name: handle.name, handle, updatedAt: Date.now() });
     setWorkspace(project);
-    setStatusNotice(options.kind === "rust"
-      ? `Created ${name}.`
-      : `Created ${name}. Open Library Manager to add a library.`);
+    setStatusNotice(
+      options.kind === "rust"
+        ? `Created ${name}.`
+        : `Created ${name}. Open Library Manager to add a library.`,
+    );
   };
 
   const openLibraryManager = (query = "") => {
@@ -1493,9 +1576,13 @@ export function Workbench() {
     setProjectDialog("libraries");
   };
 
-  const handleAddLibrary = async (library: LibrarySearchResult, version: string): Promise<string> => {
+  const handleAddLibrary = async (
+    library: LibrarySearchResult,
+    version: string,
+  ): Promise<string> => {
     if (pioProject) {
-      if (!activePioEnv || !library.owner) throw new Error("Select a PlatformIO environment and registry library.");
+      if (!activePioEnv || !library.owner)
+        throw new Error("Select a PlatformIO environment and registry library.");
       const path = pioProject.configPath;
       const saved = await workspace.readFileText(path);
       const tab = tabsRef.current.find((entry) => entry.path === path);
@@ -1504,12 +1591,19 @@ export function Workbench() {
         throw new Error("Resolve the conflicting platformio.ini changes before adding a library.");
       }
       const updated = upsertPlatformIOLibrary(dirty ? tab.content : saved, {
-        environment: activePioEnv.name, owner: library.owner, name: library.name, version,
+        environment: activePioEnv.name,
+        owner: library.owner,
+        name: library.name,
+        version,
       });
       if (updated !== saved) await workspace.writeFileText(path, updated);
-      setTabs((prev) => prev.map((entry) => entry.path === path
-        ? { ...entry, content: updated, savedContent: updated, externalConflict: false }
-        : entry));
+      setTabs((prev) =>
+        prev.map((entry) =>
+          entry.path === path
+            ? { ...entry, content: updated, savedContent: updated, externalConflict: false }
+            : entry,
+        ),
+      );
       setPioProject(parsePlatformIOIni(updated, path));
       configRevisionRef.current += 1;
       setConfigRevision(configRevisionRef.current);
@@ -1518,12 +1612,16 @@ export function Workbench() {
 
     const runtime = runtimeRef.current;
     const vm = runtime?.vm;
-    if (!vm || mountedWorkspace !== workspace) throw new Error("Wait for the project to mount before installing libraries.");
+    if (!vm || mountedWorkspace !== workspace)
+      throw new Error("Wait for the project to mount before installing libraries.");
     const yamlPath = sketchDir === "/" ? "/sketch.yaml" : `${sketchDir}/sketch.yaml`;
-    const sketchConfig = tabsRef.current.find((tab) => tab.path === yamlPath)?.content
-      ?? await workspace.readFileText(yamlPath).catch(() => null);
+    const sketchConfig =
+      tabsRef.current.find((tab) => tab.path === yamlPath)?.content ??
+      (await workspace.readFileText(yamlPath).catch(() => null));
     if (/^default_profile[ \t]*:[ \t]*[^\s#]/m.test(sketchConfig ?? "")) {
-      throw new Error("This sketch uses a build profile. Add the library to that profile in sketch.yaml.");
+      throw new Error(
+        "This sketch uses a build profile. Add the library to that profile in sketch.yaml.",
+      );
     }
     const result = await installArduinoLibrary(vm, {
       name: library.name,
@@ -1532,7 +1630,9 @@ export function Workbench() {
       onLog: appendBuildLog,
     });
     if (result.unresolvedDeps.length > 0) {
-      throw new Error(`Could not install ${result.unresolvedDeps.join(", ")}. See Build Output for details.`);
+      throw new Error(
+        `Could not install ${result.unresolvedDeps.join(", ")}. See Build Output for details.`,
+      );
     }
     await refreshTreeAndOpenTabs(workspace);
     return `Installed ${library.name}@${version}. Verify to compile.`;
@@ -1809,15 +1909,23 @@ export function Workbench() {
           const durationMs = performance.now() - start;
           setLastBuildSummary({ ok, durationMs });
           if (artifact) {
-            const firmware = await vm.exec("cat", [artifact.path], { encoding: "buffer", maxBuffer: 5 * 1024 * 1024 });
+            const firmware = await vm.exec("cat", [artifact.path], {
+              encoding: "buffer",
+              maxBuffer: 5 * 1024 * 1024,
+            });
             if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
-            if (firmware.exitCode !== 0 || firmware.stdout.length === 0) throw new Error("Could not read the built UF2 file.");
-            appendBuildLog(`\n[embed-ide] Built ${artifact.filename} in ${(durationMs / 1000).toFixed(1)}s.\n`);
+            if (firmware.exitCode !== 0 || firmware.stdout.length === 0)
+              throw new Error("Could not read the built UF2 file.");
+            appendBuildLog(
+              `\n[embed-ide] Built ${artifact.filename} in ${(durationMs / 1000).toFixed(1)}s.\n`,
+            );
             if (options?.saveUf2 && workspaceRef.current === workspace) {
               setUploadResult({ ok: true, target: uploadTargetRef.current });
               setFirmwareToSave({
                 filename: artifact.filename,
-                blob: new Blob([new Uint8Array(firmware.stdout)], { type: "application/octet-stream" }),
+                blob: new Blob([new Uint8Array(firmware.stdout)], {
+                  type: "application/octet-stream",
+                }),
               });
             }
           } else {
@@ -1903,8 +2011,9 @@ export function Workbench() {
         });
         if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
 
-        const baseRemap =
-          snapshot.pioCompileOptions ? buildBaseRemap(snapshot, snapshot.pioCompileOptions) : undefined;
+        const baseRemap = snapshot.pioCompileOptions
+          ? buildBaseRemap(snapshot, snapshot.pioCompileOptions)
+          : undefined;
         if (outcome.stagedFileMap || outcome.hasRealSketchIno !== undefined) {
           setLastBuildRemap({
             ...baseRemap,
@@ -1914,9 +2023,13 @@ export function Workbench() {
         }
 
         ok = outcome.exitCode === 0;
-        const simulatableBuildPath = ok && snapshot.fqbn.includes(":avr:") ? outcome.buildPath : undefined;
+        const simulatableBuildPath =
+          ok && snapshot.fqbn.includes(":avr:") ? outcome.buildPath : undefined;
         if (simulatableBuildPath) {
-          setSimulatableBuild((prev) => ({ buildPath: simulatableBuildPath, id: (prev?.id ?? 0) + 1 }));
+          setSimulatableBuild((prev) => ({
+            buildPath: simulatableBuildPath,
+            id: (prev?.id ?? 0) + 1,
+          }));
         }
         setLastBuildSummary({
           ok,
@@ -1933,7 +2046,9 @@ export function Workbench() {
           setLastBuildSummary(null);
           return { ok: false, snapshot };
         }
-        appendBuildLog(`\n[embed-ide] Cannot build: ${error instanceof Error ? error.message : String(error)}\n`);
+        appendBuildLog(
+          `\n[embed-ide] Cannot build: ${error instanceof Error ? error.message : String(error)}\n`,
+        );
         setLastBuildSummary({ ok: false, durationMs: 0 });
         return { ok: false, snapshot };
       } finally {
@@ -2040,9 +2155,7 @@ export function Workbench() {
     setBottomTab("build");
     try {
       if (!pm.board || pm.board.connectionId !== expectedConnectionId) {
-        appendBuildLog(
-          "\nUpload stopped: the board was unplugged during the build.\n",
-        );
+        appendBuildLog("\nUpload stopped: the board was unplugged during the build.\n");
         setUploadResult({ ok: false, target });
         return;
       }
@@ -2070,9 +2183,7 @@ export function Workbench() {
       );
     } catch (err) {
       setUploadResult({ ok: false, target });
-      appendBuildLog(
-        `\nUpload failed: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
+      appendBuildLog(`\nUpload failed: ${err instanceof Error ? err.message : String(err)}\n`);
     } finally {
       setBusyAction(null);
     }
@@ -2156,14 +2267,13 @@ export function Workbench() {
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const isBusy = busyAction !== null || projectDialog !== null;
   // Shown in Build Output before the first build: why Verify is unavailable, or how to start.
-  const buildPlaceholder =
-    vmProblem
-      ? vmProblem
-      : runtimeState.status !== "ready"
-        ? "Starting build tools… Verify is available once they are ready."
-        : !isVmReady
-          ? "Mounting project..."
-          : (buildBlockedReason ?? "Click Verify to compile.");
+  const buildPlaceholder = vmProblem
+    ? vmProblem
+    : runtimeState.status !== "ready"
+      ? "Starting build tools… Verify is available once they are ready."
+      : !isVmReady
+        ? "Mounting project..."
+        : (buildBlockedReason ?? "Click Verify to compile.");
 
   // Global VS Code keyboard shortcuts.
   useEffect(() => {
@@ -2202,7 +2312,8 @@ export function Workbench() {
   // Cursor Undo binding and the browser's view-source shortcut.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "u") return;
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "u")
+        return;
       e.preventDefault();
       e.stopPropagation();
       if (isVmReady && !isBusy && !settingsOpen && !quickOpen && !buildBlockedReason) {
@@ -2213,9 +2324,10 @@ export function Workbench() {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [buildBlockedReason, handleBuildAndFlash, isBusy, isVmReady, quickOpen, settingsOpen]);
 
-  const activeFileName = activePath ? activePath.split("/").pop() ?? activePath : "No file";
+  const activeFileName = activePath ? (activePath.split("/").pop() ?? activePath) : "No file";
 
-  const vmTone = runtimeState.status === "ready" ? "ok" : runtimeState.status === "error" ? "err" : "warn";
+  const vmTone =
+    runtimeState.status === "ready" ? "ok" : runtimeState.status === "error" ? "err" : "warn";
   const statusChip =
     "inline-flex h-5 items-center gap-1.5 rounded-ctl px-1.5 whitespace-nowrap hover:bg-white/8 hover:text-fg-bright";
 
@@ -2266,7 +2378,11 @@ export function Workbench() {
           )}
 
           {recentRecord && !workspace.isLocal && !needsLocalReconnect && (
-            <Button variant="secondary" className="truncate" onClick={() => void handleReconnectRecent()}>
+            <Button
+              variant="secondary"
+              className="truncate"
+              onClick={() => void handleReconnectRecent()}
+            >
               Reconnect {recentRecord.name}
             </Button>
           )}
@@ -2292,7 +2408,9 @@ export function Workbench() {
           <span className="truncate">
             {workspace.label} — <strong className="font-medium text-fg">{activeFileName}</strong>
           </span>
-          <kbd className="rounded-ctl border border-border-strong px-1 font-mono text-[10px] text-fg-muted">⌘P</kbd>
+          <kbd className="rounded-ctl border border-border-strong px-1 font-mono text-[10px] text-fg-muted">
+            ⌘P
+          </kbd>
         </button>
 
         {/* VM telemetry + layout toggles */}
@@ -2327,40 +2445,48 @@ export function Workbench() {
       {needsLocalReconnect && recentRecord && !workspace.isLocal && (
         <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs text-fg">
           <span>
-            Local folder <strong className="font-semibold text-fg-bright">{recentRecord.name}</strong>{" "}
-            needs permission to remount after refresh.
+            Local folder{" "}
+            <strong className="font-semibold text-fg-bright">{recentRecord.name}</strong> needs
+            permission to remount after refresh.
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <Button variant="primary" className="h-6" onClick={() => void handleReconnectRecent()}>
               Reconnect {recentRecord.name}
             </Button>
-            <Button variant="secondary" className="h-6" onClick={() => void handleSwitchToStarter()}>
+            <Button
+              variant="secondary"
+              className="h-6"
+              onClick={() => void handleSwitchToStarter()}
+            >
               Use Starter
             </Button>
           </div>
         </div>
       )}
 
-      {caps && (!caps.support.ok || (!cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
-        <div className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
-          {!caps.support.ok ? (
-            <span>
-              Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
-              Chrome/Edge 137+, Firefox 153+, or Safari 27+.
-            </span>
-          ) : caps.canUseWebUsb && caps.serialBlockedReason ? (
-            <span>
-              Edit, compile &amp; Direct USB (WebUSB) active. Web Serial disabled ({caps.serialBlockedReason}). Use Direct USB for CH340/CP210x/FTDI/PL2303 boards.
-            </span>
-          ) : (
-            <span>
-              Edit &amp; compile active. USB flashing disabled (
-              {caps.serialBlockedReason ?? caps.usbBlockedReason ?? "unsupported browser"}). Use
-              desktop Chromium over HTTPS or localhost for USB flashing.
-            </span>
-          )}
-        </div>
-      )}
+      {caps &&
+        (!caps.support.ok ||
+          (!cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
+          <div className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
+            {!caps.support.ok ? (
+              <span>
+                Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
+                Chrome/Edge 137+, Firefox 153+, or Safari 27+.
+              </span>
+            ) : caps.canUseWebUsb && caps.serialBlockedReason ? (
+              <span>
+                Edit, compile &amp; Direct USB (WebUSB) active. Web Serial disabled (
+                {caps.serialBlockedReason}). Use Direct USB for CH340/CP210x/FTDI/PL2303 boards.
+              </span>
+            ) : (
+              <span>
+                Edit &amp; compile active. USB flashing disabled (
+                {caps.serialBlockedReason ?? caps.usbBlockedReason ?? "unsupported browser"}). Use
+                desktop Chromium over HTTPS or localhost for USB flashing.
+              </span>
+            )}
+          </div>
+        )}
 
       {statusNotice && (
         <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-border-strong bg-raised px-3 py-1.5 text-xs text-fg">
@@ -2457,52 +2583,61 @@ export function Workbench() {
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <Panel className="min-h-0 flex-1">
             <div className="min-h-0 flex-1">
-            <MonacoEditorPane
-              tabs={tabs}
-              activePath={activePath}
-              workspaceLabel={workspace.label}
-              arduinoProjectDir={activePioAnalysis?.isArduinoFramework ? pioProject?.projectDir ?? null : null}
-              cppProject={cppProject}
-              getSourceAccess={getSourceAccess}
-              getKernel={() => runtimeRef.current?.vm ?? null}
-              getTargetFamily={() => {
-                if (activePioAnalysis?.boardMapping.family) return activePioAnalysis.boardMapping.family;
-                const fqbn = boardResolution.fqbn ?? "";
-                if (fqbn.includes("esp32")) return "esp32";
-                if (fqbn.includes("avr")) return "avr";
-                return null;
-              }}
-              onStatus={(message) => setStatusNotice(message)}
-              onSelectTab={setActivePath}
-              onCloseTab={closeTab}
-              onChangeContent={(filePath, value) => {
-                if (isExamplesWorkspace && examplesNote === "off") setExamplesNote("on");
-                setTabs((prev) =>
-                  prev.map((t) => (t.path === filePath ? { ...t, content: value } : t)),
-                );
-              }}
-              onSaveFile={(filePath) => void handleSaveFile(filePath)}
-              onResolveConflict={(filePath, action) => void handleResolveConflict(filePath, action)}
-              onCursorChange={setCursorPos}
-              canBuild={isVmReady && !buildBlockedReason}
-              canFlash={isVmReady && Boolean(cargoManifest || caps?.canFlashHardware) && !buildBlockedReason}
-              busyAction={busyAction}
-              isStoppingBuild={stoppingBuild}
-              onBuild={() => void handleBuild()}
-              onStopBuild={handleStopBuild}
-              onBuildAndFlash={() => void handleBuildAndFlash()}
-              showRunActions={!(showRightInspector && rightTab === "hardware")}
-              uploadLabel={cargoManifest ? "Save UF2…" : "Upload"}
-              onDownloadFile={
-                !workspace.isLocal
-                  ? (tab) => downloadTextFile(tab.name, tab.content)
-                  : undefined
-              }
-            />
+              <MonacoEditorPane
+                tabs={tabs}
+                activePath={activePath}
+                workspaceLabel={workspace.label}
+                arduinoProjectDir={
+                  activePioAnalysis?.isArduinoFramework ? (pioProject?.projectDir ?? null) : null
+                }
+                cppProject={cppProject}
+                getSourceAccess={getSourceAccess}
+                getKernel={() => runtimeRef.current?.vm ?? null}
+                getTargetFamily={() => {
+                  if (activePioAnalysis?.boardMapping.family)
+                    return activePioAnalysis.boardMapping.family;
+                  const fqbn = boardResolution.fqbn ?? "";
+                  if (fqbn.includes("esp32")) return "esp32";
+                  if (fqbn.includes("avr")) return "avr";
+                  return null;
+                }}
+                onStatus={(message) => setStatusNotice(message)}
+                onSelectTab={setActivePath}
+                onCloseTab={closeTab}
+                onChangeContent={(filePath, value) => {
+                  if (isExamplesWorkspace && examplesNote === "off") setExamplesNote("on");
+                  setTabs((prev) =>
+                    prev.map((t) => (t.path === filePath ? { ...t, content: value } : t)),
+                  );
+                }}
+                onSaveFile={(filePath) => void handleSaveFile(filePath)}
+                onResolveConflict={(filePath, action) =>
+                  void handleResolveConflict(filePath, action)
+                }
+                onCursorChange={setCursorPos}
+                canBuild={isVmReady && !buildBlockedReason}
+                canFlash={
+                  isVmReady &&
+                  Boolean(cargoManifest || caps?.canFlashHardware) &&
+                  !buildBlockedReason
+                }
+                busyAction={busyAction}
+                isStoppingBuild={stoppingBuild}
+                onBuild={() => void handleBuild()}
+                onStopBuild={handleStopBuild}
+                onBuildAndFlash={() => void handleBuildAndFlash()}
+                showRunActions={!(showRightInspector && rightTab === "hardware")}
+                uploadLabel={cargoManifest ? "Save UF2…" : "Upload"}
+                onDownloadFile={
+                  !workspace.isLocal ? (tab) => downloadTextFile(tab.name, tab.content) : undefined
+                }
+              />
             </div>
             {isExamplesWorkspace && examplesNote === "on" && activeTab && (
               <div className="m-2 flex shrink-0 items-center gap-2 rounded-ctl border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-xs">
-                <span className="min-w-0 flex-1">Changes to examples are lost when you reload the page.</span>
+                <span className="min-w-0 flex-1">
+                  Changes to examples are lost when you reload the page.
+                </span>
                 <Button onClick={() => downloadTextFile(activeTab.name, activeTab.content)}>
                   Download {activeTab.name}
                 </Button>
@@ -2527,7 +2662,9 @@ export function Workbench() {
               isBuilding={busyAction === "build"}
               isStoppingBuild={stoppingBuild}
               onStopBuild={handleStopBuild}
-              onFindLibrary={missingLibrary && !isBusy ? () => openLibraryManager(missingLibrary) : undefined}
+              onFindLibrary={
+                missingLibrary && !isBusy ? () => openLibraryManager(missingLibrary) : undefined
+              }
               serialLogs={serialLogs}
               serialMonitorActive={monitorActive}
               serialBaudRate={baudRate}
@@ -2536,7 +2673,11 @@ export function Workbench() {
               onChangeBaudRate={(b) => void handleChangeBaudRate(b)}
               onToggleMonitor={() => void handleToggleMonitor()}
               serialSource={simulator.loaded ? "simulator" : "board"}
-              onRunInSimulator={simulatableBuild && isVmReady && !isBusy ? () => void handleRunInSimulator() : undefined}
+              onRunInSimulator={
+                simulatableBuild && isVmReady && !isBusy
+                  ? () => void handleRunInSimulator()
+                  : undefined
+              }
               onSendSerial={async (text) => {
                 if (simulator.loaded) simulator.sendSerial(text);
                 else await ensurePortManager().then((pm) => pm.sendMonitorInput(text));
@@ -2545,7 +2686,7 @@ export function Workbench() {
               shellLogs={shellLogs}
               shellReady={shellPtyRef.current !== null && isVmReady}
               onSendShellCommand={(cmd) => {
-                shellPtyRef.current?.write(`${cmd}\n`);
+                void shellPtyRef.current?.write(`${cmd}\n`);
               }}
               onClearShellLogs={() => setShellLogs("")}
               problems={problems}
@@ -2576,54 +2717,61 @@ export function Workbench() {
               onResize={setRightInspectorWidth}
               title="Drag to resize right sidebar"
             />
-            <div className={cx("h-full min-h-0 flex-col", rightTab === "hardware" ? "flex" : "hidden")}>
-            <HardwareInspectorPane
-              headerTitle={rightTabs}
-              onClose={() => setShowRightInspector(false)}
-              cargoManifest={cargoManifest}
-              boardResolution={boardResolution}
-              onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
-              onSaveSketchYaml={() => void handleSaveSketchYaml()}
-              caps={caps}
-              boardInfo={boardInfo}
-              onConnectBoard={() => void handleConnectBoard()}
-              onConnectUsb={() => void handleConnectUsb()}
-              onOpenSerialMonitor={() => {
-                setShowBottomPanel(true);
-                setBottomTab("serial");
-              }}
-              isVmReady={isVmReady}
-              isConnectingBoard={isConnectingBoard}
-              busyAction={busyAction}
-              isStoppingBuild={stoppingBuild}
-              onBuild={() => void handleBuild()}
-              onStopBuild={handleStopBuild}
-              onBuildAndFlash={() => void handleBuildAndFlash()}
-              memoryUsage={memoryUsage}
-              lastBuildSummary={lastBuildSummary}
-              uploadState={uploadState}
-              vmError={vmProblem}
-              onRetryBoot={() => void rebootVm(machineSettings)}
-              onOpenSettings={() => setSettingsOpen(true)}
-              platformio={
-                pioProject
-                  ? {
-                      project: pioProject,
-                      activeEnv: activePioEnv,
-                      analysis: activePioAnalysis,
-                      onSelectEnv: setSelectedPioEnv,
-                      ...(boardResolution.source === "saved-preference"
-                        ? { onResetBoardToPlatformIO: () => void handleResetBoardToPlatformIO() }
-                        : {}),
-                    }
-                  : null
-              }
-              buildBlockedReason={buildBlockedReason}
-            />
+            <div
+              className={cx("h-full min-h-0 flex-col", rightTab === "hardware" ? "flex" : "hidden")}
+            >
+              <HardwareInspectorPane
+                headerTitle={rightTabs}
+                onClose={() => setShowRightInspector(false)}
+                cargoManifest={cargoManifest}
+                boardResolution={boardResolution}
+                onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
+                onSaveSketchYaml={() => void handleSaveSketchYaml()}
+                caps={caps}
+                boardInfo={boardInfo}
+                onConnectBoard={() => void handleConnectBoard()}
+                onConnectUsb={() => void handleConnectUsb()}
+                onOpenSerialMonitor={() => {
+                  setShowBottomPanel(true);
+                  setBottomTab("serial");
+                }}
+                isVmReady={isVmReady}
+                isConnectingBoard={isConnectingBoard}
+                busyAction={busyAction}
+                isStoppingBuild={stoppingBuild}
+                onBuild={() => void handleBuild()}
+                onStopBuild={handleStopBuild}
+                onBuildAndFlash={() => void handleBuildAndFlash()}
+                memoryUsage={memoryUsage}
+                lastBuildSummary={lastBuildSummary}
+                uploadState={uploadState}
+                vmError={vmProblem}
+                onRetryBoot={() => void rebootVm(machineSettings)}
+                onOpenSettings={() => setSettingsOpen(true)}
+                platformio={
+                  pioProject
+                    ? {
+                        project: pioProject,
+                        activeEnv: activePioEnv,
+                        analysis: activePioAnalysis,
+                        onSelectEnv: setSelectedPioEnv,
+                        ...(boardResolution.source === "saved-preference"
+                          ? { onResetBoardToPlatformIO: () => void handleResetBoardToPlatformIO() }
+                          : {}),
+                      }
+                    : null
+                }
+                buildBlockedReason={buildBlockedReason}
+              />
             </div>
             {/* Stays mounted while the Hardware tab shows so the stage keeps its state. */}
             {(rightTab === "simulator" || simulator.loaded) && (
-              <div className={cx("h-full min-h-0 flex-col", rightTab === "simulator" ? "flex" : "hidden")}>
+              <div
+                className={cx(
+                  "h-full min-h-0 flex-col",
+                  rightTab === "simulator" ? "flex" : "hidden",
+                )}
+              >
                 <SimulatorPane
                   headerTitle={rightTabs}
                   sim={simulator}
@@ -2656,7 +2804,10 @@ export function Workbench() {
               className={cx(statusChip, vmProblem && "text-err")}
               title={vmProblem ?? runtimeState.stageLabel}
             >
-              <StatusDot tone={vmProblem ? "err" : vmTone} pulse={!vmProblem && vmTone === "warn"} />
+              <StatusDot
+                tone={vmProblem ? "err" : vmTone}
+                pulse={!vmProblem && vmTone === "warn"}
+              />
               <span>
                 {runtimeState.status === "error"
                   ? "Build tools failed"
@@ -2709,7 +2860,11 @@ export function Workbench() {
                 setShowBottomPanel(true);
                 setBottomTab("build");
               }}
-              className={cx(statusChip, "hidden sm:inline-flex", lastBuildSummary.ok ? "text-ok" : "text-err")}
+              className={cx(
+                statusChip,
+                "hidden sm:inline-flex",
+                lastBuildSummary.ok ? "text-ok" : "text-err",
+              )}
             >
               {lastBuildSummary.ok ? "✓ Built" : "✗ Failed"}{" "}
               {(lastBuildSummary.durationMs / 1000).toFixed(1)}s
@@ -2881,11 +3036,13 @@ export function Workbench() {
           Link PlatformIO config
         </h2>
         <p className="mt-2 text-ui">
-          The browser blocked the check for platformio.ini. If this is a PlatformIO project,
-          select its original config file to keep working in the mounted folder.
+          The browser blocked the check for platformio.ini. If this is a PlatformIO project, select
+          its original config file to keep working in the mounted folder.
         </p>
         {configPromptError && (
-          <p role="alert" className="mt-3 text-ui text-err">{configPromptError}</p>
+          <p role="alert" className="mt-3 text-ui text-err">
+            {configPromptError}
+          </p>
         )}
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="ghost" onClick={dismissConfigPrompt}>
@@ -2912,9 +3069,15 @@ export function Workbench() {
           dependencies={activePioEnv?.libDeps ?? []}
           installed={arduinoLibraries}
           initialQuery={libraryQuery}
-          unavailableReason={pioProject
-            ? activePioEnv ? undefined : "Select a valid PlatformIO environment to add libraries."
-            : isVmReady ? undefined : "Wait for the project to mount before installing libraries."}
+          unavailableReason={
+            pioProject
+              ? activePioEnv
+                ? undefined
+                : "Select a valid PlatformIO environment to add libraries."
+              : isVmReady
+                ? undefined
+                : "Wait for the project to mount before installing libraries."
+          }
           onAdd={handleAddLibrary}
           onClose={() => setProjectDialog(null)}
         />

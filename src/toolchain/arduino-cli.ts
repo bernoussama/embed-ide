@@ -84,9 +84,10 @@ export interface BoardResolution {
 export function parseSketchYamlFqbn(yamlText: string): string | null {
   for (const rawLine of yamlText.split(/\r?\n/)) {
     const stripped = rawLine.replace(/#.*$/, "").trim();
-    const match = /^default_fqbn\s*:\s*["']?([a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+(?::[^\s"']+)?)["']?\s*$/.exec(
-      stripped,
-    );
+    const match =
+      /^default_fqbn\s*:\s*["']?([a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+(?::[^\s"']+)?)["']?\s*$/.exec(
+        stripped,
+      );
     if (match?.[1]) {
       return match[1];
     }
@@ -347,12 +348,10 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
   const effectiveProjectPrefix = projectPrefix === "/" ? "" : projectPrefix;
   const srcRel = (remap?.srcDir ?? "src").replace(/^\/+|\/+$/g, "") || "src";
   const libRel = (remap?.libDir ?? "lib").replace(/^\/+|\/+$/g, "") || "lib";
-  const libdepsRel = (remap?.libdepsDir ?? ".pio/libdeps").replace(/^\/+|\/+$/g, "") || ".pio/libdeps";
+  const libdepsRel =
+    (remap?.libdepsDir ?? ".pio/libdeps").replace(/^\/+|\/+$/g, "") || ".pio/libdeps";
   const toProjectPath = (rel: string, subPath: string): string => {
-    const base =
-      rel === "."
-        ? effectiveProjectPrefix || "/"
-        : `${effectiveProjectPrefix}/${rel}`;
+    const base = rel === "." ? effectiveProjectPrefix || "/" : `${effectiveProjectPrefix}/${rel}`;
     const cleanSub = subPath.replace(/^\/+/, "");
     if (!cleanSub) return base || "/";
     return base === "/" ? `/${cleanSub}` : `${base}/${cleanSub}`;
@@ -431,7 +430,9 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
       ) {
         file = toProjectPath(srcRel, fallbackInoMatch[1]);
       } else {
-        const fallbackLibMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/libs\/(?:lib|0)(?:\/(.*))?$/.exec(file);
+        const fallbackLibMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/libs\/(?:lib|0)(?:\/(.*))?$/.exec(
+          file,
+        );
         if (fallbackLibMatch) {
           file = toProjectPath(libRel, fallbackLibMatch[1] ?? "");
         }
@@ -528,11 +529,7 @@ async function runStreamingBash(
 
   let end: Awaited<typeof proc.ended>;
   try {
-    [end] = await Promise.all([
-      proc.ended,
-      drain(proc.stdout, decOut),
-      drain(proc.stderr, decErr),
-    ]);
+    [end] = await Promise.all([proc.ended, drain(proc.stdout, decOut), drain(proc.stderr, decErr)]);
   } finally {
     cleanup();
   }
@@ -558,7 +555,7 @@ const TOOLCHAIN_DATA_SHIM = [
   '  ln -sfn "$f" "/tmp/arduino-data/$(basename "$f")"',
   "done",
   "if [ ! -e /tmp/arduino-data/library_index.json ]; then",
-  '  printf \'{"libraries":[]}\\n\' > /tmp/arduino-data/library_index.json',
+  "  printf '{\"libraries\":[]}\\n' > /tmp/arduino-data/library_index.json",
   "fi",
 ].join("\n");
 
@@ -676,7 +673,12 @@ function categorizePlatformIOBuildFlags(
       continue;
     }
 
-    if (flag.startsWith("-Wl,") || flag.startsWith("-Map=") || flag === "-nostdlib" || flag.startsWith("-specs=")) {
+    if (
+      flag.startsWith("-Wl,") ||
+      flag.startsWith("-Map=") ||
+      flag === "-nostdlib" ||
+      flag.startsWith("-specs=")
+    ) {
       ldFlags.push(flag);
       continue;
     }
@@ -755,10 +757,12 @@ function buildPlatformIOCompileScript(
   const jobs = Math.max(1, req.cpus ?? 1);
   const verboseFlag = req.verbose ? " -v" : "";
   const guestProjectDir = resolveGuestSketchPath(pio.projectDir);
-  const guestSrcDir = resolveWorkspaceGuestPath(guestProjectDir, pio.srcDir) ?? `${guestProjectDir}/src`;
+  const guestSrcDir =
+    resolveWorkspaceGuestPath(guestProjectDir, pio.srcDir) ?? `${guestProjectDir}/src`;
   const guestIncludeDir =
     resolveWorkspaceGuestPath(guestProjectDir, pio.includeDir) ?? `${guestProjectDir}/include`;
-  const guestLibDir = resolveWorkspaceGuestPath(guestProjectDir, pio.libDir) ?? `${guestProjectDir}/lib`;
+  const guestLibDir =
+    resolveWorkspaceGuestPath(guestProjectDir, pio.libDir) ?? `${guestProjectDir}/lib`;
   const guestLibdepsRoot =
     resolveWorkspaceGuestPath(guestProjectDir, pio.libdepsDir ?? ".pio/libdeps") ??
     `${guestProjectDir}/.pio/libdeps`;
@@ -1264,7 +1268,7 @@ PY
     PROP_ARGS+=(--build-property "recipe.c.combine.pattern=$COMBINE_PATTERN")
   fi
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --build-path ${shellQuote(buildPath)} ${"${LIB_ARGS[@]+\"${LIB_ARGS[@]}\"}"} ${"${PROP_ARGS[@]+\"${PROP_ARGS[@]}\"}"} "$STAGE_SKETCH"
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --build-path ${shellQuote(buildPath)} ${'${LIB_ARGS[@]+"${LIB_ARGS[@]}"}'} ${'${PROP_ARGS[@]+"${PROP_ARGS[@]}"}'} "$STAGE_SKETCH"
 `;
 }
 
@@ -1322,7 +1326,9 @@ export function buildUploadScript(req: UploadRequest, buildPath: string): string
   if (req.platformio) {
     const stageSketch = `${stageDirForPlatformIO(req.projectKey, req.fqbn, req.platformio.envName)}/sketch`;
     const speedFlag =
-      req.platformio.uploadSpeed && Number.isFinite(req.platformio.uploadSpeed) && req.platformio.uploadSpeed > 0
+      req.platformio.uploadSpeed &&
+      Number.isFinite(req.platformio.uploadSpeed) &&
+      req.platformio.uploadSpeed > 0
         ? ` --upload-property ${shellQuote(`upload.speed=${Math.floor(req.platformio.uploadSpeed)}`)}`
         : "";
     return `
@@ -1407,7 +1413,9 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
     } else {
       const guestSketch = resolveGuestSketchPath(req.sketchPath);
       const workspacePath = guestSketch.replace(/^\/workspace(?=\/|$)/, "").replace(/\/$/, "");
-      stagedFileMap = { [`${stagedArduinoSketchPath(guestSketch, buildPath)}/`]: `${workspacePath}/` };
+      stagedFileMap = {
+        [`${stagedArduinoSketchPath(guestSketch, buildPath)}/`]: `${workspacePath}/`,
+      };
     }
 
     return {

@@ -14,7 +14,13 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { isBoardType, movePart, removePart, type Diagram, type PartBinding } from "../simulator/diagram.ts";
+import {
+  isBoardType,
+  movePart,
+  removePart,
+  type Diagram,
+  type PartBinding,
+} from "../simulator/diagram.ts";
 import { partSpec, type PartKind } from "../simulator/parts.ts";
 import { PinLevel } from "../simulator/pins.ts";
 
@@ -110,12 +116,19 @@ function PartNodeView({ data, selected }: NodeProps<PartNode>) {
   }, [data.el]);
 
   const { control } = data;
-  const hole = control && `${control.x}px ${control.y}px, ${control.x}px ${control.y + control.height}px, ${control.x + control.width}px ${control.y + control.height}px, ${control.x + control.width}px ${control.y}px, ${control.x}px ${control.y}px`;
+  const hole =
+    control &&
+    `${control.x}px ${control.y}px, ${control.x}px ${control.y + control.height}px, ${control.x + control.width}px ${control.y + control.height}px, ${control.x + control.width}px ${control.y}px, ${control.x}px ${control.y}px`;
   return (
-    <div className={`relative rounded-ctl outline-offset-4 ${selected ? "outline outline-1 outline-accent" : ""}`}>
+    <div
+      className={`relative rounded-ctl outline-offset-4 ${selected ? "outline outline-1 outline-accent" : ""}`}
+    >
       <div ref={mount} />
       {hole && (
-        <div className="absolute inset-0" style={{ clipPath: `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${hole})` }} />
+        <div
+          className="absolute inset-0"
+          style={{ clipPath: `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${hole})` }}
+        />
       )}
       {data.handles.map((h) => (
         <Handle
@@ -124,7 +137,20 @@ function PartNodeView({ data, selected }: NodeProps<PartNode>) {
           type="source"
           position={h.position}
           isConnectable={false}
-          style={{ left: h.x, top: h.y, right: "auto", bottom: "auto", width: 1, height: 1, minWidth: 0, minHeight: 0, border: 0, background: "transparent", transform: "translate(-50%, -50%)", pointerEvents: "none" }}
+          style={{
+            left: h.x,
+            top: h.y,
+            right: "auto",
+            bottom: "auto",
+            width: 1,
+            height: 1,
+            minWidth: 0,
+            minHeight: 0,
+            border: 0,
+            background: "transparent",
+            transform: "translate(-50%, -50%)",
+            pointerEvents: "none",
+          }}
         />
       ))}
     </div>
@@ -157,7 +183,16 @@ interface StageProps {
  * part; grab any other point of them, or any other part, to move it. The slide switch is one piece: a
  * click toggles it, a drag of more than 4 px moves it instead.
  */
-export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, onAnalog, onChange }: StageProps) {
+export function SimulatorStage({
+  diagram,
+  bindings,
+  levels,
+  duty,
+  freq,
+  onPin,
+  onAnalog,
+  onChange,
+}: StageProps) {
   const holderRef = useRef<HTMLDivElement>(null);
   const elements = useRef(new Map<string, WokwiElement>());
   const [layout, setLayout] = useState<Layout | null>(null);
@@ -169,7 +204,10 @@ export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, o
   const inputValues = useRef(new Map<string, number>());
 
   // Moving a part changes the diagram but not what the elements are, so only rebuild on these.
-  const structureKey = useMemo(() => JSON.stringify(diagram.parts.map((p) => [p.id, p.type, p.attrs])), [diagram]);
+  const structureKey = useMemo(
+    () => JSON.stringify(diagram.parts.map((p) => [p.id, p.type, p.attrs])),
+    [diagram],
+  );
   const bindingsKey = useMemo(() => JSON.stringify(bindings), [bindings]);
 
   // Create the elements for the current diagram, measure them, and wire up inputs.
@@ -202,7 +240,7 @@ export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, o
       }
       // Lit elements only render once connected; measure them off-canvas at native scale.
       holder.replaceChildren(...created.values());
-      await Promise.all([...created.values()].map((el) => el.updateComplete));
+      await Promise.all([...created.values()].map((el) => el.updateComplete ?? Promise.resolve()));
       if (cancelled) return;
       elements.current = created;
 
@@ -215,12 +253,21 @@ export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, o
         const host = el.getBoundingClientRect();
         const kind = partSpec(part.type)?.kind;
         const selector = kind && CONTROL_SELECTOR[kind];
-        const c = selector ? el.shadowRoot?.querySelector(selector)?.getBoundingClientRect() : undefined;
+        const c = selector
+          ? el.shadowRoot?.querySelector(selector)?.getBoundingClientRect()
+          : undefined;
         placed.set(part.id, {
           width,
           height,
-          pins: new Map((el.pinInfo ?? []).map((p) => [p.name, { id: p.name, x: p.x, y: p.y, position: exitSide(p, width, height) }])),
-          control: c ? { x: c.left - host.left, y: c.top - host.top, width: c.width, height: c.height } : null,
+          pins: new Map(
+            (el.pinInfo ?? []).map((p) => [
+              p.name,
+              { id: p.name, x: p.x, y: p.y, position: exitSide(p, width, height) },
+            ]),
+          ),
+          control: c
+            ? { x: c.left - host.left, y: c.top - host.top, width: c.width, height: c.height }
+            : null,
         });
       }
       setLayout({ parts: placed, unsupported });
@@ -277,7 +324,9 @@ export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, o
         const placed = layout.parts.get(part.id);
         const el = elements.current.get(part.id);
         if (!placed || !el) return [];
-        const handles = [...placed.pins.values()].filter((h) => connected.has(`${part.id}:${h.id}`));
+        const handles = [...placed.pins.values()].filter((h) =>
+          connected.has(`${part.id}:${h.id}`),
+        );
         return [
           {
             ...old.get(part.id),
@@ -299,7 +348,11 @@ export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, o
     return diagram.connections.flatMap((c, i): Edge[] => {
       const [source = "", sourcePin = ""] = c.from.split(":");
       const [target = "", targetPin = ""] = c.to.split(":");
-      if (!layout.parts.get(source)?.pins.has(sourcePin) || !layout.parts.get(target)?.pins.has(targetPin)) return [];
+      if (
+        !layout.parts.get(source)?.pins.has(sourcePin) ||
+        !layout.parts.get(target)?.pins.has(targetPin)
+      )
+        return [];
       return [
         {
           id: String(i),
@@ -347,7 +400,6 @@ export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, o
     }
   }, [levels, duty, freq, bindings, diagram, layout]);
 
-
   return (
     <div
       className="absolute inset-0"
@@ -367,10 +419,17 @@ export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, o
           onNodeDragStart={() => (suppressClick.current = true)}
           onNodeDragStop={(_, __, dragged) => {
             setTimeout(() => (suppressClick.current = false), 0);
-            const moved = dragged.reduce((d, n) => movePart(d, n.id, Math.round(n.position.x), Math.round(n.position.y)), latest.current.diagram);
+            const moved = dragged.reduce(
+              (d, n) => movePart(d, n.id, Math.round(n.position.x), Math.round(n.position.y)),
+              latest.current.diagram,
+            );
             latest.current.onChange(moved);
           }}
-          onNodesDelete={(deleted) => latest.current.onChange(deleted.reduce((d, n) => removePart(d, n.id), latest.current.diagram))}
+          onNodesDelete={(deleted) =>
+            latest.current.onChange(
+              deleted.reduce((d, n) => removePart(d, n.id), latest.current.diagram),
+            )
+          }
           deleteKeyCode="Delete"
           nodesConnectable={false}
           connectionMode={ConnectionMode.Loose}
@@ -384,7 +443,12 @@ export function SimulatorStage({ diagram, bindings, levels, duty, freq, onPin, o
           fitViewOptions={FIT_OPTIONS}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
-          <Controls showInteractive={false} fitViewOptions={FIT_OPTIONS} position="bottom-right" orientation="horizontal" />
+          <Controls
+            showInteractive={false}
+            fitViewOptions={FIT_OPTIONS}
+            position="bottom-right"
+            orientation="horizontal"
+          />
           {layout.unsupported.length > 0 && (
             <Panel position="top-right" className="max-w-[60%] text-label text-fg-dim">
               Not shown (unsupported): {layout.unsupported.join(", ")}

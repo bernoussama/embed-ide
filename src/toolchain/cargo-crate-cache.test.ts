@@ -1,5 +1,5 @@
 import type { KernelHandle } from "unkernel/web";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { cacheCargoCrate, CARGO_CRATE_CACHE_NAME, type LockedCrate } from "./cargo-crate-cache.ts";
 
 const SAMPLE_CRATE: LockedCrate = {
@@ -49,9 +49,9 @@ describe("cacheCargoCrate", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(vm.exec).toHaveBeenCalledTimes(1);
     expect(storage.open).toHaveBeenCalledWith(CARGO_CRATE_CACHE_NAME);
-    const cached = buckets.get(CARGO_CRATE_CACHE_NAME)?.get(
-      "https://static.crates.io/crates/cortex-m/cortex-m-0.7.7.crate",
-    );
+    const cached = buckets
+      .get(CARGO_CRATE_CACHE_NAME)
+      ?.get("https://static.crates.io/crates/cortex-m/cortex-m-0.7.7.crate");
     expect(cached).toBeDefined();
     expect(new Uint8Array(await cached!.arrayBuffer())).toEqual(payload);
   });
@@ -91,8 +91,14 @@ describe("cacheCargoCrate", () => {
     const goodPayload = new Uint8Array([4, 5, 6]);
     const fetchImpl = vi.fn(async () => new Response(goodPayload, { status: 200 }));
     const vm = {
-      exec: vi.fn()
-        .mockResolvedValueOnce({ stdout: "", stderr: "RuntimeError: checksum mismatch: expected aaa, got bbb", exitCode: 1, signal: null })
+      exec: vi
+        .fn()
+        .mockResolvedValueOnce({
+          stdout: "",
+          stderr: "RuntimeError: checksum mismatch: expected aaa, got bbb",
+          exitCode: 1,
+          signal: null,
+        })
         .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0, signal: null }),
     } as unknown as KernelHandle;
     const { storage, buckets } = createMemoryCacheStorage();

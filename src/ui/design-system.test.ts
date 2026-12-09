@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 // UI code must style through design tokens (src/styles.css @theme) and src/ui primitives.
 // Tailwind's default palette is cleared, so these classes would silently render nothing.
@@ -12,7 +12,11 @@ const SRC = join(import.meta.dirname, "..");
 
 function tsxFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? tsxFiles(join(dir, e.name)) : e.name.endsWith(".tsx") ? [join(dir, e.name)] : [],
+    e.isDirectory()
+      ? tsxFiles(join(dir, e.name))
+      : e.name.endsWith(".tsx")
+        ? [join(dir, e.name)]
+        : [],
   );
 }
 

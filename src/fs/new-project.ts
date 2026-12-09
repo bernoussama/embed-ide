@@ -22,10 +22,13 @@ export function createNewProjectFiles(options: {
 }): Map<string, string> {
   const name = options.name.trim();
   if (!/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,62}$/.test(name)) {
-    throw new Error("Use up to 63 letters, numbers, spaces, underscores, or hyphens. Start with a letter or number.");
+    throw new Error(
+      "Use up to 63 letters, numbers, spaces, underscores, or hyphens. Start with a letter or number.",
+    );
   }
   if (options.kind === "rust") {
-    if (options.fqbn !== RP2040_ZERO_BOARD.fqbn) throw new Error(`Unsupported Rust board: ${options.fqbn}`);
+    if (options.fqbn !== RP2040_ZERO_BOARD.fqbn)
+      throw new Error(`Unsupported Rust board: ${options.fqbn}`);
     return createRp2040ZeroStarterFiles();
   }
   const preset = BOARD_PRESETS.find((board) => board.fqbn === options.fqbn);
@@ -41,7 +44,10 @@ export function createNewProjectFiles(options: {
   const pio = PIO_BOARDS[options.fqbn];
   if (!pio) throw new Error(`Unsupported PlatformIO board: ${options.fqbn}`);
   return new Map([
-    ["platformio.ini", `[env:${identifier}]\nplatform = ${pio.platform}\nboard = ${pio.board}\nframework = arduino\n`],
+    [
+      "platformio.ini",
+      `[env:${identifier}]\nplatform = ${pio.platform}\nboard = ${pio.board}\nframework = arduino\n`,
+    ],
     ["src/main.cpp", sketch],
   ]);
 }

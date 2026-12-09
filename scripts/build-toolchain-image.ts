@@ -97,7 +97,11 @@ async function runHostCommand(cmd: string, args: string[]): Promise<void> {
   });
 }
 
-async function stageFromSpikeDisk(distroPath: string, diskPath: string, stageDir: string): Promise<void> {
+async function stageFromSpikeDisk(
+  distroPath: string,
+  diskPath: string,
+  stageDir: string,
+): Promise<void> {
   console.log("[build:toolchain] Booting unkernel on spike-data.img to prepare /opt/toolchains...");
   const vm = await createKernel({
     worker: true,
@@ -126,8 +130,8 @@ async function stageFromSpikeDisk(distroPath: string, diskPath: string, stageDir
 #!/bin/sh
 export PYTHONHOME=/opt/toolchains/python
 export PYTHONPATH=/opt/toolchains/python/lib/python3.13/site-packages
-export LD_LIBRARY_PATH="/opt/toolchains/python/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-exec /opt/toolchains/python/bin/python3.13 "\$@"
+export LD_LIBRARY_PATH="/opt/toolchains/python/lib\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec /opt/toolchains/python/bin/python3.13 "$@"
 SH
        sudo chmod +x /opt/toolchains/bin/python3 /opt/toolchains/python/bin/python3.13
        /opt/toolchains/bin/python3 -c "import serial; print('bundled python3 + pyserial OK')"
@@ -157,8 +161,14 @@ SH
       ...PRUNED_ESP32_TOOLS.map((t) => `--exclude=./arduino15/packages/esp32/tools/${t}/*/*`),
       ...PRUNED_ARDUINO_TOOLS.map((t) => `--exclude=./arduino15/packages/arduino/tools/${t}/*/*`),
     ];
-    const tarProc = await vm.spawn("tar", [...excludeArgs, "-cf", "-", "-C", "/opt/toolchains", "."], { pty: false });
-    const hostTar = spawn("tar", ["-xf", "-", "-C", stageDir], { stdio: ["pipe", "inherit", "inherit"] });
+    const tarProc = await vm.spawn(
+      "tar",
+      [...excludeArgs, "-cf", "-", "-C", "/opt/toolchains", "."],
+      { pty: false },
+    );
+    const hostTar = spawn("tar", ["-xf", "-", "-C", stageDir], {
+      stdio: ["pipe", "inherit", "inherit"],
+    });
 
     const pump = (async () => {
       const reader = tarProc.stdout.getReader();
@@ -205,14 +215,20 @@ async function pruneStage(stageDir: string): Promise<void> {
   await rm(path.join(stageDir, "arduino15/tmp"), { recursive: true, force: true });
   await rm(path.join(stageDir, "arduino15/library_index.json"), { force: true });
   await rm(path.join(stageDir, "arduino15/library_index.json.sig"), { force: true });
-  await writeFile(path.join(stageDir, "arduino15/library_index.json"), '{"libraries":[]}\n', "utf8");
+  await writeFile(
+    path.join(stageDir, "arduino15/library_index.json"),
+    '{"libraries":[]}\n',
+    "utf8",
+  );
   await rm(path.join(stageDir, "python/lib/python3.13/test"), { recursive: true, force: true });
 
   for (const tool of PRUNED_ESP32_TOOLS) {
     await emptyToolVersionsKeepingStub(path.join(stageDir, "arduino15/packages/esp32/tools", tool));
   }
   for (const tool of PRUNED_ARDUINO_TOOLS) {
-    await emptyToolVersionsKeepingStub(path.join(stageDir, "arduino15/packages/arduino/tools", tool));
+    await emptyToolVersionsKeepingStub(
+      path.join(stageDir, "arduino15/packages/arduino/tools", tool),
+    );
   }
 
   const after = await dirSizeBytes(stageDir);
@@ -225,7 +241,9 @@ async function packErofs(stageDir: string, erofsPath: string): Promise<void> {
   const outDir = path.dirname(erofsPath);
   const outName = path.basename(erofsPath);
 
-  console.log(`[build:toolchain] Packing ${erofsPath} via Docker erofs-utils (zstd level 9, -C131072, label=embedtc)...`);
+  console.log(
+    `[build:toolchain] Packing ${erofsPath} via Docker erofs-utils (zstd level 9, -C131072, label=embedtc)...`,
+  );
   await runHostCommand("docker", [
     "run",
     "--rm",
@@ -243,7 +261,9 @@ async function packErofs(stageDir: string, erofsPath: string): Promise<void> {
 }
 
 async function verifyOfflineCompile(distroPublicPath: string, erofsPath: string): Promise<void> {
-  console.log("[build:toolchain] Verifying 100% OFFLINE compilation on stock Debian + read-only embedtc EROFS...");
+  console.log(
+    "[build:toolchain] Verifying 100% OFFLINE compilation on stock Debian + read-only embedtc EROFS...",
+  );
   const workspaceFs = new MemoryFs({
     "blink-avr": { "blink-avr.ino": BLINK_AVR },
     "custom-esp32": { "custom-esp32.ino": BLINK_ESP32 },
@@ -302,8 +322,13 @@ async function verifyOfflineCompile(distroPublicPath: string, erofsPath: string)
 
     const assertCleanOutput = (label: string, res: { stdout: string; stderr: string }) => {
       const combined = `${res.stdout}\n${res.stderr}`;
-      if (combined.includes("Downloading index") || combined.includes("Error initializing instance")) {
-        throw new Error(`${label} emitted offline index/init errors:\n${res.stdout}\n${res.stderr}`);
+      if (
+        combined.includes("Downloading index") ||
+        combined.includes("Error initializing instance")
+      ) {
+        throw new Error(
+          `${label} emitted offline index/init errors:\n${res.stdout}\n${res.stderr}`,
+        );
       }
     };
 
@@ -324,7 +349,9 @@ async function verifyOfflineCompile(distroPublicPath: string, erofsPath: string)
       throw new Error(`Offline AVR compile failed:\n${avrRes.stdout}\n${avrRes.stderr}`);
     }
     assertCleanOutput("Offline AVR compile", avrRes);
-    console.log(`[build:toolchain] Offline AVR compile PASS in ${avrMs} ms:\n${avrRes.stdout.trim()}`);
+    console.log(
+      `[build:toolchain] Offline AVR compile PASS in ${avrMs} ms:\n${avrRes.stdout.trim()}`,
+    );
 
     // ESP32 compile offline using seeded core cache
     const espStart = performance.now();
@@ -344,7 +371,8 @@ async function verifyOfflineCompile(distroPublicPath: string, erofsPath: string)
     }
     assertCleanOutput("Offline ESP32 compile", espRes);
     const reusedCore =
-      espRes.stdout.includes("Using previously compiled file:") && espRes.stdout.includes("core/core.a");
+      espRes.stdout.includes("Using previously compiled file:") &&
+      espRes.stdout.includes("core/core.a");
     console.log(
       `[build:toolchain] Offline ESP32 compile PASS in ${espMs} ms (reused core.a=${reusedCore}):\n${espRes.stdout.trim().split("\n").slice(-6).join("\n")}`,
     );

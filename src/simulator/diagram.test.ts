@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import {
   addPart,
   DEFAULT_DIAGRAM,
@@ -60,7 +60,10 @@ describe("resolveBindings", () => {
           { type: "wokwi-led", id: "b" },
           { type: "wokwi-led", id: "floating" },
         ],
-        connections: [["uno:9", "a:A", "green"], ["a:A", "b:A", "green"]],
+        connections: [
+          ["uno:9", "a:A", "green"],
+          ["a:A", "b:A", "green"],
+        ],
       }),
     );
     expect(resolveBindings(diagram)).toEqual([
@@ -71,7 +74,9 @@ describe("resolveBindings", () => {
 
   it("rejects invalid diagrams and picks the diagram.json next to the sketch, else the root one", () => {
     expect(() => parseDiagram("{}")).toThrow(/parts/);
-    expect(findDiagramPath(["/a/diagram.json", "/diagram.json", "/a/a.ino"], "/a")).toBe("/a/diagram.json");
+    expect(findDiagramPath(["/a/diagram.json", "/diagram.json", "/a/a.ino"], "/a")).toBe(
+      "/a/diagram.json",
+    );
     expect(findDiagramPath(["/a/diagram.json", "/diagram.json"], "/b")).toBe("/diagram.json");
     expect(findDiagramPath(["/a/diagram.json"], "/b")).toBeNull();
     expect(parsePinLabel("GND.1")).toBeNull();
@@ -83,13 +88,19 @@ describe("editing parts", () => {
   it("adds a part wired to the chosen pins plus its GND/5V rails, in a free spot", () => {
     const { diagram, partId } = addPart(DEFAULT_DIAGRAM, "rgb-led", [9, 10, 11]);
     expect(partId).toBe("rgb1");
-    expect(diagram.connections.filter((c) => c.from.startsWith("rgb1:")).map((c) => [c.from, c.to])).toEqual([
+    expect(
+      diagram.connections.filter((c) => c.from.startsWith("rgb1:")).map((c) => [c.from, c.to]),
+    ).toEqual([
       ["rgb1:R", "uno:9"],
       ["rgb1:G", "uno:10"],
       ["rgb1:B", "uno:11"],
       ["rgb1:COM", "uno:GND.1"],
     ]);
-    expect(resolveBindings(diagram)).toContainEqual({ kind: "rgb-led", partId: "rgb1", channels: [9, 10, 11] });
+    expect(resolveBindings(diagram)).toContainEqual({
+      kind: "rgb-led",
+      partId: "rgb1",
+      channels: [9, 10, 11],
+    });
 
     const added = diagram.parts.find((p) => p.id === "rgb1")!;
     const overlaps = DEFAULT_DIAGRAM.parts.some(
@@ -102,15 +113,27 @@ describe("editing parts", () => {
 
   it("removes a part with all its wires, and rewires a pin in place", () => {
     const withPot = addPart(DEFAULT_DIAGRAM, "photoresistor", [15]).diagram;
-    expect(partSignalPins(withPot, withPot.parts.find((p) => p.id === "ldr1")!)).toEqual([15]);
+    expect(
+      partSignalPins(
+        withPot,
+        withPot.parts.find((p) => p.id === "ldr1")!,
+      ),
+    ).toEqual([15]);
 
     const removed = removePart(withPot, "btn1");
     expect(removed.parts.map((p) => p.id)).toEqual(["uno", "led1", "pot1", "ldr1"]);
-    expect(removed.connections.some((c) => c.from.startsWith("btn1:") || c.to.startsWith("btn1:"))).toBe(false);
+    expect(
+      removed.connections.some((c) => c.from.startsWith("btn1:") || c.to.startsWith("btn1:")),
+    ).toBe(false);
 
     const rewired = setPartPin(removed, "led1", "A", 5);
     expect(rewired.connections[0]).toEqual({ from: "led1:A", to: "uno:5", color: "green" });
-    expect(resolveBindings(rewired)[0]).toEqual({ kind: "led", partId: "led1", pin: 5, activeLow: false });
+    expect(resolveBindings(rewired)[0]).toEqual({
+      kind: "led",
+      partId: "led1",
+      pin: 5,
+      activeLow: false,
+    });
   });
 
   it("round-trips through diagram.json and keeps fields it doesn't use", () => {
@@ -151,7 +174,10 @@ describe("movePart", () => {
       }),
     );
     const moved = movePart(diagram, "uno", 40.5, -12);
-    expect(moved.parts.map((p) => [p.id, p.left, p.top])).toEqual([["uno", 40.5, -12], ["led1", 6, 5]]);
+    expect(moved.parts.map((p) => [p.id, p.left, p.top])).toEqual([
+      ["uno", 40.5, -12],
+      ["led1", 6, 5],
+    ]);
     expect(moved.connections).toEqual(diagram.connections);
     const saved = JSON.parse(serializeDiagram(moved));
     expect(saved.parts[0]).toMatchObject({ id: "uno", left: 40.5, top: -12, rotate: 90 });

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   FakeSerialBackend,
   FakeUsbBackend,
@@ -20,7 +20,11 @@ import {
 function createMockKernelForSerial(options?: {
   usbAttach?: (backend: UsbBackend) => Promise<number>;
   usbDetach?: (slot: number) => Promise<void>;
-  onExec?: (file: string, args: string[], opts?: { input?: string }) => {
+  onExec?: (
+    file: string,
+    args: string[],
+    opts?: { input?: string },
+  ) => {
     stdout: string;
     stderr: string;
     exitCode: number;
@@ -108,7 +112,11 @@ function createMockKernelForSerial(options?: {
   };
 }
 
-function makeFakeWebUsbDevice(vendorId = 0x1a86, productId = 0x7523, productName = "USB Serial"): WebUsbDevice {
+function makeFakeWebUsbDevice(
+  vendorId = 0x1a86,
+  productId = 0x7523,
+  productName = "USB Serial",
+): WebUsbDevice {
   const target = new EventTarget();
   return Object.assign(target, {
     vendorId,
@@ -143,7 +151,12 @@ function makeFakeWebSerialPort(): WebSerialPort {
     close: async () => {},
     getInfo: () => ({ usbVendorId: 0x303a, usbProductId: 0x1001 }),
     setSignals: async () => {},
-    getSignals: async () => ({ clearToSend: true, dataCarrierDetect: false, dataSetReady: true, ringIndicator: false }),
+    getSignals: async () => ({
+      clearToSend: true,
+      dataCarrierDetect: false,
+      dataSetReady: true,
+      ringIndicator: false,
+    }),
   });
 }
 
@@ -171,12 +184,7 @@ describe("DevicePortManager", () => {
       events.push("upload:run");
     });
 
-    expect(events).toEqual([
-      "monitor:spawn",
-      "monitor:kill",
-      "upload:run",
-      "monitor:spawn",
-    ]);
+    expect(events).toEqual(["monitor:spawn", "monitor:kill", "upload:run", "monitor:spawn"]);
     expect(manager.isMonitorActive).toBe(true);
 
     // Ensure monitor still resumes if upload rejects
@@ -356,10 +364,10 @@ describe("DevicePortManager", () => {
     const busyMgr = new DevicePortManager({ ttyProbeIntervalMs: 5, ttyProbeTimeoutMs: 50 });
     busyMgr.bindKernel(busyVm);
     await expect(
-      busyMgr.attachCustomUsbBackend(
-        new FakeUsbBackend({ vendorId: 0x1a86, productId: 0x7523 }),
-        { usbVendorId: 0x1a86, usbProductId: 0x7523 },
-      ),
+      busyMgr.attachCustomUsbBackend(new FakeUsbBackend({ vendorId: 0x1a86, productId: 0x7523 }), {
+        usbVendorId: 0x1a86,
+        usbProductId: 0x7523,
+      }),
     ).rejects.toThrow(/Web Serial/);
 
     const usbDetach = vi.fn(async () => {});

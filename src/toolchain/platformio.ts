@@ -1206,14 +1206,20 @@ export function parsePlatformIOIni(
       }
 
       const targetSectionRaw = expr.slice(0, dotIdx).trim();
-      const targetOption = expr.slice(dotIdx + 1).trim().toLowerCase();
+      const targetOption = expr
+        .slice(dotIdx + 1)
+        .trim()
+        .toLowerCase();
       if (!targetSectionRaw || !targetOption) {
         recordUnresolved(fullMatch, "expected ${section.option}");
         return fullMatch;
       }
 
       if (targetSectionRaw.toLowerCase() === "sysenv") {
-        recordUnresolved(fullMatch, "environment variables are unavailable in offline browser builds");
+        recordUnresolved(
+          fullMatch,
+          "environment variables are unavailable in offline browser builds",
+        );
         return "";
       }
 
@@ -1433,7 +1439,9 @@ export function parsePlatformIOIni(
   };
 }
 
-function detectPlatformFamily(platform: string | undefined): "avr" | "esp32" | "unsupported" | null {
+function detectPlatformFamily(
+  platform: string | undefined,
+): "avr" | "esp32" | "unsupported" | null {
   if (!platform) return null;
   const trimmed = platform.trim().toLowerCase();
   if (!trimmed) return null;
@@ -1508,7 +1516,8 @@ export function mapPlatformIOBoardToFqbn(
   }
 
   const looksEsp32 =
-    platformFamily === "esp32" || (normalizedBoard !== undefined && normalizedBoard.includes("esp32"));
+    platformFamily === "esp32" ||
+    (normalizedBoard !== undefined && normalizedBoard.includes("esp32"));
   if (looksEsp32) {
     let fqbn: string | null = null;
     if (!normalizedBoard) {
@@ -1657,7 +1666,8 @@ export function analyzePlatformIOEnvironment(
   if (boardMapping.fqbn === null) {
     diagnostics.push({
       severity: "error",
-      code: boardMapping.family === null && env.platform ? "unsupported-platform" : "unsupported-board",
+      code:
+        boardMapping.family === null && env.platform ? "unsupported-platform" : "unsupported-board",
       envName: env.name,
       message: boardMapping.reason ?? `[env:${env.name}] has an unsupported board or platform.`,
     });
@@ -1819,9 +1829,12 @@ export async function readWorkspacePlatformIOProject(
     let blockedLookup: Error | undefined;
     let dir = activePath ? parentDirOf(activePath) : "/";
     for (;;) {
-      const path = listedPath && parentDirOf(listedPath) === dir
-        ? listedPath
-        : dir === "/" ? "/platformio.ini" : `${dir}/platformio.ini`;
+      const path =
+        listedPath && parentDirOf(listedPath) === dir
+          ? listedPath
+          : dir === "/"
+            ? "/platformio.ini"
+            : `${dir}/platformio.ini`;
       try {
         return parsePlatformIOIni(await workspace.readFileText(path), path);
       } catch (error) {
@@ -1847,7 +1860,10 @@ export async function readWorkspacePlatformIOProject(
     : null;
 }
 
-function findFirstFileByExt(entries: readonly WorkspaceEntry[], preferredExt: string): string | null {
+function findFirstFileByExt(
+  entries: readonly WorkspaceEntry[],
+  preferredExt: string,
+): string | null {
   for (const entry of entries) {
     if (entry.type === "file" && entry.name.endsWith(preferredExt)) return entry.path;
   }

@@ -1,5 +1,5 @@
 import type { KernelHandle } from "unkernel/web";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
   ArduinoCliAdapter,
@@ -35,13 +35,27 @@ describe("ArduinoCliAdapter board resolution", () => {
   });
 
   it("infers board presets from USB VID/PID hints", () => {
-    expect(inferBoardFromUsbInfo({ usbVendorId: 0x2341, usbProductId: 0x0043 })).toBe("arduino:avr:uno");
-    expect(inferBoardFromUsbInfo({ usbVendorId: 0x0403, usbProductId: 0x6015 })).toBe("arduino:avr:nano");
-    expect(inferBoardFromUsbInfo({ usbVendorId: 0x10c4, usbProductId: 0xea60 })).toBe("esp32:esp32:esp32");
-    expect(inferBoardFromUsbInfo({ usbVendorId: 0x10c4, usbProductId: 0xea70 })).toBe("esp32:esp32:esp32");
-    expect(inferBoardFromUsbInfo({ usbVendorId: 0x1a86, usbProductId: 0x7522 })).toBe("esp32:esp32:esp32");
-    expect(inferBoardFromUsbInfo({ usbVendorId: 0x303a, usbProductId: 0x1001 })).toBe("esp32:esp32:esp32s3");
-    expect(inferBoardFromUsbInfo({ usbVendorId: 0x303a, usbProductId: 0x9999 })).toBe("esp32:esp32:esp32c3");
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x2341, usbProductId: 0x0043 })).toBe(
+      "arduino:avr:uno",
+    );
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x0403, usbProductId: 0x6015 })).toBe(
+      "arduino:avr:nano",
+    );
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x10c4, usbProductId: 0xea60 })).toBe(
+      "esp32:esp32:esp32",
+    );
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x10c4, usbProductId: 0xea70 })).toBe(
+      "esp32:esp32:esp32",
+    );
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x1a86, usbProductId: 0x7522 })).toBe(
+      "esp32:esp32:esp32",
+    );
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x303a, usbProductId: 0x1001 })).toBe(
+      "esp32:esp32:esp32s3",
+    );
+    expect(inferBoardFromUsbInfo({ usbVendorId: 0x303a, usbProductId: 0x9999 })).toBe(
+      "esp32:esp32:esp32c3",
+    );
     expect(inferBoardFromUsbInfo({ usbVendorId: 0xdead })).toBeNull();
   });
 
@@ -209,7 +223,9 @@ describe("ArduinoCliAdapter board resolution", () => {
           libDir: "lib",
           libdepsDir: ".pio/libdeps",
           libExtraDirs: ["shared_libs"],
-          localLibDeps: [{ path: "vendor/MyLocal", alias: "MyLocal", raw: "MyLocal=symlink://vendor/MyLocal" }],
+          localLibDeps: [
+            { path: "vendor/MyLocal", alias: "MyLocal", raw: "MyLocal=symlink://vendor/MyLocal" },
+          ],
           cachedLibDirs: ["/var/cache/embed-ide/arduino-libs/AccelStepper-1.64.0"],
           buildFlags: [
             "-DMY_MAGIC=42",
@@ -230,7 +246,9 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(compileScript).toContain(`STAGE_ROOT='${stageDir}'`);
     expect(compileScript).toContain(': > "$STAGE_SKETCH/sketch.ino"');
     expect(compileScript).toContain('ln -sfn "$PIO_SRC_DIR" "$STAGE_SKETCH/src"');
-    expect(compileScript).toContain("printf '%s\\n' '[embed-ide] Seeding pre-compiled core cache for esp32:esp32:esp32...'");
+    expect(compileScript).toContain(
+      "printf '%s\\n' '[embed-ide] Seeding pre-compiled core cache for esp32:esp32:esp32...'",
+    );
     expect(compileScript).toContain("library.properties");
     expect(compileScript).toContain("/workspace/.pio/libdeps/esp32_dev");
     expect(compileScript).toContain("/var/cache/embed-ide/arduino-libs/AccelStepper-1.64.0");
@@ -314,18 +332,18 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(remapCompilerPath(`${stageDir}/libs/lib/Foo/src/Foo/api.h`, remap)).toBe(
       "/firmware/vendor_libs/Foo/include/Foo/api.h",
     );
-    expect(remapCompilerPath(`${stageDir}/libs/libdeps/AccelStepper/src/AccelStepper.cpp`, remap)).toBe(
-      "/firmware/.pio/libdeps/uno/AccelStepper/src/AccelStepper.cpp",
-    );
+    expect(
+      remapCompilerPath(`${stageDir}/libs/libdeps/AccelStepper/src/AccelStepper.cpp`, remap),
+    ).toBe("/firmware/.pio/libdeps/uno/AccelStepper/src/AccelStepper.cpp");
     expect(remapCompilerPath(`${stageDir}/libs/local/LocalAlias/src/mod.cpp`, remap)).toBe(
       "/shared/LocalPkg/src/mod.cpp",
     );
     expect(remapCompilerPath(`${stageDir}/libs/extra-0/ExtraLib/ExtraLib.cpp`, remap)).toBe(
       "/firmware/shared_libs/ExtraLib/ExtraLib.cpp",
     );
-    expect(remapCompilerPath(`${stageDir}/libs/workspace-libraries/WsLib/src/WsLib.cpp`, remap)).toBe(
-      "/libraries/WsLib/src/WsLib.cpp",
-    );
+    expect(
+      remapCompilerPath(`${stageDir}/libs/workspace-libraries/WsLib/src/WsLib.cpp`, remap),
+    ).toBe("/libraries/WsLib/src/WsLib.cpp");
     expect(remapCompilerPath(`${stageDir}/libs/1/ExtraLib/ExtraLib.cpp`, remap)).toBe(
       "/firmware/shared_libs/ExtraLib/ExtraLib.cpp",
     );

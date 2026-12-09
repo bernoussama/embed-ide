@@ -1,5 +1,13 @@
 import type { CSSProperties } from "react";
-import { addPart, isBoardType, partSignalPins, removePart, setPartPin, type Diagram, type DiagramPart } from "../simulator/diagram.ts";
+import {
+  addPart,
+  isBoardType,
+  partSignalPins,
+  removePart,
+  setPartPin,
+  type Diagram,
+  type DiagramPart,
+} from "../simulator/diagram.ts";
 import { PART_SPECS, partSpec, type PartKind, type PartSpec } from "../simulator/parts.ts";
 import { pinDisplayName, pinsForClass } from "../simulator/pins.ts";
 import { IconButton, Select } from "../ui/primitives.tsx";
@@ -52,7 +60,11 @@ export function SimulatorParts({ diagram, onChange, lux, onLux }: SimulatorParts
           aria-label="Add part"
           value=""
           disabled={!hasBoard}
-          title={hasBoard ? "Add a part wired to free pins; change the pins in its row" : "The diagram has no Arduino board"}
+          title={
+            hasBoard
+              ? "Add a part wired to free pins; change the pins in its row"
+              : "The diagram has no Arduino board"
+          }
           onChange={(e) => {
             const spec = PART_SPECS.find((s) => s.kind === (e.target.value as PartKind));
             if (spec) onChange(addPart(diagram, spec.kind, pickFreePins(diagram, spec)).diagram);
@@ -89,35 +101,43 @@ function PartRow({
   // Parts with several pins (RGB LED) get their pickers on a second line to fit narrow sidebars.
   const multiPin = (spec?.signals.length ?? 0) > 1;
   const pinPickers = spec?.signals.map((signal, i) => (
-          <label key={signal.pin} className="flex shrink-0 items-center gap-1 text-xs text-fg-muted">
-            {signal.label}
-            <div className="w-16">
-              <Select
-                aria-label={`${part.id} ${signal.label || "pin"}`}
-                className="h-6 pr-0 pl-1.5 font-mono text-xs"
-                value={pins[i] ?? ""}
-                onChange={(e) => onChange(setPartPin(diagram, part.id, signal.pin, Number(e.target.value)))}
-              >
-                {pins[i] === null && <option value="">—</option>}
-                {pinsForClass(signal.pinClass).map((pin) => (
-                  <option key={pin} value={pin}>
-                    {pinDisplayName(pin)}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </label>
-        ));
+    <label key={signal.pin} className="flex shrink-0 items-center gap-1 text-xs text-fg-muted">
+      {signal.label}
+      <div className="w-16">
+        <Select
+          aria-label={`${part.id} ${signal.label || "pin"}`}
+          className="h-6 pr-0 pl-1.5 font-mono text-xs"
+          value={pins[i] ?? ""}
+          onChange={(e) =>
+            onChange(setPartPin(diagram, part.id, signal.pin, Number(e.target.value)))
+          }
+        >
+          {pins[i] === null && <option value="">—</option>}
+          {pinsForClass(signal.pinClass).map((pin) => (
+            <option key={pin} value={pin}>
+              {pinDisplayName(pin)}
+            </option>
+          ))}
+        </Select>
+      </div>
+    </label>
+  ));
 
   return (
     <li className="px-3 py-0.5 hover:bg-hover" data-part-row={part.id}>
       <div className="flex h-7 items-center gap-1.5">
-        <div className="min-w-0 flex-1 truncate text-ui" title={spec?.hint ?? `${part.type} is not simulated`}>
+        <div
+          className="min-w-0 flex-1 truncate text-ui"
+          title={spec?.hint ?? `${part.type} is not simulated`}
+        >
           {spec?.label ?? part.type}
           <span className="ml-1.5 font-mono text-xs text-fg-dim">{part.id}</span>
         </div>
         {!multiPin && pinPickers}
-        <IconButton label={`Remove ${part.id}`} onClick={() => onChange(removePart(diagram, part.id))}>
+        <IconButton
+          label={`Remove ${part.id}`}
+          onClick={() => onChange(removePart(diagram, part.id))}
+        >
           <TrashIcon size={13} />
         </IconButton>
       </div>
@@ -132,10 +152,16 @@ function PartRow({
             value={luxLog}
             aria-label={`${part.id} light level`}
             className="vs-machine-slider min-w-0 flex-1"
-            style={{ "--fill-pct": `${((luxLog - LUX_LOG_MIN) / (LUX_LOG_MAX - LUX_LOG_MIN)) * 100}%` } as CSSProperties}
+            style={
+              {
+                "--fill-pct": `${((luxLog - LUX_LOG_MIN) / (LUX_LOG_MAX - LUX_LOG_MIN)) * 100}%`,
+              } as CSSProperties
+            }
             onChange={(e) => onLux(Number((10 ** Number(e.target.value)).toPrecision(2)))}
           />
-          <span className="w-16 shrink-0 text-right font-mono text-xs text-fg">{formatLux(lux)}</span>
+          <span className="w-16 shrink-0 text-right font-mono text-xs text-fg">
+            {formatLux(lux)}
+          </span>
         </div>
       )}
     </li>
@@ -143,5 +169,7 @@ function PartRow({
 }
 
 function formatLux(lux: number): string {
-  return lux >= 1000 ? `${Math.round(lux / 100) / 10}k lx` : `${lux < 10 ? lux.toFixed(1) : Math.round(lux)} lx`;
+  return lux >= 1000
+    ? `${Math.round(lux / 100) / 10}k lx`
+    : `${lux < 10 ? lux.toFixed(1) : Math.round(lux)} lx`;
 }

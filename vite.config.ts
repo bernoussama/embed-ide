@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Plugin, lazyPlugins } from "vite-plus";
 
 const require = createRequire(import.meta.url);
 
@@ -120,7 +120,13 @@ function handleRangeAsset(
       end = match[2] === "" ? st.size - 1 : Math.min(Number(match[2]), st.size - 1);
     }
 
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= st.size) {
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      start > end ||
+      start >= st.size
+    ) {
       res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${st.size}` });
       res.end();
       return;
@@ -156,7 +162,9 @@ function handleRangeAsset(
 
 function embedIdeAssetsPlugin(): Plugin {
   const publicDir = path.resolve(import.meta.dirname, "public");
-  const attach = (middlewares: { use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void }) => {
+  const attach = (middlewares: {
+    use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void;
+  }) => {
     middlewares.use((req, res, next) => {
       setIsolationHeaders(res);
       handleRangeAsset(publicDir, req, res, next);
@@ -210,12 +218,30 @@ function embedIdeAssetsPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [
+  // Vendored agent skills and generated design mockups keep their own formatting.
+  fmt: { ignorePatterns: [".agents/**", "docs/design/**"] },
+  lint: {
+    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+    rules: { "vite-plus/prefer-vite-plus-imports": "error" },
+    options: { typeAware: true, typeCheck: true },
+    // Rules that misfire on Vitest mocks and fetch stubs.
+    overrides: [
+      {
+        files: ["**/*.test.ts", "**/*.test.tsx"],
+        rules: {
+          "typescript/unbound-method": "off",
+          "typescript/no-base-to-string": "off",
+          "typescript/no-misused-spread": "off",
+        },
+      },
+    ],
+  },
+  plugins: lazyPlugins(() => [
     react(),
     tailwindcss(),
     embedIdeAssetsPlugin(),
     ...(process.env.VITEST ? [] : [cloudflare()]),
-  ],
+  ]),
   optimizeDeps: {
     exclude: ["unkernel"],
     include: [

@@ -15,8 +15,7 @@ import {
 } from "unkernel/node";
 
 const TWELVE_GIB = 12 * 1024 * 1024 * 1024;
-const ESP32_INDEX_URL =
-  "https://espressif.github.io/arduino-esp32/package_esp32_index.json";
+const ESP32_INDEX_URL = "https://espressif.github.io/arduino-esp32/package_esp32_index.json";
 const ARDUINO_CLI_TARBALL_URL =
   "https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Linux_ARM64.tar.gz";
 
@@ -108,7 +107,11 @@ async function runGuestShell(
   return res;
 }
 
-async function bootVm(distro: string, diskPath: string, workspaceFs: MemoryFs): Promise<{
+async function bootVm(
+  distro: string,
+  diskPath: string,
+  workspaceFs: MemoryFs,
+): Promise<{
   vm: KernelHandle;
   mode: string;
   bootMs: number;
@@ -193,7 +196,7 @@ async function main() {
 
     const stockTools = await vm.exec("bash", [
       "-lc",
-      "for b in python3 curl tar ccache git; do printf '%-10s %s\\n' \"$b\" \"$(command -v $b || echo MISSING)\"; done; python3 -c 'import serial; print(\"pyserial: OK\")' 2>&1 || true",
+      'for b in python3 curl tar ccache git; do printf \'%-10s %s\\n\' "$b" "$(command -v $b || echo MISSING)"; done; python3 -c \'import serial; print("pyserial: OK")\' 2>&1 || true',
     ]);
     console.log("[spike] Stock Debian tools check:\n" + stockTools.stdout.trim());
 
@@ -206,7 +209,9 @@ async function main() {
     ]);
 
     if (checkInstalled.exitCode !== 0) {
-      console.log("[spike] Installing apt dependencies + arduino-cli + AVR & ESP32 cores into /opt/toolchains...");
+      console.log(
+        "[spike] Installing apt dependencies + arduino-cli + AVR & ESP32 cores into /opt/toolchains...",
+      );
       const installStart = performance.now();
 
       const depsPresent = await vm.exec("bash", [

@@ -1,4 +1,8 @@
-import { normalizeWorkspacePath, type EditableWorkspace, type WorkspaceEntry } from "./workspace.ts";
+import {
+  normalizeWorkspacePath,
+  type EditableWorkspace,
+  type WorkspaceEntry,
+} from "./workspace.ts";
 
 export const STARTER_BLINK_AVR = `#include <Arduino.h>
 
@@ -315,10 +319,10 @@ export class PreviewStarterWorkspace implements EditableWorkspace {
     this.#files.delete(normalized);
     this.#dirs.delete(normalized);
     const prefix = `${normalized}/`;
-    for (const key of [...this.#files.keys()]) {
+    for (const key of this.#files.keys()) {
       if (key.startsWith(prefix)) this.#files.delete(key);
     }
-    for (const dir of [...this.#dirs]) {
+    for (const dir of this.#dirs) {
       if (dir.startsWith(prefix)) this.#dirs.delete(dir);
     }
   }

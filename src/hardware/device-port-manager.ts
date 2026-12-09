@@ -274,9 +274,11 @@ export class DevicePortManager {
       this.#unsubWanted = serial.onWanted((slot) => {
         if (this.#attachedSlot !== null || this.#connecting) return;
         if (this.#pendingWantedPrompt) return;
-        const handler = this.#onWantedRequest ?? (async () => {
-          await this.requestAndConnectPort();
-        });
+        const handler =
+          this.#onWantedRequest ??
+          (async () => {
+            await this.requestAndConnectPort();
+          });
         this.#pendingWantedPrompt = handler(slot)
           .catch((err) => {
             this.#onLog?.(
@@ -319,7 +321,10 @@ export class DevicePortManager {
     }
 
     if (this.#connectedPort) {
-      this.#attachBackendToKernel(this.#backendFactory(this.#connectedPort), this.#connectedPort.getInfo());
+      this.#attachBackendToKernel(
+        this.#backendFactory(this.#connectedPort),
+        this.#connectedPort.getInfo(),
+      );
     } else if (this.#connectedUsbDevice) {
       const dev = this.#connectedUsbDevice;
       const seq = ++this.#connectionSeq;
@@ -420,7 +425,9 @@ export class DevicePortManager {
   async requestAndConnectUsbDevice(): Promise<ConnectedBoardInfo> {
     const usb = this.#usbProvider();
     if (!usb) {
-      throw new Error("WebUSB is unavailable in this browser (requires Chromium over HTTPS or localhost).");
+      throw new Error(
+        "WebUSB is unavailable in this browser (requires Chromium over HTTPS or localhost).",
+      );
     }
     const device = await usb.requestDevice({ filters: [...WEBUSB_BOARD_FILTERS] });
     return this.attachWebUsbDevice(device);
@@ -550,7 +557,9 @@ export class DevicePortManager {
     let pool = [...candidates];
     if (expectedVid) {
       const vidMatches = pool.filter(
-        (c) => c.vendorHex === expectedVid && (!expectedPid || !c.productHex || c.productHex === expectedPid),
+        (c) =>
+          c.vendorHex === expectedVid &&
+          (!expectedPid || !c.productHex || c.productHex === expectedPid),
       );
       if (vidMatches.length > 0) pool = vidMatches;
     }

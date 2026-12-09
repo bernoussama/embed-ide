@@ -20,7 +20,10 @@ export function lspLanguageId(path: string): string {
 }
 
 export function workspacePathToUri(path: string): string {
-  const guest = path.startsWith("/workspace/") || path === "/workspace" ? path : `/workspace${path.startsWith("/") ? path : `/${path}`}`;
+  const guest =
+    path.startsWith("/workspace/") || path === "/workspace"
+      ? path
+      : `/workspace${path.startsWith("/") ? path : `/${path}`}`;
   return `file://${guest}`;
 }
 
@@ -39,7 +42,11 @@ export function uriToPath(uri: string): string | null {
 }
 
 export function clangdConfigYaml(includeDirs: readonly string[], compiler: string | null): string {
-  const flags = ["-std=gnu++17", "-Wno-unknown-warning-option", ...includeDirs.map((dir) => `-I${dir}`)];
+  const flags = [
+    "-std=gnu++17",
+    "-Wno-unknown-warning-option",
+    ...includeDirs.map((dir) => `-I${dir}`),
+  ];
   const lines = ["CompileFlags:", "  Add:"];
   for (const flag of flags) lines.push(`    - ${yamlString(flag)}`);
   if (compiler) {

@@ -1,8 +1,5 @@
 import { useState, type ReactNode } from "react";
-import {
-  identifyUsbBridge,
-  type ConnectedBoardInfo,
-} from "../hardware/device-port-manager.ts";
+import { identifyUsbBridge, type ConnectedBoardInfo } from "../hardware/device-port-manager.ts";
 import { isLinuxDesktop, LINUX_BOARD_ACCESS_URL } from "../hardware/linux-access.ts";
 import type { BrowserCapabilities } from "../kernel/runtime.ts";
 import {
@@ -17,15 +14,7 @@ import {
   type PlatformIOProject,
 } from "../toolchain/platformio.ts";
 import { RP2040_RUST_TARGET, RP2040_ZERO_BOARD } from "../toolchain/rp2040-rust.ts";
-import {
-  Button,
-  Callout,
-  cx,
-  IconButton,
-  Meter,
-  Select,
-  ViewHeader,
-} from "../ui/primitives.tsx";
+import { Button, Callout, cx, IconButton, Meter, Select, ViewHeader } from "../ui/primitives.tsx";
 import {
   CheckIcon,
   CloseIcon,
@@ -133,10 +122,7 @@ function Step({
   );
 }
 
-function LinkButton({
-  className,
-  ...rest
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+function LinkButton({ className, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       type="button"
@@ -202,17 +188,22 @@ export function HardwareInspectorPane({
     (platformio?.analysis ? !platformio.analysis.isArduinoFramework : false);
 
   // Diagnostics stay visible, but only an actual build blocker (e.g. no board override yet) marks the step.
-  const boardStatus: StepStatus = platformio && pioBlocked && buildBlockedReason ? "blocked" : "done";
+  const boardStatus: StepStatus =
+    platformio && pioBlocked && buildBlockedReason ? "blocked" : "done";
   const uploadStatus: StepStatus = vmError
     ? "blocked"
     : uploadState === "failed"
       ? "blocked"
       : uploadState === "ok"
-      ? "done"
-      : cargoManifest || boardInfo
-        ? "current"
-        : "todo";
-  const uploadLabel = cargoManifest ? "Save UF2…" : busyAction === "flash" ? "Uploading…" : "Upload";
+        ? "done"
+        : cargoManifest || boardInfo
+          ? "current"
+          : "todo";
+  const uploadLabel = cargoManifest
+    ? "Save UF2…"
+    : busyAction === "flash"
+      ? "Uploading…"
+      : "Upload";
   const uploadTitle = buildBlockedReason
     ? buildBlockedReason
     : cargoManifest
@@ -245,7 +236,11 @@ export function HardwareInspectorPane({
         ))}
       </Select>
       {!platformio && (
-        <Button className="w-full" onClick={onSaveSketchYaml} title="Write the board to sketch.yaml">
+        <Button
+          className="w-full"
+          onClick={onSaveSketchYaml}
+          title="Write the board to sketch.yaml"
+        >
           Save as sketch default
         </Button>
       )}
@@ -283,7 +278,9 @@ export function HardwareInspectorPane({
           {pioActiveEnv && (
             <div className="grid grid-cols-[84px_1fr] gap-x-2 gap-y-0.5 text-xs">
               <span className="text-fg-muted">Framework</span>
-              <span className="truncate">{pioActiveEnv.frameworks.join(", ") || "unspecified"}</span>
+              <span className="truncate">
+                {pioActiveEnv.frameworks.join(", ") || "unspecified"}
+              </span>
               <span className="text-fg-muted">Board ID</span>
               <span className="truncate">{pioActiveEnv.board ?? "unspecified"}</span>
               {pioActiveEnv.monitorSpeed !== undefined && (
@@ -466,8 +463,7 @@ export function HardwareInspectorPane({
     >
       {vmError ? (
         <Callout tone="err">
-          {vmError}{" "}
-          <LinkButton onClick={onRetryBoot}>Retry</LinkButton>
+          {vmError} <LinkButton onClick={onRetryBoot}>Retry</LinkButton>
         </Callout>
       ) : (
         <>

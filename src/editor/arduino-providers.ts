@@ -14,10 +14,11 @@ import { detectLanguageId } from "./languages.ts";
 // Monaco uses the cpp language ID for sketches, C++ files, and C files.
 function supportsArduino(path: string, projectDir: string | null): boolean {
   const lowerPath = path.toLowerCase();
-  return lowerPath.endsWith(".ino") || (
-    projectDir !== null &&
-    path.startsWith(projectDir === "/" ? "/" : `${projectDir}/`) &&
-    !lowerPath.endsWith(".c")
+  return (
+    lowerPath.endsWith(".ino") ||
+    (projectDir !== null &&
+      path.startsWith(projectDir === "/" ? "/" : `${projectDir}/`) &&
+      !lowerPath.endsWith(".c"))
   );
 }
 
@@ -71,7 +72,12 @@ export function registerArduinoLanguage(
       const fromClangd = await clangdCompletions(monaco, deps, languages, model, position);
       if (fromClangd && fromClangd.length > 0) return { suggestions: fromClangd };
       const projectDir = deps.getArduinoProjectDir();
-      const indexed = await indexedCompletions(languages, model, position, await loadIndex(model, token));
+      const indexed = await indexedCompletions(
+        languages,
+        model,
+        position,
+        await loadIndex(model, token),
+      );
       if (token.isCancellationRequested || model.isDisposed()) return;
       const core = supportsArduino(model.uri.path, projectDir)
         ? (await import("./arduino-language.ts")).getArduinoCompletions(languages, model, position)
@@ -96,7 +102,11 @@ export function registerArduinoLanguage(
           range: word ? wordRange(position.lineNumber, word) : undefined,
           contents: [
             { value: `\`\`\`cpp\n${cpp.displaySignature(symbol)}\n\`\`\`` },
-            { value: [symbol.documentation, `\`${symbol.location.path}\``].filter(Boolean).join("\n\n") },
+            {
+              value: [symbol.documentation, `\`${symbol.location.path}\``]
+                .filter(Boolean)
+                .join("\n\n"),
+            },
           ],
         };
       }
@@ -106,10 +116,12 @@ export function registerArduinoLanguage(
   });
 
   const definition = languages.registerDefinitionProvider("cpp", {
-    provideDefinition: (model, position, token) => definitionAt(monaco, deps, model, position, token),
+    provideDefinition: (model, position, token) =>
+      definitionAt(monaco, deps, model, position, token),
   });
   const declaration = languages.registerDeclarationProvider("cpp", {
-    provideDeclaration: (model, position, token) => definitionAt(monaco, deps, model, position, token),
+    provideDeclaration: (model, position, token) =>
+      definitionAt(monaco, deps, model, position, token),
   });
 
   const references = languages.registerReferenceProvider("cpp", {
@@ -147,15 +159,22 @@ export function registerArduinoLanguage(
       const index = await loadIndex(model, token);
       if (!index || token.isCancellationRequested || model.isDisposed()) return;
       const cpp = await import("./cpp-index.ts");
-      const found = cpp.signatureAt(index, model.uri.path, model.getLineContent(position.lineNumber), position.column);
+      const found = cpp.signatureAt(
+        index,
+        model.uri.path,
+        model.getLineContent(position.lineNumber),
+        position.column,
+      );
       if (!found) return;
       return {
         value: {
-          signatures: [{
-            label: cpp.displaySignature(found.symbol),
-            documentation: found.symbol.documentation,
-            parameters: found.symbol.parameters.map((parameter) => ({ label: parameter })),
-          }],
+          signatures: [
+            {
+              label: cpp.displaySignature(found.symbol),
+              documentation: found.symbol.documentation,
+              parameters: found.symbol.parameters.map((parameter) => ({ label: parameter })),
+            },
+          ],
           activeSignature: 0,
           activeParameter: found.activeParameter,
         },
@@ -234,7 +253,17 @@ export function registerArduinoLanguage(
     },
   });
 
-  return [completion, hover, definition, declaration, references, signature, documentSymbols, rename, opener];
+  return [
+    completion,
+    hover,
+    definition,
+    declaration,
+    references,
+    signature,
+    documentSymbols,
+    rename,
+    opener,
+  ];
 }
 
 async function definitionAt(
@@ -274,7 +303,10 @@ function symbolUnderCursor(
   if (!word) return;
   const line = model.getLineContent(position.lineNumber);
   const owner = cpp.ownerBefore(index, model.uri.path, line.slice(0, word.startColumn - 1));
-  const call = line.slice(word.endColumn - 1).trimStart().startsWith("(");
+  const call = line
+    .slice(word.endColumn - 1)
+    .trimStart()
+    .startsWith("(");
   return cpp.symbolAt(index, model.uri.path, word.word, { owner, call });
 }
 
@@ -290,7 +322,10 @@ async function indexedCompletions(
   const line = model.getLineContent(position.lineNumber);
   const owner = cpp.ownerBefore(index, model.uri.path, line.slice(0, word.startColumn - 1));
   const endColumn = model.getWordAtPosition(position)?.endColumn ?? position.column;
-  const hasArguments = line.slice(endColumn - 1).trimStart().startsWith("(");
+  const hasArguments = line
+    .slice(endColumn - 1)
+    .trimStart()
+    .startsWith("(");
   const range = {
     startLineNumber: position.lineNumber,
     endLineNumber: position.lineNumber,
@@ -323,10 +358,15 @@ function mergeSuggestions(
 }
 
 function snippetFor(symbol: CppSymbol, hasArguments: boolean): string {
-  const callable = symbol.kind === "function" || symbol.kind === "method" || symbol.kind === "constructor" ||
+  const callable =
+    symbol.kind === "function" ||
+    symbol.kind === "method" ||
+    symbol.kind === "constructor" ||
     (symbol.kind === "macro" && symbol.parameters.length > 0);
   if (!callable || hasArguments) return symbol.name;
-  const args = symbol.parameters.map((parameter, index) => `\${${index + 1}:${escapeSnippet(parameter)}}`);
+  const args = symbol.parameters.map(
+    (parameter, index) => `\${${index + 1}:${escapeSnippet(parameter)}}`,
+  );
   return args.length > 0 ? `${symbol.name}(${args.join(", ")})$0` : `${symbol.name}()$0`;
 }
 
@@ -376,7 +416,10 @@ function toRange(location: CppLocation): Monaco.IRange {
   };
 }
 
-function wordRange(lineNumber: number, word: { startColumn: number; endColumn: number }): Monaco.IRange {
+function wordRange(
+  lineNumber: number,
+  word: { startColumn: number; endColumn: number },
+): Monaco.IRange {
   return {
     startLineNumber: lineNumber,
     endLineNumber: lineNumber,
@@ -386,12 +429,17 @@ function wordRange(lineNumber: number, word: { startColumn: number; endColumn: n
 }
 
 function sameSpot(left: CppLocation, right: CppLocation): boolean {
-  return left.path === right.path && left.line === right.line && left.startColumn === right.startColumn;
+  return (
+    left.path === right.path && left.line === right.line && left.startColumn === right.startColumn
+  );
 }
 
 function reveal(source: Monaco.editor.ICodeEditor, selection: SelectionLike | undefined): void {
   if (!selection) return;
-  if (typeof selection.startLineNumber === "number" && typeof selection.endLineNumber === "number") {
+  if (
+    typeof selection.startLineNumber === "number" &&
+    typeof selection.endLineNumber === "number"
+  ) {
     const range = {
       startLineNumber: selection.startLineNumber,
       startColumn: selection.startColumn ?? 1,
@@ -436,7 +484,10 @@ function completionKind(
   }
 }
 
-function symbolKind(languages: typeof Monaco.languages, kind: CppSymbolKind): Monaco.languages.SymbolKind {
+function symbolKind(
+  languages: typeof Monaco.languages,
+  kind: CppSymbolKind,
+): Monaco.languages.SymbolKind {
   switch (kind) {
     case "function":
       return languages.SymbolKind.Function;
@@ -483,14 +534,18 @@ async function readyClangd(
     onDiagnostics: (path, items) => {
       const model = monaco.editor.getModel(workspaceUri(monaco, path));
       if (!model) return;
-      monaco.editor.setModelMarkers(model, "clangd", items.map((item) => ({
-        severity: markerSeverity(monaco, item.severity),
-        message: item.message,
-        startLineNumber: item.startLine,
-        startColumn: item.startColumn,
-        endLineNumber: item.endLine,
-        endColumn: item.endColumn,
-      })));
+      monaco.editor.setModelMarkers(
+        model,
+        "clangd",
+        items.map((item) => ({
+          severity: markerSeverity(monaco, item.severity),
+          message: item.message,
+          startLineNumber: item.startLine,
+          startColumn: item.startColumn,
+          endLineNumber: item.endLine,
+          endColumn: item.endColumn,
+        })),
+      );
     },
   });
   return null;
@@ -533,7 +588,10 @@ async function clangdHover(
   );
   if (!text) return;
   const word = model.getWordAtPosition(position);
-  return { contents: [{ value: text }], range: word ? wordRange(position.lineNumber, word) : undefined };
+  return {
+    contents: [{ value: text }],
+    range: word ? wordRange(position.lineNumber, word) : undefined,
+  };
 }
 
 async function clangdCompletions(
@@ -558,7 +616,9 @@ async function clangdCompletions(
     detail: item.detail,
     documentation: item.documentation,
     insertText: item.insertText,
-    insertTextRules: item.snippet ? languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
+    insertTextRules: item.snippet
+      ? languages.CompletionItemInsertTextRule.InsertAsSnippet
+      : undefined,
     range: wordRange(position.lineNumber, model.getWordUntilPosition(position)),
   }));
 }
@@ -624,11 +684,13 @@ async function clangdSignature(
   if (!help) return;
   return {
     value: {
-      signatures: [{
-        label: help.label,
-        documentation: help.documentation,
-        parameters: help.parameters.map((parameter) => ({ label: parameter })),
-      }],
+      signatures: [
+        {
+          label: help.label,
+          documentation: help.documentation,
+          parameters: help.parameters.map((parameter) => ({ label: parameter })),
+        },
+      ],
       activeSignature: 0,
       activeParameter: help.activeParameter,
     },
@@ -644,7 +706,11 @@ async function clangdSymbols(
 ): Promise<Monaco.languages.DocumentSymbol[] | undefined> {
   const session = await readyClangd(monaco, deps);
   if (!session) return;
-  const symbols = await session.documentSymbols(model.uri.path, lspLanguageId(model.uri.path), model.getValue());
+  const symbols = await session.documentSymbols(
+    model.uri.path,
+    lspLanguageId(model.uri.path),
+    model.getValue(),
+  );
   if (symbols.length === 0) return;
   return symbols.map((symbol) => ({
     name: symbol.name,
@@ -656,7 +722,12 @@ async function clangdSymbols(
   }));
 }
 
-function locationRange(hit: { line: number; column: number; endLine: number; endColumn: number }): Monaco.IRange {
+function locationRange(hit: {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+}): Monaco.IRange {
   return {
     startLineNumber: hit.line,
     startColumn: hit.column,
@@ -695,7 +766,10 @@ function completionKindFromLsp(
   }
 }
 
-function symbolKindFromLsp(languages: typeof Monaco.languages, kind: number): Monaco.languages.SymbolKind {
+function symbolKindFromLsp(
+  languages: typeof Monaco.languages,
+  kind: number,
+): Monaco.languages.SymbolKind {
   switch (kind) {
     case 5:
       return languages.SymbolKind.Class;

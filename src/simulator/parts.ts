@@ -1,7 +1,14 @@
 import type { PinClass } from "./pins.ts";
 
 /** Built-in parts the simulator can drive. Each maps to one @wokwi/elements web component. */
-export type PartKind = "led" | "rgb-led" | "pushbutton" | "slide-switch" | "potentiometer" | "photoresistor" | "buzzer";
+export type PartKind =
+  | "led"
+  | "rgb-led"
+  | "pushbutton"
+  | "slide-switch"
+  | "potentiometer"
+  | "photoresistor"
+  | "buzzer";
 
 /** A part pin that gets wired to an Arduino I/O pin. */
 export interface SignalPin {

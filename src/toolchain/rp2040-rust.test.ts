@@ -1,5 +1,5 @@
 import type { KernelHandle } from "unkernel/web";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
   buildRp2040Rust,
@@ -76,10 +76,12 @@ describe("buildRp2040Rust abort handling", () => {
 
     const execSignals: Array<AbortSignal | undefined> = [];
     const vm = {
-      exec: vi.fn(async (_file: string, _args?: readonly string[], opts?: { signal?: AbortSignal }) => {
-        execSignals.push(opts?.signal);
-        return { stdout: "", stderr: "", exitCode: 0, signal: null };
-      }),
+      exec: vi.fn(
+        async (_file: string, _args?: readonly string[], opts?: { signal?: AbortSignal }) => {
+          execSignals.push(opts?.signal);
+          return { stdout: "", stderr: "", exitCode: 0, signal: null };
+        },
+      ),
       spawn: vi.fn(async () => proc),
     } as unknown as KernelHandle;
 
@@ -131,17 +133,19 @@ describe("buildRp2040Rust abort handling", () => {
 
     const execCalls: Array<{ file: string; signal?: AbortSignal }> = [];
     const vm = {
-      exec: vi.fn(async (file: string, _args?: readonly string[], opts?: { signal?: AbortSignal }) => {
-        execCalls.push({ file, signal: opts?.signal });
-        if (file === `${RP2040_RUST_DIR}/bin/elf2uf2-rs`) {
-          controller.abort();
-          throw Object.assign(new Error("kwtty: exec() was aborted"), {
-            name: "PtyError",
-            code: "ABORTED",
-          });
-        }
-        return { stdout: "", stderr: "", exitCode: 0, signal: null };
-      }),
+      exec: vi.fn(
+        async (file: string, _args?: readonly string[], opts?: { signal?: AbortSignal }) => {
+          execCalls.push({ file, signal: opts?.signal });
+          if (file === `${RP2040_RUST_DIR}/bin/elf2uf2-rs`) {
+            controller.abort();
+            throw Object.assign(new Error("kwtty: exec() was aborted"), {
+              name: "PtyError",
+              code: "ABORTED",
+            });
+          }
+          return { stdout: "", stderr: "", exitCode: 0, signal: null };
+        },
+      ),
       spawn: vi.fn(async () => proc),
     } as unknown as KernelHandle;
 
@@ -190,7 +194,12 @@ describe("buildRp2040Rust persistent caching", () => {
     const vm = {
       exec: vi.fn(async (file: string) => {
         if (file === "bash") {
-          return { stdout: `target=${RP2040_RUST_TARGET_DIR}\n`, stderr: "", exitCode: 0, signal: null };
+          return {
+            stdout: `target=${RP2040_RUST_TARGET_DIR}\n`,
+            stderr: "",
+            exitCode: 0,
+            signal: null,
+          };
         }
         return { stdout: "", stderr: "", exitCode: 0, signal: null };
       }),

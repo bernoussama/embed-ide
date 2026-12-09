@@ -71,8 +71,7 @@ export function indexImportedFolderFiles(
 
   const files = new Map<string, File>();
   for (const { parts, file } of rawEntries) {
-    const strippedParts =
-      singleTopRoot && parts.length > 1 ? parts.slice(1) : parts;
+    const strippedParts = singleTopRoot && parts.length > 1 ? parts.slice(1) : parts;
     const wsPath = normalizeWorkspacePath(strippedParts.join("/"));
     files.set(wsPath, file);
   }

@@ -108,11 +108,20 @@ export class ClangdSession {
       const note = params as { uri?: string; diagnostics?: unknown[] } | undefined;
       const path = note?.uri ? uriToPath(note.uri) : null;
       if (!path || !note?.diagnostics) return;
-      this.#onDiagnostics?.(path, note.diagnostics.map((item) => ({ ...toDiagnostic(item), path })));
+      this.#onDiagnostics?.(
+        path,
+        note.diagnostics.map((item) => ({ ...toDiagnostic(item), path })),
+      );
     });
   }
 
-  async hover(path: string, languageId: string, text: string, line: number, column: number): Promise<string | null> {
+  async hover(
+    path: string,
+    languageId: string,
+    text: string,
+    line: number,
+    column: number,
+  ): Promise<string | null> {
     await this.#sync(path, languageId || lspLanguageId(path), text);
     const result = await this.#connection.request("textDocument/hover", {
       textDocument: { uri: workspacePathToUri(path) },
@@ -121,17 +130,31 @@ export class ClangdSession {
     return hoverText(result);
   }
 
-  async completion(path: string, languageId: string, text: string, line: number, column: number): Promise<ClangdCompletion[]> {
+  async completion(
+    path: string,
+    languageId: string,
+    text: string,
+    line: number,
+    column: number,
+  ): Promise<ClangdCompletion[]> {
     await this.#sync(path, languageId || lspLanguageId(path), text);
     const result = await this.#connection.request("textDocument/completion", {
       textDocument: { uri: workspacePathToUri(path) },
       position: toLsp(line, column),
     });
-    const items = Array.isArray(result) ? result : (result as { items?: unknown[] } | null)?.items ?? [];
+    const items = Array.isArray(result)
+      ? result
+      : ((result as { items?: unknown[] } | null)?.items ?? []);
     return items.slice(0, 80).map(toCompletion);
   }
 
-  async definition(path: string, languageId: string, text: string, line: number, column: number): Promise<ClangdLocation | null> {
+  async definition(
+    path: string,
+    languageId: string,
+    text: string,
+    line: number,
+    column: number,
+  ): Promise<ClangdLocation | null> {
     await this.#sync(path, languageId || lspLanguageId(path), text);
     const result = await this.#connection.request("textDocument/definition", {
       textDocument: { uri: workspacePathToUri(path) },
@@ -141,7 +164,13 @@ export class ClangdSession {
     return locations[0] ?? null;
   }
 
-  async references(path: string, languageId: string, text: string, line: number, column: number): Promise<ClangdLocation[]> {
+  async references(
+    path: string,
+    languageId: string,
+    text: string,
+    line: number,
+    column: number,
+  ): Promise<ClangdLocation[]> {
     await this.#sync(path, languageId || lspLanguageId(path), text);
     const result = await this.#connection.request("textDocument/references", {
       textDocument: { uri: workspacePathToUri(path) },
@@ -159,11 +188,15 @@ export class ClangdSession {
     column: number,
   ): Promise<ClangdSignature | null> {
     await this.#sync(path, languageId || lspLanguageId(path), text);
-    const result = await this.#connection.request("textDocument/signatureHelp", {
+    const result = (await this.#connection.request("textDocument/signatureHelp", {
       textDocument: { uri: workspacePathToUri(path) },
       position: toLsp(line, column),
-    }) as {
-      signatures?: Array<{ label?: string; documentation?: unknown; parameters?: Array<{ label?: string | [number, number] }> }>;
+    })) as {
+      signatures?: Array<{
+        label?: string;
+        documentation?: unknown;
+        parameters?: Array<{ label?: string | [number, number] }>;
+      }>;
       activeSignature?: number;
       activeParameter?: number;
     } | null;
@@ -172,7 +205,11 @@ export class ClangdSession {
     return {
       label: signature.label,
       documentation: markup(signature.documentation),
-      parameters: (signature.parameters ?? []).map((parameter) => Array.isArray(parameter.label) ? signature.label!.slice(parameter.label[0], parameter.label[1]) : parameter.label ?? ""),
+      parameters: (signature.parameters ?? []).map((parameter) =>
+        Array.isArray(parameter.label)
+          ? signature.label!.slice(parameter.label[0], parameter.label[1])
+          : (parameter.label ?? ""),
+      ),
       activeParameter: result?.activeParameter ?? 0,
     };
   }
@@ -187,13 +224,20 @@ export class ClangdSession {
     return symbols;
   }
 
-  async rename(path: string, languageId: string, text: string, line: number, column: number, newName: string): Promise<ClangdTextEdit[]> {
+  async rename(
+    path: string,
+    languageId: string,
+    text: string,
+    line: number,
+    column: number,
+    newName: string,
+  ): Promise<ClangdTextEdit[]> {
     await this.#sync(path, languageId || lspLanguageId(path), text);
-    const result = await this.#connection.request("textDocument/rename", {
+    const result = (await this.#connection.request("textDocument/rename", {
       textDocument: { uri: workspacePathToUri(path) },
       position: toLsp(line, column),
       newName,
-    }) as { changes?: Record<string, Array<{ range: LspRange; newText: string }>> } | null;
+    })) as { changes?: Record<string, Array<{ range: LspRange; newText: string }>> } | null;
     const edits: ClangdTextEdit[] = [];
     for (const [uri, changes] of Object.entries(result?.changes ?? {})) {
       const editPath = uriToPath(uri);
@@ -234,7 +278,10 @@ export class ClangdSession {
 
 class LspConnection {
   #nextId = 1;
-  #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  #pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
   #parser = new LspFrameParser();
   #writeChain: Promise<void> = Promise.resolve();
   #notificationHandlers = new Set<(method: string, params: unknown) => void>();
@@ -305,7 +352,8 @@ class LspConnection {
       void this.#send({ jsonrpc: "2.0", id: message.id, result });
       return;
     }
-    for (const handler of this.#notificationHandlers) handler(message.method, "params" in message ? message.params : undefined);
+    for (const handler of this.#notificationHandlers)
+      handler(message.method, "params" in message ? message.params : undefined);
   }
 
   #failAll(error: Error): void {
@@ -322,21 +370,26 @@ export function peekClangd(vm: KernelHandle | null): ClangdSession | null {
   return vm && vm === activeVm ? readySession : null;
 }
 
-export function acquireClangd(vm: KernelHandle, options: ClangdStartOptions): Promise<ClangdSession | null> {
+export function acquireClangd(
+  vm: KernelHandle,
+  options: ClangdStartOptions,
+): Promise<ClangdSession | null> {
   if (readySession && activeVm === vm) return Promise.resolve(readySession);
   if (pendingSession && activeVm === vm) return pendingSession;
   activeVm = vm;
   readySession = null;
   openDocuments.clear();
-  pendingSession = startClangd(vm, options).then((session) => {
-    readySession = session;
-    return session;
-  }).catch((error: unknown) => {
-    pendingSession = null;
-    readySession = null;
-    options.onStatus?.(error instanceof Error ? error.message : String(error));
-    return null;
-  });
+  pendingSession = startClangd(vm, options)
+    .then((session) => {
+      readySession = session;
+      return session;
+    })
+    .catch((error: unknown) => {
+      pendingSession = null;
+      readySession = null;
+      options.onStatus?.(error instanceof Error ? error.message : String(error));
+      return null;
+    });
   return pendingSession;
 }
 
@@ -346,10 +399,11 @@ async function startClangd(vm: KernelHandle, options: ClangdStartOptions): Promi
   const includeDirs = await guestIncludeDirs(options.access, options.project);
   const compiler = await findCompiler(vm, options.targetFamily);
   const config = clangdConfigYaml(includeDirs, compiler);
-  const wrote = await vm.exec("bash", [
-    "-lc",
-    "mkdir -p /home/user/.config/clangd && cat > /home/user/.config/clangd/config.yaml",
-  ], { input: config });
+  const wrote = await vm.exec(
+    "bash",
+    ["-lc", "mkdir -p /home/user/.config/clangd && cat > /home/user/.config/clangd/config.yaml"],
+    { input: config },
+  );
   if (wrote.exitCode !== 0) {
     throw new Error(wrote.stderr || "Could not write the clangd config");
   }
@@ -367,7 +421,9 @@ async function startClangd(vm: KernelHandle, options: ClangdStartOptions): Promi
     capabilities: {
       textDocument: {
         hover: { contentFormat: ["markdown", "plaintext"] },
-        completion: { completionItem: { snippetSupport: true, documentationFormat: ["plaintext", "markdown"] } },
+        completion: {
+          completionItem: { snippetSupport: true, documentationFormat: ["plaintext", "markdown"] },
+        },
         signatureHelp: { signatureInformation: { documentationFormat: ["plaintext", "markdown"] } },
         definition: { linkSupport: true },
         references: {},
@@ -396,27 +452,37 @@ async function ensureInstalled(
   onStatus?.("Downloading clangd…");
   const response = await fetchImpl(assetUrl);
   if (!response.ok) {
-    throw new Error(`clangd download failed (${response.status}). Hover still uses the local header index.`);
+    throw new Error(
+      `clangd download failed (${response.status}). Hover still uses the local header index.`,
+    );
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   onStatus?.("Installing clangd…");
-  const unpack = await vm.exec("bash", [
-    "-lc",
-    `set -eu
+  const unpack = await vm.exec(
+    "bash",
+    [
+      "-lc",
+      `set -eu
 sudo mkdir -p ${shellQuote(CLANGD_ROOT)}
 sudo chown -R user:user ${shellQuote(CLANGD_ROOT)}
 tar -xzf - -C ${shellQuote(CLANGD_ROOT)}
 test -x ${shellQuote(CLANGD_BIN)}`,
-  ], { input: bytes, maxBuffer: 1_000_000 });
+    ],
+    { input: bytes, maxBuffer: 1_000_000 },
+  );
   if (unpack.exitCode !== 0) {
     throw new Error(unpack.stderr || "Could not unpack clangd");
   }
 }
 
-async function findCompiler(vm: KernelHandle, family: "avr" | "esp32" | null): Promise<string | null> {
-  const names = family === "esp32"
-    ? ["xtensa-esp32-elf-g++", "xtensa-esp32s3-elf-g++", "riscv32-esp-elf-g++"]
-    : ["avr-g++"];
+async function findCompiler(
+  vm: KernelHandle,
+  family: "avr" | "esp32" | null,
+): Promise<string | null> {
+  const names =
+    family === "esp32"
+      ? ["xtensa-esp32-elf-g++", "xtensa-esp32s3-elf-g++", "riscv32-esp-elf-g++"]
+      : ["avr-g++"];
   const pattern = names.map((name) => `-name ${shellQuote(name)}`).join(" -o ");
   const found = await vm.exec("bash", [
     "-lc",
@@ -432,9 +498,10 @@ async function guestIncludeDirs(
 ): Promise<string[]> {
   const dirs: string[] = [];
   const add = (dir: string) => {
-    const guest = dir.startsWith("/opt/") || dir.startsWith("/usr/") || dir.startsWith("/workspace/")
-      ? dir
-      : `/workspace${dir.startsWith("/") ? dir : `/${dir}`}`;
+    const guest =
+      dir.startsWith("/opt/") || dir.startsWith("/usr/") || dir.startsWith("/workspace/")
+        ? dir
+        : `/workspace${dir.startsWith("/") ? dir : `/${dir}`}`;
     if (!dirs.includes(guest)) dirs.push(guest);
   };
   for (const dir of project.includeDirs) add(dir);
@@ -451,7 +518,10 @@ async function guestIncludeDirs(
   return dirs;
 }
 
-async function pump(stream: ReadableStream<Uint8Array>, onStatus?: (message: string) => void): Promise<void> {
+async function pump(
+  stream: ReadableStream<Uint8Array>,
+  onStatus?: (message: string) => void,
+): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let kept = "";
@@ -462,7 +532,8 @@ async function pump(stream: ReadableStream<Uint8Array>, onStatus?: (message: str
     if (chunk.done) return;
     if (!chunk.value) continue;
     kept = `${kept}${decoder.decode(chunk.value, { stream: true })}`.slice(-4000);
-    if (kept.includes("error:") || kept.includes("cannot open")) onStatus?.(kept.trim().split("\n").at(-1) ?? kept);
+    if (kept.includes("error:") || kept.includes("cannot open"))
+      onStatus?.(kept.trim().split("\n").at(-1) ?? kept);
   }
 }
 
@@ -484,7 +555,13 @@ function locationsFrom(result: unknown): ClangdLocation[] {
   const items = Array.isArray(result) ? result : result ? [result] : [];
   const locations: ClangdLocation[] = [];
   for (const item of items) {
-    const record = item as { uri?: string; range?: LspRange; targetUri?: string; targetSelectionRange?: LspRange; targetRange?: LspRange };
+    const record = item as {
+      uri?: string;
+      range?: LspRange;
+      targetUri?: string;
+      targetSelectionRange?: LspRange;
+      targetRange?: LspRange;
+    };
     const uri = record.targetUri ?? record.uri;
     const range = record.targetSelectionRange ?? record.targetRange ?? record.range;
     const path = uri ? uriToPath(uri) : null;
@@ -504,7 +581,8 @@ function hoverText(result: unknown): string | null {
 function markup(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map(markup).filter(Boolean).join("\n\n");
-  if (value && typeof value === "object" && "value" in value && typeof value.value === "string") return value.value;
+  if (value && typeof value === "object" && "value" in value && typeof value.value === "string")
+    return value.value;
   return "";
 }
 
@@ -518,7 +596,7 @@ function toCompletion(item: unknown): ClangdCompletion {
     kind?: number;
     textEdit?: { newText?: string };
   };
-  const label = typeof record.label === "string" ? record.label : record.label?.label ?? "";
+  const label = typeof record.label === "string" ? record.label : (record.label?.label ?? "");
   return {
     label,
     detail: record.detail ?? "",
@@ -531,8 +609,18 @@ function toCompletion(item: unknown): ClangdCompletion {
 
 function toDiagnostic(item: unknown): ClangdDiagnostic {
   const record = item as { range?: LspRange; severity?: number; message?: string };
-  const range = record.range ?? { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
-  const severity = record.severity === 1 ? "error" : record.severity === 2 ? "warning" : record.severity === 4 ? "hint" : "info";
+  const range = record.range ?? {
+    start: { line: 0, character: 0 },
+    end: { line: 0, character: 0 },
+  };
+  const severity =
+    record.severity === 1
+      ? "error"
+      : record.severity === 2
+        ? "warning"
+        : record.severity === 4
+          ? "hint"
+          : "info";
   return {
     path: "",
     startLine: range.start.line + 1,
@@ -548,7 +636,15 @@ function flattenSymbols(value: unknown, out: ClangdSymbol[]): void {
   if (!Array.isArray(value) || out.length >= 400) return;
   for (const item of value) {
     if (out.length >= 400) return;
-    const record = item as { name?: string; detail?: string; kind?: number; range?: LspRange; selectionRange?: LspRange; children?: unknown; location?: { uri?: string; range?: LspRange } };
+    const record = item as {
+      name?: string;
+      detail?: string;
+      kind?: number;
+      range?: LspRange;
+      selectionRange?: LspRange;
+      children?: unknown;
+      location?: { uri?: string; range?: LspRange };
+    };
     const range = record.selectionRange ?? record.range ?? record.location?.range;
     if (record.name && range) {
       out.push({

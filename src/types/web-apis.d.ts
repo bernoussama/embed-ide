@@ -9,7 +9,14 @@ export type PermissionStateResult = "granted" | "denied" | "prompt";
 export interface DirectoryPickerOptions {
   id?: string;
   mode?: FileSystemPermissionMode;
-  startIn?: "desktop" | "documents" | "downloads" | "music" | "pictures" | "videos" | FileSystemHandle;
+  startIn?:
+    | "desktop"
+    | "documents"
+    | "downloads"
+    | "music"
+    | "pictures"
+    | "videos"
+    | FileSystemHandle;
 }
 
 export interface SaveFilePickerOptions {
@@ -32,10 +39,7 @@ export type FileSystemObserverCallback = (
 ) => void;
 
 export interface FileSystemObserverInstance {
-  observe(
-    handle: FileSystemDirectoryHandle,
-    options?: { recursive?: boolean },
-  ): Promise<void>;
+  observe(handle: FileSystemDirectoryHandle, options?: { recursive?: boolean }): Promise<void>;
   unobserve(handle: FileSystemHandle): void;
   disconnect(): void;
 }
@@ -46,8 +50,12 @@ export interface FileSystemObserverConstructor {
 
 declare global {
   interface FileSystemHandle {
-    queryPermission?(descriptor?: FileSystemHandlePermissionDescriptor): Promise<PermissionStateResult>;
-    requestPermission?(descriptor?: FileSystemHandlePermissionDescriptor): Promise<PermissionStateResult>;
+    queryPermission?(
+      descriptor?: FileSystemHandlePermissionDescriptor,
+    ): Promise<PermissionStateResult>;
+    requestPermission?(
+      descriptor?: FileSystemHandlePermissionDescriptor,
+    ): Promise<PermissionStateResult>;
   }
 
   interface FileSystemDirectoryHandle {

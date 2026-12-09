@@ -4,11 +4,23 @@ import { luxToVolts } from "../simulator/parts.ts";
 import { useBuzzerAudio } from "../simulator/use-buzzer-audio.ts";
 import type { SimulatorController } from "../simulator/use-simulator.ts";
 import { Button, Callout, IconButton, StatusDot, ViewHeader } from "../ui/primitives.tsx";
-import { ChevronDownIcon, ChevronRightIcon, CloseIcon, PlayIcon, RefreshIcon, StopIcon, UploadIcon, VolumeIcon, VolumeOffIcon } from "./icons.tsx";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  PlayIcon,
+  RefreshIcon,
+  StopIcon,
+  UploadIcon,
+  VolumeIcon,
+  VolumeOffIcon,
+} from "./icons.tsx";
 import { SimulatorParts } from "./SimulatorParts.tsx";
 
 // The web components are ~450 KB; only load them once the simulator is opened.
-const SimulatorStage = lazy(() => import("./SimulatorStage.tsx").then((m) => ({ default: m.SimulatorStage })));
+const SimulatorStage = lazy(() =>
+  import("./SimulatorStage.tsx").then((m) => ({ default: m.SimulatorStage })),
+);
 
 interface SimulatorPaneProps {
   sim: SimulatorController;
@@ -109,20 +121,38 @@ export function SimulatorPane({
           Reset
         </Button>
         {sim.loaded && (
-          <Button variant="ghost" disabled={!canRun || !hasBuild} onClick={onRunBuild} title="Load the last build again">
+          <Button
+            variant="ghost"
+            disabled={!canRun || !hasBuild}
+            onClick={onRunBuild}
+            title="Load the last build again"
+          >
             Reload build
           </Button>
         )}
-        <Button variant="ghost" icon={<UploadIcon size={12} />} onClick={() => fileRef.current?.click()}>
+        <Button
+          variant="ghost"
+          icon={<UploadIcon size={12} />}
+          onClick={() => fileRef.current?.click()}
+        >
           Load .hex…
         </Button>
         {sim.loaded && (
-          <Button variant="ghost" onClick={sim.unload} title="Stop and unload the program; Serial Monitor goes back to the board">
+          <Button
+            variant="ghost"
+            onClick={sim.unload}
+            title="Stop and unload the program; Serial Monitor goes back to the board"
+          >
             Unload
           </Button>
         )}
         {buzzers.length > 0 && (
-          <IconButton label={muted ? "Unmute buzzer" : "Mute buzzer"} active={muted} onClick={() => setMuted((m) => !m)} className="ml-auto">
+          <IconButton
+            label={muted ? "Unmute buzzer" : "Mute buzzer"}
+            active={muted}
+            onClick={() => setMuted((m) => !m)}
+            className="ml-auto"
+          >
             {muted ? <VolumeOffIcon size={14} /> : <VolumeIcon size={14} />}
           </IconButton>
         )}
@@ -163,7 +193,12 @@ export function SimulatorPane({
           </Button>
           {partsOpen && (
             <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-card border border-border-strong bg-card shadow-popover">
-              <SimulatorParts diagram={diagram} onChange={onDiagramChange} lux={lux} onLux={(id, value) => setLux((m) => new Map(m).set(id, value))} />
+              <SimulatorParts
+                diagram={diagram}
+                onChange={onDiagramChange}
+                lux={lux}
+                onLux={(id, value) => setLux((m) => new Map(m).set(id, value))}
+              />
             </div>
           )}
         </div>
@@ -171,21 +206,29 @@ export function SimulatorPane({
 
       <div className="flex shrink-0 flex-col gap-1.5 border-t border-border px-3 py-2">
         {sim.error && <Callout tone="err">{sim.error}</Callout>}
-        {diagramError && <Callout tone="warn">diagram.json: {diagramError}. Using the default diagram.</Callout>}
+        {diagramError && (
+          <Callout tone="warn">diagram.json: {diagramError}. Using the default diagram.</Callout>
+        )}
         {diagramSaveError && (
-          <Callout tone="warn">Couldn't save diagram.json ({diagramSaveError}). Part changes are kept until you reload.</Callout>
+          <Callout tone="warn">
+            Couldn't save diagram.json ({diagramSaveError}). Part changes are kept until you reload.
+          </Callout>
         )}
         <div className="flex items-center gap-2 text-xs text-fg-muted">
           <StatusDot tone={!sim.loaded ? "neutral" : stats.running ? "ok" : "warn"} />
           <span className="min-w-0 truncate">{status}</span>
           {sim.loaded && (
-            <span className="ml-auto shrink-0 font-mono whitespace-nowrap text-fg" title="Simulated time since reset">
+            <span
+              className="ml-auto shrink-0 font-mono whitespace-nowrap text-fg"
+              title="Simulated time since reset"
+            >
               {stats.simSeconds.toFixed(2)} s
             </span>
           )}
         </div>
         <div className="truncate text-label text-fg-dim">
-          {sim.programName ?? "Build an AVR board (Uno, Nano), then run it here."} · diagram: {diagramSource}
+          {sim.programName ?? "Build an AVR board (Uno, Nano), then run it here."} · diagram:{" "}
+          {diagramSource}
         </div>
       </div>
     </>

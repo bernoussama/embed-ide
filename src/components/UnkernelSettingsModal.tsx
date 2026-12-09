@@ -34,8 +34,7 @@ export function UnkernelSettingsModal({
   onApplyAndReboot,
   onOpenShell,
 }: UnkernelSettingsModalProps) {
-  const hwConcurrency =
-    typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
+  const hwConcurrency = typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
   const deviceMemory =
     typeof navigator !== "undefined"
       ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
@@ -95,7 +94,8 @@ export function UnkernelSettingsModal({
 
   const isBooting = runtimeState.status === "booting";
 
-  const statusTone = runtimeState.status === "ready" ? "ok" : runtimeState.status === "error" ? "err" : "warn";
+  const statusTone =
+    runtimeState.status === "ready" ? "ok" : runtimeState.status === "error" ? "err" : "warn";
   const statusText =
     runtimeState.status === "ready"
       ? `Running · Debian, ${runtimeState.cpus} CPUs, ${formatMemoryMiB(runtimeState.memoryMiB)}`
@@ -146,7 +146,9 @@ export function UnkernelSettingsModal({
               <StatusDot tone={statusTone} pulse={statusTone === "warn"} />
             </span>
             {/* Errors wrap so the full reason is readable; the ready summary is short. */}
-            <span className={statusTone === "err" ? "break-words whitespace-pre-wrap" : "truncate"}>{statusText}</span>
+            <span className={statusTone === "err" ? "break-words whitespace-pre-wrap" : "truncate"}>
+              {statusText}
+            </span>
           </span>
         </div>
         <div className="mt-2 flex items-center justify-between gap-3 text-xs">
@@ -207,9 +209,7 @@ export function UnkernelSettingsModal({
                     <span className={active ? "font-semibold text-fg-bright" : "text-fg-muted"}>
                       {step}
                     </span>
-                    {isSuggested && (
-                      <span className="text-[11px] text-ok">suggested</span>
-                    )}
+                    {isSuggested && <span className="text-[11px] text-ok">suggested</span>}
                   </button>
                 );
               })}
@@ -347,7 +347,11 @@ export function UnkernelSettingsModal({
             <Button variant="ghost" onClick={onClose}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={busy || isBooting} onClick={() => onApplyAndReboot(draft)}>
+            <Button
+              variant="primary"
+              disabled={busy || isBooting}
+              onClick={() => onApplyAndReboot(draft)}
+            >
               {hasChanges ? "Apply and restart" : "Restart"}
             </Button>
           </div>

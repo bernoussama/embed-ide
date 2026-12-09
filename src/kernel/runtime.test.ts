@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_PROD_IMAGES_BASE_URL, resolveImageAssetUrl } from "./runtime.ts";
 
 describe("resolveImageAssetUrl", () => {

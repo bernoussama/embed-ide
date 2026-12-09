@@ -56,7 +56,8 @@ export class AvrRunner {
   private anchorCycles = 0;
 
   constructor(flash: Uint8Array) {
-    if (flash.length > FLASH_BYTES) throw new Error(`Program is ${flash.length} bytes; ATmega328P flash is ${FLASH_BYTES}.`);
+    if (flash.length > FLASH_BYTES)
+      throw new Error(`Program is ${flash.length} bytes; ATmega328P flash is ${FLASH_BYTES}.`);
     const program = new Uint16Array(FLASH_BYTES / 2);
     new Uint8Array(program.buffer).set(flash);
     this.cpu = new CPU(program);
@@ -107,7 +108,8 @@ export class AvrRunner {
   /** Sets the voltage (0-5 V) seen by analogRead on an analog pin (14-19). */
   setAnalog(pin: number, volts: number): void {
     const channel = pin - ANALOG_PIN_BASE;
-    if (channel < 0 || channel >= PIN_COUNT - ANALOG_PIN_BASE) throw new RangeError(`Not an analog pin: ${pin}`);
+    if (channel < 0 || channel >= PIN_COUNT - ANALOG_PIN_BASE)
+      throw new RangeError(`Not an analog pin: ${pin}`);
     this.adc.channelValues[channel] = Math.min(5, Math.max(0, volts));
   }
 

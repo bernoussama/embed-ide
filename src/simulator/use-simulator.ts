@@ -30,17 +30,18 @@ const IDLE: SimulatorState = {
   error: null,
 };
 
+// Plain functions (not methods), so they can be passed around unbound.
 export interface SimulatorController extends SimulatorState {
   /** Parses Intel HEX text, loads it into a fresh worker program and starts running. */
-  runHex(hexText: string, programName: string): void;
-  start(): void;
-  pause(): void;
-  reset(): void;
+  runHex: (hexText: string, programName: string) => void;
+  start: () => void;
+  pause: () => void;
+  reset: () => void;
   /** Stops and discards the program and worker. */
-  unload(): void;
-  setPin(pin: number, high: boolean): void;
-  setAnalog(pin: number, volts: number): void;
-  sendSerial(text: string): void;
+  unload: () => void;
+  setPin: (pin: number, high: boolean) => void;
+  setAnalog: (pin: number, volts: number) => void;
+  sendSerial: (text: string) => void;
 }
 
 /**
@@ -75,18 +76,22 @@ export function useSimulator(
 
   const ensureWorker = useCallback((): Worker => {
     if (workerRef.current) return workerRef.current;
-    const worker = new Worker(new URL("./simulator.worker.ts", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./simulator.worker.ts", import.meta.url), {
+      type: "module",
+    });
     const decoder = new TextDecoder();
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
       const message = event.data;
       if (message.type === "pins") {
         setState((s) => ({ ...s, levels: message.levels, duty: message.duty, freq: message.freq }));
-      }
-      else if (message.type === "stats") setState((s) => ({ ...s, stats: message.stats }));
-      else if (message.type === "serial-tx") serialCallbackRef.current(decoder.decode(message.bytes, { stream: true }));
-      else setState((s) => ({ ...s, error: message.message, stats: { ...s.stats, running: false } }));
+      } else if (message.type === "stats") setState((s) => ({ ...s, stats: message.stats }));
+      else if (message.type === "serial-tx")
+        serialCallbackRef.current(decoder.decode(message.bytes, { stream: true }));
+      else
+        setState((s) => ({ ...s, error: message.message, stats: { ...s.stats, running: false } }));
     };
-    worker.onerror = (event) => setState((s) => ({ ...s, error: event.message || "Simulator worker crashed" }));
+    worker.onerror = (event) =>
+      setState((s) => ({ ...s, error: event.message || "Simulator worker crashed" }));
     for (const input of inputsRef.current.values()) worker.postMessage(input);
     workerRef.current = worker;
     return worker;
@@ -125,6 +130,9 @@ export function useSimulator(
     unload,
     setPin: useCallback((pin, high) => sendInput({ type: "pin", pin, high }), [sendInput]),
     setAnalog: useCallback((pin, volts) => sendInput({ type: "analog", pin, volts }), [sendInput]),
-    sendSerial: useCallback((text) => send({ type: "serial-rx", bytes: new TextEncoder().encode(text) }), [send]),
+    sendSerial: useCallback(
+      (text) => send({ type: "serial-rx", bytes: new TextEncoder().encode(text) }),
+      [send],
+    ),
   };
 }

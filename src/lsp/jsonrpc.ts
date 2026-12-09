@@ -72,7 +72,12 @@ export class LspFrameParser {
 function findHeaderEnd(bytes: Uint8Array): number {
   const limit = Math.min(bytes.byteLength, 64 * 1024);
   for (let index = 0; index + 3 < limit; index += 1) {
-    if (bytes[index] === 13 && bytes[index + 1] === 10 && bytes[index + 2] === 13 && bytes[index + 3] === 10) {
+    if (
+      bytes[index] === 13 &&
+      bytes[index + 1] === 10 &&
+      bytes[index + 2] === 13 &&
+      bytes[index + 3] === 10
+    ) {
       return index;
     }
   }
