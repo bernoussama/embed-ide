@@ -229,7 +229,7 @@ Click **Open Folder** in the top bar anytime to mount a local project directory 
 
 export class PreviewStarterWorkspace implements EditableWorkspace {
   readonly id = "starter:blink";
-  readonly label = "Starter Sketches (In-Memory)";
+  readonly label = "Examples";
   readonly isLocal = false;
   readonly #files = new Map<string, string>([
     ["/README.md", STARTER_README],

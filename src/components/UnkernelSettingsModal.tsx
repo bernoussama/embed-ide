@@ -10,7 +10,7 @@ import {
   type MachineSettings,
 } from "../kernel/machine-settings.ts";
 import type { BrowserCapabilities, KernelRuntimeState } from "../kernel/runtime.ts";
-import { Button } from "../ui/primitives.tsx";
+import { Button, StatusDot } from "../ui/primitives.tsx";
 import { CloseIcon } from "./icons.tsx";
 
 interface UnkernelSettingsModalProps {
@@ -21,6 +21,7 @@ interface UnkernelSettingsModalProps {
   caps: BrowserCapabilities | null;
   busy: boolean;
   onApplyAndReboot: (settings: MachineSettings) => void;
+  onOpenShell: () => void;
 }
 
 export function UnkernelSettingsModal({
@@ -31,6 +32,7 @@ export function UnkernelSettingsModal({
   caps,
   busy,
   onApplyAndReboot,
+  onOpenShell,
 }: UnkernelSettingsModalProps) {
   const hwConcurrency =
     typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
@@ -93,6 +95,14 @@ export function UnkernelSettingsModal({
 
   const isBooting = runtimeState.status === "booting";
 
+  const statusTone = runtimeState.status === "ready" ? "ok" : runtimeState.status === "error" ? "err" : "warn";
+  const statusText =
+    runtimeState.status === "ready"
+      ? `Running · Debian, ${runtimeState.cpus} CPUs, ${formatMemoryMiB(runtimeState.memoryMiB)}`
+      : runtimeState.status === "error"
+        ? `Failed: ${runtimeState.errorMessage ?? runtimeState.stageLabel}`
+        : runtimeState.stageLabel;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -112,20 +122,36 @@ export function UnkernelSettingsModal({
               id="machine-settings-title"
               className="text-xl font-bold tracking-tight text-fg-bright"
             >
-              Machine
+              Build tools
             </h2>
             <p className="mt-1 text-sm text-fg-muted">
-              The virtual machine and the kernel. Applied when you reboot.
+              The Linux machine that compiles and uploads your code.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="rounded p-1 text-fg-muted hover:bg-hover hover:text-fg-bright"
-            aria-label="Close Machine Settings"
+            aria-label="Close build tools settings"
           >
             <CloseIcon size={16} />
           </button>
+        </div>
+
+        {/* Status */}
+        <div className="mt-6 flex items-start justify-between gap-3 text-xs">
+          <span className="text-fg-muted">Status</span>
+          <span className="flex min-w-0 items-start gap-2 text-fg-bright">
+            <span className="mt-1">
+              <StatusDot tone={statusTone} pulse={statusTone === "warn"} />
+            </span>
+            {/* Errors wrap so the full reason is readable; the ready summary is short. */}
+            <span className={statusTone === "err" ? "break-words whitespace-pre-wrap" : "truncate"}>{statusText}</span>
+          </span>
+        </div>
+        <div className="mt-2 flex items-center justify-between gap-3 text-xs">
+          <span className="text-fg-muted">Shell</span>
+          <Button onClick={onOpenShell}>Open Shell</Button>
         </div>
 
         {/* 2-Column Discrete Sliders */}
@@ -193,7 +219,7 @@ export function UnkernelSettingsModal({
               {smpBlocked
                 ? `SMP unavailable in this context (${caps?.smpBlocker}). Locked to 1 CPU.`
                 : !draft.worker
-                  ? "Worker thread disabled — single-CPU mode only. Re-enable Worker below to use SMP."
+                  ? "Worker thread disabled: single-CPU mode only. Re-enable Worker below to use SMP."
                   : "More than one boots the SMP kernel, each CPU in a Web Worker (as with Worker thread); a suspended session resumes on as many."}
             </p>
           </div>
@@ -301,15 +327,6 @@ export function UnkernelSettingsModal({
         {/* Footer */}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <div className="flex items-center gap-3 text-xs text-fg-muted">
-            <span>
-              Running:{" "}
-              <strong className="font-mono text-fg">
-                {runtimeState.cpus}x ·{" "}
-                {runtimeState.memoryMiB > 0
-                  ? formatMemoryMiB(runtimeState.memoryMiB)
-                  : "booting"}
-              </strong>
-            </span>
             <button
               type="button"
               onClick={() =>
@@ -331,7 +348,7 @@ export function UnkernelSettingsModal({
               Cancel
             </Button>
             <Button variant="primary" disabled={busy || isBooting} onClick={() => onApplyAndReboot(draft)}>
-              {hasChanges ? "Apply & Reboot VM" : "Reboot VM"}
+              {hasChanges ? "Apply and restart" : "Restart"}
             </Button>
           </div>
         </div>

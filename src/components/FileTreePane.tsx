@@ -417,18 +417,15 @@ export function FileTreePane({
               className={cx(SECTION_HEADER, "justify-between")}
               title={
                 workspaceKind === "local"
-                  ? "Mounted local folder (/workspace)"
+                  ? "Folder on your computer"
                   : workspaceKind === "imported"
-                    ? "Imported folder (/workspace, in-memory overlay)"
-                    : "In-memory starter (/workspace)"
+                    ? "Imported folder, saved in this browser"
+                    : "Examples. Edits are lost when you reload the page."
               }
             >
               <span className="flex min-w-0 items-center gap-0.5">
                 {workspaceExpanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
                 <span className="truncate">{workspaceLabel}</span>
-              </span>
-              <span className="ml-1 shrink-0 rounded-ctl bg-raised px-1 text-[9.5px] font-normal normal-case text-fg-muted">
-                {workspaceKind}
               </span>
             </button>
 

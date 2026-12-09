@@ -102,7 +102,7 @@ export class StarterWorkspaceBackend extends MemoryWorkspaceBackend {
   constructor(initialFiles?: ReadonlyMap<string, string>) {
     super({
       id: "starter:blink",
-      label: "Starter Sketches (In-Memory)",
+      label: "Examples",
       files: initialFiles,
     });
   }

@@ -1,8 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
 import type { KernelHandle } from "unkernel/web";
 import { Button, cx, IconButton } from "../ui/primitives.tsx";
-import { CheckIcon, ChevronRightIcon, CloseIcon, DownloadIcon, fileExtensionBadge, PlayIcon, SaveIcon, StopIcon } from "./icons.tsx";
+import { CheckIcon, ChevronRightIcon, CloseIcon, fileExtensionBadge, SaveIcon, StopIcon, UploadIcon } from "./icons.tsx";
 
 const MonacoCanvas = lazy(() => import("./MonacoCanvas.tsx"));
 
@@ -38,6 +38,8 @@ interface MonacoEditorPaneProps {
   onStopBuild?: () => void;
   onBuildAndFlash?: () => void;
   onDownloadFile?: (tab: EditorTab) => void;
+  showRunActions: boolean;
+  uploadLabel?: string;
 }
 
 // Local floppy-disk glyph; icons.tsx has no save icon.
@@ -60,6 +62,74 @@ function InstantCodeFallback({ tab }: { tab: EditorTab | null }) {
         ))}
       </div>
     </div>
+  );
+}
+
+// Popover at the cursor; focuses its first item, arrow keys move between items,
+// and focus returns to where it was on close (outside click, Escape, or an action).
+function TabContextMenu({
+  x,
+  y,
+  items,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  items: Array<{ label: string; run: () => void }>;
+  onClose: () => void;
+}) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    menuRef.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      previous?.focus();
+    };
+  }, [onClose]);
+  const onMenuKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    items[(index + step + items.length) % items.length]?.focus();
+  };
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-40"
+        onClick={onClose}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onClose();
+        }}
+      />
+      <div
+        ref={menuRef}
+        role="menu"
+        onKeyDown={onMenuKeyDown}
+        style={{ left: x, top: y }}
+        className="fixed z-50 min-w-[140px] rounded-ctl border border-border-strong bg-raised py-1 shadow-popover"
+      >
+        {items.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              item.run();
+              onClose();
+            }}
+            className="flex h-[22px] w-full items-center px-3 text-left text-ui outline-none hover:bg-list-active focus:bg-list-active"
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -87,7 +157,13 @@ export function MonacoEditorPane({
   onStopBuild,
   onBuildAndFlash,
   onDownloadFile,
+  showRunActions,
+  uploadLabel = "Upload",
 }: MonacoEditorPaneProps) {
+  const [tabMenu, setTabMenu] = useState<{ path: string; x: number; y: number } | null>(null);
+  const closeTabMenu = useCallback(() => setTabMenu(null), []);
+  // Resolved on each render so actions use the tab's current content.
+  const menuTab = tabMenu ? (tabs.find((t) => t.path === tabMenu.path) ?? null) : null;
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const breadcrumbSegments = activeTab
     ? activeTab.path.split("/").filter(Boolean)
@@ -110,6 +186,10 @@ export function MonacoEditorPane({
               return (
                 <div
                   key={tab.path}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setTabMenu({ path: tab.path, x: e.clientX, y: e.clientY });
+                  }}
                   className={cx(
                     "group relative flex h-[35px] shrink-0 items-center gap-1.5 border-r border-border px-3 text-ui",
                     isActive ? "bg-card text-fg-bright" : "text-fg-muted hover:text-fg",
@@ -149,17 +229,12 @@ export function MonacoEditorPane({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 px-2">
-          {activeTab && onDownloadFile && (
-            <IconButton label="Download active file to computer" onClick={() => onDownloadFile(activeTab)}>
-              <DownloadIcon size={14} />
-            </IconButton>
-          )}
           {activeTab && activeTab.content !== activeTab.savedContent && (
             <IconButton label="Save active file (Ctrl/⌘S)" onClick={() => onSaveFile(activeTab.path)}>
               <SaveIcon size={14} />
             </IconButton>
           )}
-          {busyAction === "build" && onStopBuild ? (
+          {showRunActions && (busyAction === "build" && onStopBuild ? (
             <IconButton
               label={isStoppingBuild ? "Stopping build…" : "Stop build"}
               disabled={isStoppingBuild}
@@ -178,19 +253,37 @@ export function MonacoEditorPane({
                 <CheckIcon size={14} />
               </IconButton>
             )
-          )}
-          {onBuildAndFlash && (
+          ))}
+          {showRunActions && onBuildAndFlash && (
             <IconButton
-              label={busyAction === "flash" ? "Flashing…" : "Compile and flash board"}
+              label={
+                busyAction === "flash"
+                  ? "Uploading…"
+                  : uploadLabel === "Upload"
+                    ? "Upload (Ctrl/⌘+U)"
+                    : uploadLabel
+              }
               disabled={!canFlash || busyAction !== null}
               onClick={onBuildAndFlash}
-              className={cx("text-ok hover:text-ok", busyAction === "flash" && "animate-pulse")}
             >
-              <PlayIcon size={13} />
+              <UploadIcon size={14} />
             </IconButton>
           )}
         </div>
       </div>
+
+      {tabMenu && menuTab && (
+        <TabContextMenu
+          x={tabMenu.x}
+          y={tabMenu.y}
+          onClose={closeTabMenu}
+          items={[
+            { label: "Close", run: () => onCloseTab(menuTab.path) },
+            { label: "Copy Path", run: () => void navigator.clipboard.writeText(menuTab.path) },
+            ...(onDownloadFile ? [{ label: "Download", run: () => onDownloadFile(menuTab) }] : []),
+          ]}
+        />
+      )}
 
       {/* 22px breadcrumbs */}
       <div className="flex h-[22px] shrink-0 items-center gap-1 border-b border-border px-3 text-xs text-fg-muted">
