@@ -25,7 +25,8 @@ export type BottomTab = "build" | "serial" | "shell" | "problems";
 interface BottomDrawerProps {
   activeTab: BottomTab;
   onSelectTab: (tab: BottomTab) => void;
-  onClosePanel: () => void;
+  /** Omit to fill the parent (mobile) instead of a resizable, closable drawer. */
+  onClosePanel?: () => void;
   buildLogs: string;
   /** Shown when there are no build logs yet (e.g. the current VM boot step). */
   buildPlaceholder: string;
@@ -138,22 +139,27 @@ export function BottomDrawer({
   const inputBarClass = "flex items-center gap-2 border-t border-border px-3 py-1.5";
 
   return (
-    <Panel style={{ height: `${effectiveHeight}px` }} className="relative shrink-0">
-      <ResizeSash
-        edge="top"
-        size={effectiveHeight}
-        min={120}
-        max={520}
-        onResize={(next) => {
-          setMaximized(false);
-          setHeight(next);
-        }}
-        title="Drag to resize bottom panel"
-      />
+    <Panel
+      style={onClosePanel ? { height: `${effectiveHeight}px` } : undefined}
+      className={onClosePanel ? "relative shrink-0" : "min-h-0 flex-1"}
+    >
+      {onClosePanel && (
+        <ResizeSash
+          edge="top"
+          size={effectiveHeight}
+          min={120}
+          max={520}
+          onResize={(next) => {
+            setMaximized(false);
+            setHeight(next);
+          }}
+          title="Drag to resize bottom panel"
+        />
+      )}
 
       {/* Panel tab row */}
-      <div className="flex h-[35px] shrink-0 items-center justify-between pr-2 pl-2">
-        <div className="flex h-full items-center gap-1">
+      <div className="flex h-[35px] shrink-0 items-center justify-between gap-1 pr-2 pl-2">
+        <div className="flex h-full min-w-0 items-center gap-1 overflow-x-auto">
           {(
             [
               ["build", "Build Output"],
@@ -167,7 +173,7 @@ export function BottomDrawer({
               type="button"
               onClick={() => onSelectTab(id)}
               className={cx(
-                "relative flex h-full items-center gap-1.5 px-2.5 text-ui transition-colors",
+                "relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-ui whitespace-nowrap transition-colors",
                 activeTab === id ? "text-fg-bright" : "text-fg-muted hover:text-fg",
               )}
             >
@@ -185,7 +191,7 @@ export function BottomDrawer({
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {activeTab === "build" && isBuilding && onStopBuild && (
             <Button
               variant="secondary"
@@ -200,7 +206,7 @@ export function BottomDrawer({
 
           {activeTab === "serial" && serialSource === "simulator" && (
             <span
-              className="flex h-5 items-center gap-1.5 rounded-full bg-accent/20 px-2 font-mono text-xs text-accent-fg"
+              className="hidden h-5 items-center md:flex gap-1.5 rounded-full bg-accent/20 px-2 font-mono text-xs text-accent-fg"
               title="Serial output comes from the in-browser simulator, not a connected board"
             >
               <StatusDot tone="ok" />
@@ -247,19 +253,22 @@ export function BottomDrawer({
             </IconButton>
           )}
 
-          <IconButton
-            label={maximized ? "Restore Panel Size" : "Maximize Panel Size"}
-            onClick={() => setMaximized((v) => !v)}
-          >
-            <MaximizeIcon
-              size={14}
-              className={maximized ? "rotate-180 transition-transform" : "transition-transform"}
-            />
-          </IconButton>
-
-          <IconButton label="Close Panel (⌘J)" onClick={onClosePanel}>
-            <CloseIcon size={14} />
-          </IconButton>
+          {onClosePanel && (
+            <>
+              <IconButton
+                label={maximized ? "Restore Panel Size" : "Maximize Panel Size"}
+                onClick={() => setMaximized((v) => !v)}
+              >
+                <MaximizeIcon
+                  size={14}
+                  className={maximized ? "rotate-180 transition-transform" : "transition-transform"}
+                />
+              </IconButton>
+              <IconButton label="Close Panel (⌘J)" onClick={onClosePanel}>
+                <CloseIcon size={14} />
+              </IconButton>
+            </>
+          )}
         </div>
       </div>
 

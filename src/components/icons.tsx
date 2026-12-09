@@ -346,3 +346,22 @@ export function StarIcon({ size = 16, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function CodeIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...svgProps(size, props)}>
+      <polyline points="16 18 22 12 16 6" />
+      <polyline points="8 6 2 12 8 18" />
+    </svg>
+  );
+}
+
+export function MoreIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg {...svgProps(size, props)} fill="currentColor" stroke="none">
+      <circle cx="5" cy="12" r="1.75" />
+      <circle cx="12" cy="12" r="1.75" />
+      <circle cx="19" cy="12" r="1.75" />
+    </svg>
+  );
+}
