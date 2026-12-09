@@ -13,7 +13,8 @@ export function parseIntelHex(text: string): Uint8Array {
     const line = raw.trim();
     if (line === "") continue;
     const where = `Intel HEX line ${index + 1}`;
-    if (line[0] !== ":" || line.length < 11 || line.length % 2 === 0) throw new Error(`${where}: malformed record`);
+    if (line[0] !== ":" || line.length < 11 || line.length % 2 === 0)
+      throw new Error(`${where}: malformed record`);
     const bytes: number[] = [];
     for (let i = 1; i < line.length; i += 2) {
       const value = Number.parseInt(line.slice(i, i + 2), 16);

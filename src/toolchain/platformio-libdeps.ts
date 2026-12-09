@@ -119,10 +119,12 @@ function shellQuote(value: string): string {
 
 export function extractGithubOwnerRepo(rawUrl: string | undefined): string | null {
   if (!rawUrl) return null;
-  const trimmed = rawUrl.trim().replace(/^git\+/i, "").replace(/#.*$/, "");
-  const match = /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s#]+?)(?:\.git)?(?:\/.*)?$/i.exec(
-    trimmed,
-  );
+  const trimmed = rawUrl
+    .trim()
+    .replace(/^git\+/i, "")
+    .replace(/#.*$/, "");
+  const match =
+    /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s#]+?)(?:\.git)?(?:\/.*)?$/i.exec(trimmed);
   if (!match?.[1] || !match?.[2]) return null;
   return `${match[1].toLowerCase()}/${match[2].toLowerCase()}`;
 }
@@ -131,10 +133,7 @@ export function parseLibDepSpec(rawSpec: string): ParsedLibDepSpec {
   const trimmed = rawSpec.trim();
   const eqIdx = trimmed.indexOf("=");
   const lhs = eqIdx > 0 ? trimmed.slice(0, eqIdx) : "";
-  const hasAlias =
-    eqIdx > 0 &&
-    lhs.trim().length > 0 &&
-    !/[\s/@><!~^]/.test(lhs.trim());
+  const hasAlias = eqIdx > 0 && lhs.trim().length > 0 && !/[\s/@><!~^]/.test(lhs.trim());
   const alias = hasAlias ? lhs.trim() : undefined;
   const target = hasAlias ? trimmed.slice(eqIdx + 1).trim() : trimmed;
 
@@ -175,10 +174,9 @@ export function parseLibDepSpec(rawSpec: string): ParsedLibDepSpec {
       };
     }
 
-    const ghMatch =
-      /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s#]+?)(?:\.git)?\/?$/i.exec(
-        urlNoHash,
-      );
+    const ghMatch = /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s#]+?)(?:\.git)?\/?$/i.exec(
+      urlNoHash,
+    );
     if (ghMatch?.[1] && ghMatch?.[2]) {
       return {
         kind: "github",
@@ -263,12 +261,36 @@ function satisfiesSingleComparator(candidate: SemverParts, rawToken: string): bo
     if (!base) return false;
     if (compareSemver(candidate, base) < 0) return false;
     if (base.major > 0) {
-      return compareSemver(candidate, { major: base.major + 1, minor: 0, patch: 0, partsCount: 3, prerelease: "" }) < 0;
+      return (
+        compareSemver(candidate, {
+          major: base.major + 1,
+          minor: 0,
+          patch: 0,
+          partsCount: 3,
+          prerelease: "",
+        }) < 0
+      );
     }
     if (base.minor > 0 || base.partsCount === 2) {
-      return compareSemver(candidate, { major: 0, minor: base.minor + 1, patch: 0, partsCount: 3, prerelease: "" }) < 0;
+      return (
+        compareSemver(candidate, {
+          major: 0,
+          minor: base.minor + 1,
+          patch: 0,
+          partsCount: 3,
+          prerelease: "",
+        }) < 0
+      );
     }
-    return compareSemver(candidate, { major: 0, minor: 0, patch: base.patch + 1, partsCount: 3, prerelease: "" }) < 0;
+    return (
+      compareSemver(candidate, {
+        major: 0,
+        minor: 0,
+        patch: base.patch + 1,
+        partsCount: 3,
+        prerelease: "",
+      }) < 0
+    );
   }
 
   if (token.startsWith("~")) {
@@ -276,9 +298,25 @@ function satisfiesSingleComparator(candidate: SemverParts, rawToken: string): bo
     if (!base) return false;
     if (compareSemver(candidate, base) < 0) return false;
     if (base.partsCount === 1) {
-      return compareSemver(candidate, { major: base.major + 1, minor: 0, patch: 0, partsCount: 3, prerelease: "" }) < 0;
+      return (
+        compareSemver(candidate, {
+          major: base.major + 1,
+          minor: 0,
+          patch: 0,
+          partsCount: 3,
+          prerelease: "",
+        }) < 0
+      );
     }
-    return compareSemver(candidate, { major: base.major, minor: base.minor + 1, patch: 0, partsCount: 3, prerelease: "" }) < 0;
+    return (
+      compareSemver(candidate, {
+        major: base.major,
+        minor: base.minor + 1,
+        patch: 0,
+        partsCount: 3,
+        prerelease: "",
+      }) < 0
+    );
   }
 
   const opMatch = /^(>=|<=|!=|==|>|<|=)?\s*(.+)$/.exec(token);
@@ -330,7 +368,10 @@ export function satisfiesVersionConstraint(version: string, constraint?: string)
   const candidate = parseSemver(version);
   if (!candidate) return false;
 
-  const orBranches = constraint.split("||").map((b) => b.trim()).filter(Boolean);
+  const orBranches = constraint
+    .split("||")
+    .map((b) => b.trim())
+    .filter(Boolean);
   for (const branch of orBranches) {
     const normalized = branch.replace(/(>=|<=|!=|==|>|<|=|\^|~)\s+/g, "$1");
     const andTokens = normalized
@@ -401,7 +442,9 @@ async function decodePossiblyGzippedJson(bytes: Uint8Array): Promise<unknown> {
 function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
-    return Promise.reject(signal.reason ?? new DOMException("The operation was aborted", "AbortError"));
+    return Promise.reject(
+      signal.reason ?? new DOMException("The operation was aborted", "AbortError"),
+    );
   }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
@@ -626,9 +669,12 @@ export async function findResolvableRegistryEntries(
   let entries = findMatchingIndexEntries(index, { owner: spec.owner, name: spec.name });
   if (entries.length === 0) {
     const meta = await lookupPlatformIORegistryFallback(spec, fetchFn, signal);
-    if (meta) entries = findMatchingIndexEntries(index, {
-      owner: spec.owner ?? meta.owner, name: meta.name ?? spec.name, githubRepo: meta.githubRepo,
-    });
+    if (meta)
+      entries = findMatchingIndexEntries(index, {
+        owner: spec.owner ?? meta.owner,
+        name: meta.name ?? spec.name,
+        githubRepo: meta.githubRepo,
+      });
   }
   return entries;
 }
@@ -693,7 +739,10 @@ function cacheDirForLibrary(name: string, version: string): string {
   return `${VM_ARDUINO_LIB_CACHE_ROOT}/${sanitizeCacheSlug(name)}-${sanitizeCacheSlug(version)}`;
 }
 
-async function verifySha256IfPresent(bytes: Uint8Array, checksum: string | undefined): Promise<void> {
+async function verifySha256IfPresent(
+  bytes: Uint8Array,
+  checksum: string | undefined,
+): Promise<void> {
   if (!checksum) return;
   const match = /^SHA-256:([0-9a-fA-F]{64})$/.exec(checksum.trim());
   if (!match?.[1]) return;
@@ -880,10 +929,7 @@ export async function ensurePlatformIOLibDeps(
     } else if (parsed.kind === "github") {
       const lowerRepo = parsed.repo.toLowerCase();
       const lowerAlias = parsed.alias?.toLowerCase();
-      if (
-        satisfiedLocal.has(lowerRepo) ||
-        (lowerAlias && satisfiedLocal.has(lowerAlias))
-      ) {
+      if (satisfiedLocal.has(lowerRepo) || (lowerAlias && satisfiedLocal.has(lowerAlias))) {
         continue;
       }
     }
@@ -962,7 +1008,8 @@ export async function ensurePlatformIOLibDeps(
     }
   }
 
-  if (strictTransitives && queue.length > 0) unresolvedDeps.push(...queue.map((item) => item.spec.raw));
+  if (strictTransitives && queue.length > 0)
+    unresolvedDeps.push(...queue.map((item) => item.spec.raw));
 
   if (resolvedTargets.length === 0) {
     return { cachedLibDirs: [], unresolvedDeps };

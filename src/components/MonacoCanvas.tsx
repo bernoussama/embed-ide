@@ -224,8 +224,7 @@ export default function MonacoCanvas({
       if (!model) {
         const uri = monaco.Uri.from({ scheme: "inmemory", authority: "workspace", path: tab.path });
         model =
-          monaco.editor.getModel(uri) ??
-          monaco.editor.createModel(tab.content, targetLang, uri);
+          monaco.editor.getModel(uri) ?? monaco.editor.createModel(tab.content, targetLang, uri);
         if (model.getLanguageId() !== targetLang) {
           monaco.editor.setModelLanguage(model, targetLang);
         }

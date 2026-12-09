@@ -1,7 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import type { CompilerProblem } from "../toolchain/arduino-cli.ts";
-import { CloseIcon, ErrorCircleIcon, MaximizeIcon, StopIcon, TrashIcon, WarningIcon } from "./icons.tsx";
-import { Badge, Button, IconButton, Panel, ResizeSash, Select, StatusDot, TextInput, cx } from "../ui/primitives.tsx";
+import {
+  CloseIcon,
+  ErrorCircleIcon,
+  MaximizeIcon,
+  StopIcon,
+  TrashIcon,
+  WarningIcon,
+} from "./icons.tsx";
+import {
+  Badge,
+  Button,
+  IconButton,
+  Panel,
+  ResizeSash,
+  Select,
+  StatusDot,
+  TextInput,
+  cx,
+} from "../ui/primitives.tsx";
 
 export type BottomTab = "build" | "serial" | "shell" | "problems";
 
@@ -234,7 +251,10 @@ export function BottomDrawer({
             label={maximized ? "Restore Panel Size" : "Maximize Panel Size"}
             onClick={() => setMaximized((v) => !v)}
           >
-            <MaximizeIcon size={14} className={maximized ? "rotate-180 transition-transform" : "transition-transform"} />
+            <MaximizeIcon
+              size={14}
+              className={maximized ? "rotate-180 transition-transform" : "transition-transform"}
+            />
           </IconButton>
 
           <IconButton label="Close Panel (⌘J)" onClick={onClosePanel}>
@@ -252,9 +272,15 @@ export function BottomDrawer({
           {(onFindLibrary || onRunInSimulator) && (
             <div className="flex shrink-0 justify-end gap-1 border-t border-border px-2 py-1">
               {onRunInSimulator && (
-                <Button variant="ghost" className="h-6" onClick={onRunInSimulator}>Run in Simulator</Button>
+                <Button variant="ghost" className="h-6" onClick={onRunInSimulator}>
+                  Run in Simulator
+                </Button>
               )}
-              {onFindLibrary && <Button variant="ghost" className="h-6" onClick={onFindLibrary}>Find library</Button>}
+              {onFindLibrary && (
+                <Button variant="ghost" className="h-6" onClick={onFindLibrary}>
+                  Find library
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -267,8 +293,8 @@ export function BottomDrawer({
               (serialSource === "simulator"
                 ? "Simulator running. Serial output from the sketch appears here."
                 : boardConnected
-                ? `Board attached on ${boardPortPath ?? "/dev/ttyACM0"}. Click Start Monitor to stream serial output.`
-                : "Connect an Arduino or ESP32 board over Web Serial or Direct USB to use the Serial Monitor.")}
+                  ? `Board attached on ${boardPortPath ?? "/dev/ttyACM0"}. Click Start Monitor to stream serial output.`
+                  : "Connect an Arduino or ESP32 board over Web Serial or Direct USB to use the Serial Monitor.")}
             <div ref={serialEndRef} />
           </pre>
           <form onSubmit={(e) => void submitSerial(e)} className={inputBarClass}>
@@ -278,7 +304,9 @@ export function BottomDrawer({
               value={serialInput}
               onChange={(e) => setSerialInput(e.target.value)}
               placeholder={
-                serialSource === "simulator" ? "Send line to simulator..." : `Send line to ${boardPortPath ?? "/dev/ttyACM0"}...`
+                serialSource === "simulator"
+                  ? "Send line to simulator..."
+                  : `Send line to ${boardPortPath ?? "/dev/ttyACM0"}...`
               }
               className="h-6 flex-1 font-mono text-xs disabled:opacity-40"
             />

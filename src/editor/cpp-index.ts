@@ -105,7 +105,10 @@ const SKIP_CALLS = new Set([
 
 const parseCache = new Map<string, { text: string; parsed: ParsedCppFile }>();
 const textCache = new Map<string, string>();
-const headerCache = new Map<string, { checkedAt: number; signature: string; headers: Map<string, string[]> }>();
+const headerCache = new Map<
+  string,
+  { checkedAt: number; signature: string; headers: Map<string, string[]> }
+>();
 
 export function clearCppIndexCache(): void {
   parseCache.clear();
@@ -163,9 +166,18 @@ export function parseCppFile(path: string, text: string): ParsedCppFile {
       continue;
     }
 
-    if (trimmed === "" || trimmed.startsWith("//") || trimmed.startsWith("#if") || trimmed.startsWith("#endif") ||
-        trimmed.startsWith("#else") || trimmed.startsWith("#elif") || trimmed.startsWith("#pragma") ||
-        trimmed.startsWith("#ifndef") || trimmed.startsWith("#ifdef") || trimmed.startsWith("#undef")) {
+    if (
+      trimmed === "" ||
+      trimmed.startsWith("//") ||
+      trimmed.startsWith("#if") ||
+      trimmed.startsWith("#endif") ||
+      trimmed.startsWith("#else") ||
+      trimmed.startsWith("#elif") ||
+      trimmed.startsWith("#pragma") ||
+      trimmed.startsWith("#ifndef") ||
+      trimmed.startsWith("#ifdef") ||
+      trimmed.startsWith("#undef")
+    ) {
       if (trimmed === "" || trimmed.startsWith("#")) pendingDoc = "";
       lineIndex += 1;
       continue;
@@ -181,7 +193,9 @@ export function parseCppFile(path: string, text: string): ParsedCppFile {
     }
 
     const statement = readStatement(lines, lineIndex);
-    const parsed = statement ? parseStatement(path, statement, classOwner(scopes), pendingDoc) : null;
+    const parsed = statement
+      ? parseStatement(path, statement, classOwner(scopes), pendingDoc)
+      : null;
     if (parsed) {
       symbols.push(...parsed.symbols);
       pendingDoc = "";
@@ -245,7 +259,12 @@ function readStatement(lines: readonly string[], start: number): Statement | nul
     if (!continues) break;
   }
   if (collected.length === 0) return null;
-  return { text: collected.join("\n"), startLine: start + 1, nextLine: lineIndex, lines: collected };
+  return {
+    text: collected.join("\n"),
+    startLine: start + 1,
+    nextLine: lineIndex,
+    lines: collected,
+  };
 }
 
 function parseStatement(
@@ -266,55 +285,71 @@ function parseStatement(
     if (!located) return null;
     return {
       scopeKind: "function",
-      symbols: [{
-        name,
-        kind: "macro",
-        signature: head,
-        documentation,
-        parameters: params,
-        location: nameLocation(path, located, name),
-      }],
+      symbols: [
+        {
+          name,
+          kind: "macro",
+          signature: head,
+          documentation,
+          parameters: params,
+          location: nameLocation(path, located, name),
+        },
+      ],
     };
   }
 
   const withoutTemplate = stripTemplatePrefix(head);
-  const typeMatch = /^(class|struct|union|enum(?:\s+class)?)\s+([A-Za-z_]\w*)/.exec(withoutTemplate);
+  const typeMatch = /^(class|struct|union|enum(?:\s+class)?)\s+([A-Za-z_]\w*)/.exec(
+    withoutTemplate,
+  );
   if (typeMatch) {
     const keyword = typeMatch[1] ?? "";
     const name = typeMatch[2] ?? "";
     const located = locateName(statement, name);
     if (!located) return null;
-    const kind: CppSymbolKind = keyword.startsWith("enum") ? "enum" : keyword === "struct" ? "struct" : keyword === "union" ? "type" : "class";
+    const kind: CppSymbolKind = keyword.startsWith("enum")
+      ? "enum"
+      : keyword === "struct"
+        ? "struct"
+        : keyword === "union"
+          ? "type"
+          : "class";
     return {
       scopeKind: "class",
       scopeName: keyword === "union" || keyword.startsWith("enum") ? undefined : name,
-      symbols: [{
-        name,
-        kind,
-        signature: head.replace(/\{\s*$/, "").trim(),
-        documentation,
-        owner,
-        parameters: [],
-        location: nameLocation(path, located, name),
-      }],
+      symbols: [
+        {
+          name,
+          kind,
+          signature: head.replace(/\{\s*$/, "").trim(),
+          documentation,
+          owner,
+          parameters: [],
+          location: nameLocation(path, located, name),
+        },
+      ],
     };
   }
 
-  const alias = /^(?:typedef\s+.+?\s+([A-Za-z_]\w*)|using\s+([A-Za-z_]\w*)\s*=\s*.+)$/.exec(head.replace(/;\s*$/, ""));
+  const alias = /^(?:typedef\s+.+?\s+([A-Za-z_]\w*)|using\s+([A-Za-z_]\w*)\s*=\s*.+)$/.exec(
+    head.replace(/;\s*$/, ""),
+  );
   if (alias) {
     const name = alias[1] ?? alias[2] ?? "";
     const located = locateName(statement, name);
     if (!located) return null;
     return {
       scopeKind: "function",
-      symbols: [{
-        name,
-        kind: "type",
-        signature: head.replace(/;\s*$/, ""),
-        documentation,
-        parameters: [],
-        location: nameLocation(path, located, name),
-      }],
+      symbols: [
+        {
+          name,
+          kind: "type",
+          signature: head.replace(/;\s*$/, ""),
+          documentation,
+          parameters: [],
+          location: nameLocation(path, located, name),
+        },
+      ],
     };
   }
 
@@ -323,31 +358,42 @@ function parseStatement(
     const before = head.slice(0, call.nameIndex);
     const destructor = before.trimEnd().endsWith("~");
     const previous = before.slice(Math.max(0, before.length - 2));
-    if (!previous.endsWith(".") && !previous.endsWith("->") &&
-        hasDeclarator(before, call.name, owner, destructor)) {
-      const kind: CppSymbolKind = destructor || (owner !== undefined && call.name === owner)
-        ? "constructor"
-        : owner ? "method" : "function";
+    if (
+      !previous.endsWith(".") &&
+      !previous.endsWith("->") &&
+      hasDeclarator(before, call.name, owner, destructor)
+    ) {
+      const kind: CppSymbolKind =
+        destructor || (owner !== undefined && call.name === owner)
+          ? "constructor"
+          : owner
+            ? "method"
+            : "function";
       const located = locateName(statement, call.name);
       if (!located) return null;
       const opensBody = stripped.includes("{");
       return {
         scopeKind: "function",
         scopeName: opensBody ? call.name : undefined,
-        symbols: [{
-          name: call.name,
-          kind,
-          signature: head.replace(/;\s*$/, ""),
-          documentation,
-          owner: kind === "function" ? undefined : owner,
-          parameters: call.parameters,
-          location: nameLocation(path, located, call.name),
-        }],
+        symbols: [
+          {
+            name: call.name,
+            kind,
+            signature: head.replace(/;\s*$/, ""),
+            documentation,
+            owner: kind === "function" ? undefined : owner,
+            parameters: call.parameters,
+            location: nameLocation(path, located, call.name),
+          },
+        ],
       };
     }
   }
 
-  const variable = /^((?:(?:static|const|constexpr|extern|volatile|mutable|unsigned|signed|struct|class)\s+)*)([A-Za-z_]\w*)\s*[&*]*\s+([A-Za-z_]\w*)\s*(?:=|;|$)/.exec(head);
+  const variable =
+    /^((?:(?:static|const|constexpr|extern|volatile|mutable|unsigned|signed|struct|class)\s+)*)([A-Za-z_]\w*)\s*[&*]*\s+([A-Za-z_]\w*)\s*(?:=|;|$)/.exec(
+      head,
+    );
   if (variable && !head.includes("(")) {
     const name = variable[3] ?? "";
     const typeName = variable[2] ?? "";
@@ -356,14 +402,16 @@ function parseStatement(
       if (located) {
         return {
           scopeKind: "function",
-          symbols: [{
-            name,
-            kind: "variable",
-            signature: head.replace(/;\s*$/, ""),
-            documentation,
-            parameters: [],
-            location: nameLocation(path, located, name),
-          }],
+          symbols: [
+            {
+              name,
+              kind: "variable",
+              signature: head.replace(/;\s*$/, ""),
+              documentation,
+              parameters: [],
+              location: nameLocation(path, located, name),
+            },
+          ],
         };
       }
     }
@@ -372,7 +420,9 @@ function parseStatement(
   return null;
 }
 
-function parseCallLike(head: string): { name: string; nameIndex: number; parameters: string[] } | null {
+function parseCallLike(
+  head: string,
+): { name: string; nameIndex: number; parameters: string[] } | null {
   const open = findParamParen(head);
   if (open < 0) return null;
   const before = head.slice(0, open);
@@ -383,11 +433,19 @@ function parseCallLike(head: string): { name: string; nameIndex: number; paramet
   return { name: match[1] ?? "", nameIndex: match.index, parameters: params };
 }
 
-function hasDeclarator(beforeName: string, name: string, className: string | undefined, destructor: boolean): boolean {
+function hasDeclarator(
+  beforeName: string,
+  name: string,
+  className: string | undefined,
+  destructor: boolean,
+): boolean {
   if (destructor) return true;
   if (className !== undefined && name === className) return true;
   const stripped = stripTemplatePrefix(beforeName)
-    .replace(/\b(?:virtual|static|inline|explicit|constexpr|friend|const|volatile|mutable|unsigned|signed|long|short|typename)\b/g, " ")
+    .replace(
+      /\b(?:virtual|static|inline|explicit|constexpr|friend|const|volatile|mutable|unsigned|signed|long|short|typename)\b/g,
+      " ",
+    )
     .trim();
   return /[A-Za-z_]/.test(stripped);
 }
@@ -412,7 +470,11 @@ function locateName(statement: Statement, name: string): { line: number; column:
   return null;
 }
 
-function nameLocation(path: string, located: { line: number; column: number }, name: string): CppLocation {
+function nameLocation(
+  path: string,
+  located: { line: number; column: number },
+  name: string,
+): CppLocation {
   return {
     path,
     line: located.line,
@@ -424,7 +486,7 @@ function nameLocation(path: string, located: { line: number; column: number }, n
 
 function findParamParen(text: string): number {
   let depth = 0;
-  let quote: "'" | "\"" | null = null;
+  let quote: "'" | '"' | null = null;
   for (let index = 0; index < text.length; index += 1) {
     const ch = text[index];
     if (quote) {
@@ -435,7 +497,7 @@ function findParamParen(text: string): number {
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === "\"") {
+    if (ch === "'" || ch === '"') {
       quote = ch;
       continue;
     }
@@ -513,7 +575,7 @@ function cleanBlockComment(text: string): string {
 
 function parenDepth(text: string): number {
   let depth = 0;
-  let quote: "'" | "\"" | null = null;
+  let quote: "'" | '"' | null = null;
   for (let index = 0; index < text.length; index += 1) {
     const ch = text[index];
     if (quote) {
@@ -524,7 +586,7 @@ function parenDepth(text: string): number {
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === "\"") {
+    if (ch === "'" || ch === '"') {
       quote = ch;
       continue;
     }
@@ -577,11 +639,17 @@ async function headerIndex(
   return headers;
 }
 
-async function rootSignature(reader: Pick<CppSourceAccess, "listDir">, roots: readonly string[]): Promise<string> {
+async function rootSignature(
+  reader: Pick<CppSourceAccess, "listDir">,
+  roots: readonly string[],
+): Promise<string> {
   const parts: string[] = [];
   for (const root of roots) {
     const entries = await reader.listDir(root);
-    const names = entries.filter((entry) => entry.type === "dir").map((entry) => entry.name).sort();
+    const names = entries
+      .filter((entry) => entry.type === "dir")
+      .map((entry) => entry.name)
+      .sort();
     parts.push(`${root}:${names.join(",")}`);
   }
   return parts.join("|");
@@ -653,8 +721,15 @@ export async function indexTranslationUnit(
 
     for (const include of parsed.includes) {
       if (files.size + pending.length >= MAX_INDEX_FILES) break;
-      const resolved = await resolveInclude(reader, include, current.path, project.includeDirs, headers);
-      if (!resolved || files.has(resolved) || pending.some((item) => item.path === resolved)) continue;
+      const resolved = await resolveInclude(
+        reader,
+        include,
+        current.path,
+        project.includeDirs,
+        headers,
+      );
+      if (!resolved || files.has(resolved) || pending.some((item) => item.path === resolved))
+        continue;
       const includedText = await readCached(reader, resolved);
       if (includedText == null) continue;
       pending.push({ path: resolved, text: includedText, depth: current.depth + 1 });
@@ -685,7 +760,8 @@ async function resolveInclude(
 ): Promise<string | null> {
   const candidates: string[] = [];
   const push = (candidate: string | null) => {
-    if (candidate && candidate !== fromFile && !candidates.includes(candidate)) candidates.push(candidate);
+    if (candidate && candidate !== fromFile && !candidates.includes(candidate))
+      candidates.push(candidate);
   };
 
   if (include.quoted) push(resolveRelative(parentPath(fromFile), include.spec));
@@ -699,7 +775,8 @@ async function resolveInclude(
   for (const header of known) push(header);
 
   for (const candidate of candidates) {
-    if (headersHas(headers, candidate) || await reader.readText(candidate) != null) return candidate;
+    if (headersHas(headers, candidate) || (await reader.readText(candidate)) != null)
+      return candidate;
   }
   return null;
 }
@@ -748,10 +825,7 @@ export function ownerBefore(index: CppFileIndex, path: string, before: string): 
   if (isTypeName(index, name)) return name;
 
   const text = index.texts.get(path) ?? "";
-  const decl = new RegExp(
-    `([A-Za-z_]\\w*)\\s*[&*]*\\s+${escapeRegExp(name)}\\b`,
-    "g",
-  );
+  const decl = new RegExp(`([A-Za-z_]\\w*)\\s*[&*]*\\s+${escapeRegExp(name)}\\b`, "g");
   let found: string | undefined;
   for (const hit of text.matchAll(decl)) {
     const typeName = hit[1];
@@ -763,7 +837,13 @@ export function ownerBefore(index: CppFileIndex, path: string, before: string): 
 function isTypeName(index: CppFileIndex, name: string): boolean {
   for (const file of index.files.values()) {
     for (const symbol of file.symbols) {
-      if (symbol.name === name && (symbol.kind === "class" || symbol.kind === "struct" || symbol.kind === "enum" || symbol.kind === "type")) {
+      if (
+        symbol.name === name &&
+        (symbol.kind === "class" ||
+          symbol.kind === "struct" ||
+          symbol.kind === "enum" ||
+          symbol.kind === "type")
+      ) {
         return true;
       }
     }
@@ -781,12 +861,16 @@ export function symbolAt(
   for (const file of index.files.values()) {
     for (const symbol of file.symbols) {
       if (symbol.name !== name) continue;
-      if (options?.owner && symbol.owner !== options.owner && symbol.name !== options.owner) continue;
+      if (options?.owner && symbol.owner !== options.owner && symbol.name !== options.owner)
+        continue;
       matches.push(symbol);
     }
   }
   if (matches.length === 0) return undefined;
-  matches.sort((left, right) => scoreSymbol(right, index, fromPath, options) - scoreSymbol(left, index, fromPath, options));
+  matches.sort(
+    (left, right) =>
+      scoreSymbol(right, index, fromPath, options) - scoreSymbol(left, index, fromPath, options),
+  );
   return matches[0];
 }
 
@@ -801,13 +885,18 @@ function scoreSymbol(
   if (index.included.has(symbol.location.path)) score += 4;
   if (symbol.documentation) score += 1;
   if (options?.owner && symbol.owner === options.owner) score += 6;
-  const callable = symbol.kind === "function" || symbol.kind === "method" || symbol.kind === "constructor";
+  const callable =
+    symbol.kind === "function" || symbol.kind === "method" || symbol.kind === "constructor";
   if (options?.call && callable) score += 3;
   if (!options?.call && !callable) score += 3;
   return score;
 }
 
-export function completionSymbols(index: CppFileIndex, fromPath: string, owner: string | undefined): CppSymbol[] {
+export function completionSymbols(
+  index: CppFileIndex,
+  fromPath: string,
+  owner: string | undefined,
+): CppSymbol[] {
   const chosen = new Map<string, CppSymbol>();
   for (const file of index.files.values()) {
     for (const symbol of file.symbols) {
@@ -815,7 +904,11 @@ export function completionSymbols(index: CppFileIndex, fromPath: string, owner: 
       if (!owner && (symbol.kind === "method" || symbol.kind === "constructor")) continue;
       const key = `${symbol.owner ?? ""}:${symbol.kind}:${symbol.name}`;
       const existing = chosen.get(key);
-      if (!existing || scoreSymbol(symbol, index, fromPath, { owner }) > scoreSymbol(existing, index, fromPath, { owner })) {
+      if (
+        !existing ||
+        scoreSymbol(symbol, index, fromPath, { owner }) >
+          scoreSymbol(existing, index, fromPath, { owner })
+      ) {
         chosen.set(key, symbol);
       }
       if (chosen.size >= MAX_COMPLETIONS) return [...chosen.values()];
@@ -829,7 +922,11 @@ export function referenceLocations(index: CppFileIndex, name: string): CppLocati
   const locations: CppLocation[] = [];
   for (const [path, text] of index.texts) {
     const lines = text.split(/\r?\n/);
-    for (let lineIndex = 0; lineIndex < lines.length && locations.length < MAX_REFERENCES; lineIndex += 1) {
+    for (
+      let lineIndex = 0;
+      lineIndex < lines.length && locations.length < MAX_REFERENCES;
+      lineIndex += 1
+    ) {
       const line = lines[lineIndex] ?? "";
       pattern.lastIndex = 0;
       for (const match of line.matchAll(pattern)) {
@@ -860,10 +957,16 @@ export function signatureAt(
   const owner = ownerBefore(index, path, before.slice(0, before.lastIndexOf(call.name)));
   const symbol = symbolAt(index, path, call.name, { owner, call: true });
   if (!symbol) return undefined;
-  return { symbol, activeParameter: Math.min(call.activeParameter, Math.max(0, symbol.parameters.length - 1)) };
+  return {
+    symbol,
+    activeParameter: Math.min(call.activeParameter, Math.max(0, symbol.parameters.length - 1)),
+  };
 }
 
-function activeCall(line: string, column: number): { name: string; activeParameter: number } | null {
+function activeCall(
+  line: string,
+  column: number,
+): { name: string; activeParameter: number } | null {
   const upto = line.slice(0, Math.max(0, column - 1));
   let depth = 0;
   for (let index = upto.length - 1; index >= 0; index -= 1) {

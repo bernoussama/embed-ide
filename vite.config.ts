@@ -218,7 +218,8 @@ function embedIdeAssetsPlugin(): Plugin {
 }
 
 export default defineConfig({
-  fmt: {},
+  // Vendored agent skills and generated design mockups keep their own formatting.
+  fmt: { ignorePatterns: [".agents/**", "docs/design/**"] },
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },

@@ -38,7 +38,8 @@ export class PinMeter {
   /** Records the pin's level at `cycle`. Repeated levels are ignored. */
   set(pin: number, high: boolean, cycle: number): void {
     if ((this.high[pin] === 1) === high) return;
-    if (this.high[pin]) this.highCycles[pin]! += cycle - Math.max(this.lastChange[pin]!, this.windowStart);
+    if (this.high[pin])
+      this.highCycles[pin]! += cycle - Math.max(this.lastChange[pin]!, this.windowStart);
     this.high[pin] = high ? 1 : 0;
     this.lastChange[pin] = cycle;
     if (high) {
@@ -67,7 +68,9 @@ export class PinMeter {
       const period = this.period[pin]!;
       // Oscillating faster than the eye (or ear) can follow, and still going.
       const periodic =
-        period > 0 && period <= this.clockHz / MIN_OSCILLATION_HZ && cycle - this.lastRise[pin]! <= period * 2;
+        period > 0 &&
+        period <= this.clockHz / MIN_OSCILLATION_HZ &&
+        cycle - this.lastRise[pin]! <= period * 2;
       if (periodic) {
         duty[pin] = this.periodHigh[pin]! / period;
         freq[pin] = this.clockHz / period;

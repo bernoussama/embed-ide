@@ -59,7 +59,8 @@
 
   /* type */
   --font-ui: "Segoe WPC", "Segoe UI", system-ui, -apple-system, Ubuntu, sans-serif;
-  --font-mono: "Cascadia Code", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace;
+  --font-mono:
+    "Cascadia Code", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace;
   --text-ui: 13px; /* default UI text */
   --text-label: 11px; /* uppercase section headers */
 
@@ -157,7 +158,6 @@ body {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
-
 
 /* React Flow (simulator canvas) mapped to the design tokens. */
 .react-flow {

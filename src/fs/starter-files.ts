@@ -1,4 +1,8 @@
-import { normalizeWorkspacePath, type EditableWorkspace, type WorkspaceEntry } from "./workspace.ts";
+import {
+  normalizeWorkspacePath,
+  type EditableWorkspace,
+  type WorkspaceEntry,
+} from "./workspace.ts";
 
 export const STARTER_BLINK_AVR = `#include <Arduino.h>
 

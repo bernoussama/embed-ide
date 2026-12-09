@@ -127,11 +127,14 @@ async function installCrateIntoVm(
   bytes: Uint8Array,
   signal?: AbortSignal,
 ): Promise<void> {
-  const result = await vm.exec("/opt/toolchains/bin/python3", [
-    "-c", INSTALL_SCRIPT, vendorDir, identity, checksum,
-  ], { input: bytes, signal });
+  const result = await vm.exec(
+    "/opt/toolchains/bin/python3",
+    ["-c", INSTALL_SCRIPT, vendorDir, identity, checksum],
+    { input: bytes, signal },
+  );
   signal?.throwIfAborted();
-  if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout || "installation failed");
+  if (result.exitCode !== 0)
+    throw new Error(result.stderr || result.stdout || "installation failed");
 }
 
 /** Fetch and install a locked crates.io package into a Cargo directory source. */
@@ -148,7 +151,8 @@ export async function cacheCargoCrate(
       : fetchImplOrOptions;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const signal = options.signal ?? signalArg;
-  const cacheStorage = options.cacheStorage === undefined ? getDefaultCacheStorage() : options.cacheStorage;
+  const cacheStorage =
+    options.cacheStorage === undefined ? getDefaultCacheStorage() : options.cacheStorage;
 
   const identity = `${crate.name}-${crate.version}`;
   const checksum = crate.checksum.toLowerCase();
@@ -182,16 +186,20 @@ export async function cacheCargoCrate(
     if (cache) {
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
-      await cache.put(
-        url,
-        new Response(copy, {
-          status: 200,
-          headers: { "Content-Type": "application/gzip" },
-        }),
-      ).catch(() => undefined);
+      await cache
+        .put(
+          url,
+          new Response(copy, {
+            status: 200,
+            headers: { "Content-Type": "application/gzip" },
+          }),
+        )
+        .catch(() => undefined);
     }
   } catch (error) {
     signal?.throwIfAborted();
-    throw new Error(`Failed to cache crate ${identity}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(
+      `Failed to cache crate ${identity}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }

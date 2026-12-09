@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditableWorkspace } from "../fs/workspace.ts";
-import { DEFAULT_DIAGRAM, diagramPathFor, findDiagramPath, parseDiagram, serializeDiagram, type Diagram } from "./diagram.ts";
+import {
+  DEFAULT_DIAGRAM,
+  diagramPathFor,
+  findDiagramPath,
+  parseDiagram,
+  serializeDiagram,
+  type Diagram,
+} from "./diagram.ts";
 
 export interface WorkspaceDiagram {
   diagram: Diagram;
@@ -15,7 +22,12 @@ export interface WorkspaceDiagram {
 
 type Loaded = Pick<WorkspaceDiagram, "diagram" | "source" | "error" | "saveError">;
 
-const DEFAULT: Loaded = { diagram: DEFAULT_DIAGRAM, source: "default", error: null, saveError: null };
+const DEFAULT: Loaded = {
+  diagram: DEFAULT_DIAGRAM,
+  source: "default",
+  error: null,
+  saveError: null,
+};
 
 /**
  * Loads the sketch's diagram.json (next to the sketch, else at the workspace root) and falls
@@ -48,8 +60,16 @@ export function useWorkspaceDiagram(
     let cancelled = false;
     workspace
       .readFileText(path)
-      .then((text): Loaded => ({ diagram: parseDiagram(text), source: path, error: null, saveError: null }))
-      .catch((error: unknown): Loaded => ({ ...DEFAULT, error: error instanceof Error ? error.message : String(error) }))
+      .then((text): Loaded => ({
+        diagram: parseDiagram(text),
+        source: path,
+        error: null,
+        saveError: null,
+      }))
+      .catch((error: unknown): Loaded => ({
+        ...DEFAULT,
+        error: error instanceof Error ? error.message : String(error),
+      }))
       .then((next) => {
         if (!cancelled) setLoaded(next);
       });

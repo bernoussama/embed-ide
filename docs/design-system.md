@@ -18,18 +18,18 @@ embed-ide uses VS Code's Dark Modern look with the floating-card chrome from rec
 
 ## Tokens
 
-| Group | Tokens | Use |
-| --- | --- | --- |
-| Surfaces | `chrome` `card` `raised` `input` | window background, panels, popovers/dialogs, controls |
-| States | `hover` `list-inactive` `list-active` | row hover, selected row (unfocused / focused) |
-| Lines | `border` `border-strong` | card and divider lines, control outlines |
-| Text | `fg` `fg-bright` `fg-muted` `fg-dim` | body, emphasis, secondary, disabled/timestamps |
-| Accent | `accent` `accent-hover` `accent-fg` | primary action, focus, selection; `accent-fg` for accent text |
-| Semantic | `ok` `warn` `err` `info` | status dots, build results, diagnostics |
-| File types | `lang-*` | file badges (`fileExtensionBadge`) |
-| Radius | `rounded-card` (8px) `rounded-ctl` (4px) | panels / controls |
-| Type | `font-ui` `font-mono` `text-ui` (13px) `text-label` (11px) | UI text, code and values, body, uppercase headers |
-| Elevation | `shadow-popover` | popovers, quick open, dialogs |
+| Group      | Tokens                                                     | Use                                                           |
+| ---------- | ---------------------------------------------------------- | ------------------------------------------------------------- |
+| Surfaces   | `chrome` `card` `raised` `input`                           | window background, panels, popovers/dialogs, controls         |
+| States     | `hover` `list-inactive` `list-active`                      | row hover, selected row (unfocused / focused)                 |
+| Lines      | `border` `border-strong`                                   | card and divider lines, control outlines                      |
+| Text       | `fg` `fg-bright` `fg-muted` `fg-dim`                       | body, emphasis, secondary, disabled/timestamps                |
+| Accent     | `accent` `accent-hover` `accent-fg`                        | primary action, focus, selection; `accent-fg` for accent text |
+| Semantic   | `ok` `warn` `err` `info`                                   | status dots, build results, diagnostics                       |
+| File types | `lang-*`                                                   | file badges (`fileExtensionBadge`)                            |
+| Radius     | `rounded-card` (8px) `rounded-ctl` (4px)                   | panels / controls                                             |
+| Type       | `font-ui` `font-mono` `text-ui` (13px) `text-label` (11px) | UI text, code and values, body, uppercase headers             |
+| Elevation  | `shadow-popover`                                           | popovers, quick open, dialogs                                 |
 
 ## Layout
 
@@ -49,17 +49,17 @@ Each pane component renders only its contents. The workbench owns sizes and wrap
 
 ## Primitives
 
-| Component | Use |
-| --- | --- |
-| `Panel` | floating card for a workbench part |
-| `ViewHeader` | 35px uppercase view title with actions |
-| `Section` | collapsible sidebar section with `meta` and hover `actions` |
-| `PropertyRow` | label/value row inside a `Section` |
-| `StatTile` | dashboard number with label and detail |
-| `Meter` | usage bar (flash, SRAM) |
-| `StatusDot` | connection/VM LED (`ok`, `warn`, `err`, `neutral`) |
-| `Badge` | counts and short states |
-| `Callout` | inline diagnostics and notices |
-| `Button` / `IconButton` | actions |
-| `Select` / `TextInput` | form controls |
-| `cx` | class joining |
+| Component               | Use                                                         |
+| ----------------------- | ----------------------------------------------------------- |
+| `Panel`                 | floating card for a workbench part                          |
+| `ViewHeader`            | 35px uppercase view title with actions                      |
+| `Section`               | collapsible sidebar section with `meta` and hover `actions` |
+| `PropertyRow`           | label/value row inside a `Section`                          |
+| `StatTile`              | dashboard number with label and detail                      |
+| `Meter`                 | usage bar (flash, SRAM)                                     |
+| `StatusDot`             | connection/VM LED (`ok`, `warn`, `err`, `neutral`)          |
+| `Badge`                 | counts and short states                                     |
+| `Callout`               | inline diagnostics and notices                              |
+| `Button` / `IconButton` | actions                                                     |
+| `Select` / `TextInput`  | form controls                                               |
+| `cx`                    | class joining                                               |

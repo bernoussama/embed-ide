@@ -2,7 +2,17 @@
  * Shared UI primitives for the embed-ide design system.
  * Build new UI from these plus the tokens in src/styles.css; see docs/design-system.md.
  */
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type HTMLAttributes,
+  type InputHTMLAttributes,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from "react";
 import { ChevronDownIcon, ChevronRightIcon } from "../components/icons.tsx";
 
 /** Joins class names, skipping falsy values. */
@@ -219,7 +229,9 @@ export function Section({
           <span className="truncate">{title}</span>
         </button>
         {meta && (
-          <span className="flex items-center gap-1.5 font-normal normal-case text-fg-muted">{meta}</span>
+          <span className="flex items-center gap-1.5 font-normal normal-case text-fg-muted">
+            {meta}
+          </span>
         )}
         {actions && <span className="hidden items-center group-hover:flex">{actions}</span>}
       </div>
@@ -229,9 +241,20 @@ export function Section({
 }
 
 /** Label / value row for properties inside a Section. Values render in mono. */
-export function PropertyRow({ label, value, title }: { label: ReactNode; value: ReactNode; title?: string }) {
+export function PropertyRow({
+  label,
+  value,
+  title,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  title?: string;
+}) {
   return (
-    <div className="flex h-[22px] items-center gap-2 pr-3 pl-[26px] text-[12.5px] hover:bg-hover" title={title}>
+    <div
+      className="flex h-[22px] items-center gap-2 pr-3 pl-[26px] text-[12.5px] hover:bg-hover"
+      title={title}
+    >
       <span className="shrink-0 text-fg-muted">{label}</span>
       <span className="ml-auto min-w-0 truncate font-mono text-xs">{value}</span>
     </div>
@@ -239,7 +262,13 @@ export function PropertyRow({ label, value, title }: { label: ReactNode; value: 
 }
 
 /** Thin usage bar. `percent` is clamped to 0–100. */
-export function Meter({ percent, tone = "accent" }: { percent: number; tone?: "accent" | "warn" | "err" }) {
+export function Meter({
+  percent,
+  tone = "accent",
+}: {
+  percent: number;
+  tone?: "accent" | "warn" | "err";
+}) {
   const fill = tone === "err" ? "bg-err" : tone === "warn" ? "bg-warn" : "bg-accent";
   return (
     <div className="h-1 overflow-hidden rounded-full bg-white/7">
@@ -268,7 +297,12 @@ export function StatTile({
   return (
     <div className="min-w-0 rounded-md border border-border bg-white/[0.015] px-2.5 py-2">
       <div className="text-label tracking-wider text-fg-muted uppercase">{label}</div>
-      <div className={cx("mt-0.5 mb-1 truncate text-lg font-semibold tabular-nums text-fg-bright", valueClassName)}>
+      <div
+        className={cx(
+          "mt-0.5 mb-1 truncate text-lg font-semibold tabular-nums text-fg-bright",
+          valueClassName,
+        )}
+      >
         {value}
       </div>
       {detail && <div className="truncate text-[11.5px] text-fg-muted">{detail}</div>}
@@ -287,7 +321,15 @@ const DOT_TONES: Record<Tone, string> = {
 
 /** Status LED (connection, VM state). */
 export function StatusDot({ tone, pulse = false }: { tone: Tone; pulse?: boolean }) {
-  return <span className={cx("inline-block h-[7px] w-[7px] shrink-0 rounded-full", DOT_TONES[tone], pulse && "animate-pulse")} />;
+  return (
+    <span
+      className={cx(
+        "inline-block h-[7px] w-[7px] shrink-0 rounded-full",
+        DOT_TONES[tone],
+        pulse && "animate-pulse",
+      )}
+    />
+  );
 }
 
 const BADGE_TONES: Record<Tone, string> = {
@@ -299,11 +341,22 @@ const BADGE_TONES: Record<Tone, string> = {
 };
 
 /** Small pill for counts and states. */
-export function Badge({ tone = "neutral", children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
+export function Badge({
+  tone = "neutral",
+  children,
+  title,
+}: {
+  tone?: Tone;
+  children: ReactNode;
+  title?: string;
+}) {
   return (
     <span
       title={title}
-      className={cx("inline-grid h-4 min-w-4 place-items-center rounded-full px-1.5 text-[10px] font-medium leading-none", BADGE_TONES[tone])}
+      className={cx(
+        "inline-grid h-4 min-w-4 place-items-center rounded-full px-1.5 text-[10px] font-medium leading-none",
+        BADGE_TONES[tone],
+      )}
     >
       {children}
     </span>
@@ -318,8 +371,18 @@ const CALLOUT_TONES: Record<Exclude<Tone, "accent">, string> = {
 };
 
 /** Inline message box for diagnostics and notices. */
-export function Callout({ tone = "neutral", children }: { tone?: Exclude<Tone, "accent">; children: ReactNode }) {
-  return <div className={cx("rounded-ctl border px-2 py-1.5 text-xs leading-snug", CALLOUT_TONES[tone])}>{children}</div>;
+export function Callout({
+  tone = "neutral",
+  children,
+}: {
+  tone?: Exclude<Tone, "accent">;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cx("rounded-ctl border px-2 py-1.5 text-xs leading-snug", CALLOUT_TONES[tone])}>
+      {children}
+    </div>
+  );
 }
 
 /** Native select styled as a VS Code dropdown. */

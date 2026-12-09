@@ -20,7 +20,10 @@ const CARGO_HOME = RP2040_RUST_CARGO_HOME;
 const CARGO = `${TOOLCHAIN_DIR}/bin/cargo`;
 const CONVERTER = `${TOOLCHAIN_DIR}/bin/elf2uf2-rs`;
 
-export function findCargoManifest(activePath: string | null, files: readonly string[]): string | null {
+export function findCargoManifest(
+  activePath: string | null,
+  files: readonly string[],
+): string | null {
   let dir = activePath?.slice(0, activePath.lastIndexOf("/")) ?? "";
   while (true) {
     const manifest = `${dir}/Cargo.toml`;
@@ -45,9 +48,16 @@ function parseTargetDir(stdout: string): string {
   return RP2040_RUST_TARGET_DIR;
 }
 
-async function ensureToolchain(vm: KernelHandle, signal?: AbortSignal): Promise<{ targetDir: string }> {
+async function ensureToolchain(
+  vm: KernelHandle,
+  signal?: AbortSignal,
+): Promise<{ targetDir: string }> {
   signal?.throwIfAborted();
-  const result = await vm.exec("bash", ["-c", `set -eu
+  const result = await vm.exec(
+    "bash",
+    [
+      "-c",
+      `set -eu
 dir=${shellQuote(TOOLCHAIN_DIR)}
 cache_root=${shellQuote(RP2040_RUST_CACHE_ROOT)}
 cargo_home=${shellQuote(CARGO_HOME)}
@@ -89,7 +99,10 @@ if [ "\${avail_kb:-0}" -ge ${MIN_NEW_TARGET_FREE_KB} ] || { [ -d "$target_dir" ]
 else
   mkdir -p "$fallback_target_dir"
   printf 'target=%s\\n' "$fallback_target_dir"
-fi`], { signal });
+fi`,
+    ],
+    { signal },
+  );
   signal?.throwIfAborted();
   if (result.exitCode !== 0) {
     throw new Error(result.stderr.trim() || "Could not mount the RP2040 Rust toolchain.");
@@ -132,15 +145,25 @@ export async function buildRp2040Rust(
     await syncVmBestEffort(vm);
     signal?.throwIfAborted();
   }
-  const proc = await vm.spawn(CARGO, [
-    "build", "--offline", "--release", "--target", RP2040_RUST_TARGET,
-    "--jobs", String(cpus), "--message-format=json-render-diagnostics",
-  ], {
-    pty: false,
-    cwd,
-    env,
-    signal,
-  });
+  const proc = await vm.spawn(
+    CARGO,
+    [
+      "build",
+      "--offline",
+      "--release",
+      "--target",
+      RP2040_RUST_TARGET,
+      "--jobs",
+      String(cpus),
+      "--message-format=json-render-diagnostics",
+    ],
+    {
+      pty: false,
+      cwd,
+      env,
+      signal,
+    },
+  );
   const cleanup = bindBuildAbort(proc, signal);
 
   const decoder = new TextDecoder();
@@ -148,12 +171,14 @@ export async function buildRp2040Rust(
   let end: Awaited<typeof proc.ended>;
   try {
     [stdout, end] = await Promise.all([
-    new Response(proc.stdout).text(),
-    proc.ended,
-    proc.stderr.pipeTo(new WritableStream({
-      write: (chunk) => onLog(decoder.decode(chunk, { stream: true })),
-      close: () => onLog(decoder.decode()),
-    })),
+      new Response(proc.stdout).text(),
+      proc.ended,
+      proc.stderr.pipeTo(
+        new WritableStream({
+          write: (chunk) => onLog(decoder.decode(chunk, { stream: true })),
+          close: () => onLog(decoder.decode()),
+        }),
+      ),
     ]);
   } finally {
     cleanup();
@@ -176,7 +201,11 @@ export async function buildRp2040Rust(
     if (message.reason === "compiler-message" && message.message?.rendered) {
       onLog(message.message.rendered);
     }
-    if (message.reason === "compiler-artifact" && message.executable && message.target?.kind.includes("bin")) {
+    if (
+      message.reason === "compiler-artifact" &&
+      message.executable &&
+      message.target?.kind.includes("bin")
+    ) {
       executables.add(message.executable);
     }
   }

@@ -2,7 +2,15 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
 import type { KernelHandle } from "unkernel/web";
 import { Button, cx, IconButton } from "../ui/primitives.tsx";
-import { CheckIcon, ChevronRightIcon, CloseIcon, fileExtensionBadge, SaveIcon, StopIcon, UploadIcon } from "./icons.tsx";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  fileExtensionBadge,
+  SaveIcon,
+  StopIcon,
+  UploadIcon,
+} from "./icons.tsx";
 
 const MonacoCanvas = lazy(() => import("./MonacoCanvas.tsx"));
 
@@ -165,9 +173,7 @@ export function MonacoEditorPane({
   // Resolved on each render so actions use the tab's current content.
   const menuTab = tabMenu ? (tabs.find((t) => t.path === tabMenu.path) ?? null) : null;
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
-  const breadcrumbSegments = activeTab
-    ? activeTab.path.split("/").filter(Boolean)
-    : [];
+  const breadcrumbSegments = activeTab ? activeTab.path.split("/").filter(Boolean) : [];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -202,7 +208,10 @@ export function MonacoEditorPane({
                     className="flex items-center gap-1.5"
                   >
                     <span
-                      className={cx("rounded-ctl px-1 py-0.5 font-mono text-[9px] font-bold leading-none", badge.className)}
+                      className={cx(
+                        "rounded-ctl px-1 py-0.5 font-mono text-[9px] font-bold leading-none",
+                        badge.className,
+                      )}
                     >
                       {badge.label}
                     </span>
@@ -230,30 +239,34 @@ export function MonacoEditorPane({
 
         <div className="flex shrink-0 items-center gap-0.5 px-2">
           {activeTab && activeTab.content !== activeTab.savedContent && (
-            <IconButton label="Save active file (Ctrl/⌘S)" onClick={() => onSaveFile(activeTab.path)}>
+            <IconButton
+              label="Save active file (Ctrl/⌘S)"
+              onClick={() => onSaveFile(activeTab.path)}
+            >
               <SaveIcon size={14} />
             </IconButton>
           )}
-          {showRunActions && (busyAction === "build" && onStopBuild ? (
-            <IconButton
-              label={isStoppingBuild ? "Stopping build…" : "Stop build"}
-              disabled={isStoppingBuild}
-              onClick={onStopBuild}
-              className="text-err hover:text-err"
-            >
-              <StopIcon size={13} />
-            </IconButton>
-          ) : (
-            onBuild && (
+          {showRunActions &&
+            (busyAction === "build" && onStopBuild ? (
               <IconButton
-                label="Verify (Ctrl/⌘+Shift+B)"
-                disabled={!canBuild || busyAction !== null}
-                onClick={onBuild}
+                label={isStoppingBuild ? "Stopping build…" : "Stop build"}
+                disabled={isStoppingBuild}
+                onClick={onStopBuild}
+                className="text-err hover:text-err"
               >
-                <CheckIcon size={14} />
+                <StopIcon size={13} />
               </IconButton>
-            )
-          ))}
+            ) : (
+              onBuild && (
+                <IconButton
+                  label="Verify (Ctrl/⌘+Shift+B)"
+                  disabled={!canBuild || busyAction !== null}
+                  onClick={onBuild}
+                >
+                  <CheckIcon size={14} />
+                </IconButton>
+              )
+            ))}
           {showRunActions && onBuildAndFlash && (
             <IconButton
               label={
@@ -291,7 +304,9 @@ export function MonacoEditorPane({
         {breadcrumbSegments.map((seg, idx) => (
           <span key={`${seg}-${idx}`} className="flex items-center gap-1">
             <ChevronRightIcon size={12} className="opacity-60" />
-            <span className={idx === breadcrumbSegments.length - 1 ? "text-fg" : undefined}>{seg}</span>
+            <span className={idx === breadcrumbSegments.length - 1 ? "text-fg" : undefined}>
+              {seg}
+            </span>
           </span>
         ))}
       </div>

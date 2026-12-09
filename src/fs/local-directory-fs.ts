@@ -31,7 +31,10 @@ function isProtectedGitParts(parts: readonly string[]): boolean {
 }
 
 function isNotFoundDomError(err: unknown): boolean {
-  return err instanceof DOMException && (err.name === "NotFoundError" || err.name === "TypeMismatchError");
+  return (
+    err instanceof DOMException &&
+    (err.name === "NotFoundError" || err.name === "TypeMismatchError")
+  );
 }
 
 function mapDomError(err: unknown): FsError {
@@ -204,7 +207,11 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
 
   async linkPlatformIOConfig(handle: FileSystemFileHandle): Promise<LinkedPlatformIOConfig> {
     const parts = await this.#root.resolve(handle);
-    if (!parts?.length || parts.at(-1)?.toLowerCase() !== "platformio.ini" || isProtectedGitParts(parts)) {
+    if (
+      !parts?.length ||
+      parts.at(-1)?.toLowerCase() !== "platformio.ini" ||
+      isProtectedGitParts(parts)
+    ) {
       throw new Error("Select platformio.ini inside the mounted folder.");
     }
     this.#platformIOConfig = { path: "/" + parts.join("/"), handle };
@@ -218,7 +225,10 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
     }
   }
 
-  async #resolveDir(parts: readonly string[], createMissing = false): Promise<FileSystemDirectoryHandle> {
+  async #resolveDir(
+    parts: readonly string[],
+    createMissing = false,
+  ): Promise<FileSystemDirectoryHandle> {
     if (isProtectedGitParts(parts)) {
       throw new FsError("EACCES", ".git directory is protected");
     }
@@ -236,7 +246,9 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
     return dir;
   }
 
-  async #lookupHandle(parts: readonly string[]): Promise<FileSystemFileHandle | FileSystemDirectoryHandle> {
+  async #lookupHandle(
+    parts: readonly string[],
+  ): Promise<FileSystemFileHandle | FileSystemDirectoryHandle> {
     if (parts.length === 0) return this.#root;
     if (isProtectedGitParts(parts)) {
       throw new FsError("ENOENT", ".git is hidden");
@@ -393,13 +405,8 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
     try {
       const fileHandle = await parent.getFileHandle(name, { create: true });
       const normalized = "/" + parts.join("/");
-      return new WritableLocalFile(
-        fileHandle,
-        new Uint8Array(0),
-        Date.now(),
-        false,
-        true,
-        () => this.#notifyInternal(normalized),
+      return new WritableLocalFile(fileHandle, new Uint8Array(0), Date.now(), false, true, () =>
+        this.#notifyInternal(normalized),
       );
     } catch (err) {
       throw mapDomError(err);
@@ -554,7 +561,9 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
     const handle = await this.#lookupHandle(parts);
     if (handle.kind === "file" && attr.size !== undefined) {
       try {
-        const writable = await (handle as FileSystemFileHandle).createWritable({ keepExistingData: true });
+        const writable = await (handle as FileSystemFileHandle).createWritable({
+          keepExistingData: true,
+        });
         await writable.truncate(attr.size);
         await writable.close();
         this.#notifyInternal("/" + parts.join("/"));
@@ -656,10 +665,12 @@ export class LocalDirectoryFs implements Fs, WorkspaceBackend {
       throw new FsError("EACCES", ".git is protected");
     }
     const linked = this.#platformIOConfig;
-    const fileHandle = linked?.path === "/" + parts.join("/")
-      ? linked.handle
-      : await (await this.#resolveDir(parts.slice(0, -1), true))
-          .getFileHandle(parts[parts.length - 1]!, { create: true });
+    const fileHandle =
+      linked?.path === "/" + parts.join("/")
+        ? linked.handle
+        : await (
+            await this.#resolveDir(parts.slice(0, -1), true)
+          ).getFileHandle(parts[parts.length - 1]!, { create: true });
     const writable = await fileHandle.createWritable();
     await writable.write(this.#encoder.encode(content));
     await writable.close();

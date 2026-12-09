@@ -98,14 +98,17 @@ function TreeNode({
               <ChevronRightIcon size={12} />
             )
           ) : badge ? (
-            <span className={cx("rounded-ctl px-0.5 font-mono text-[8.5px] font-bold leading-none", badge.className)}>
+            <span
+              className={cx(
+                "rounded-ctl px-0.5 font-mono text-[8.5px] font-bold leading-none",
+                badge.className,
+              )}
+            >
               {badge.label}
             </span>
           ) : null}
         </span>
-        <span className="truncate">
-          {entry.name}
-        </span>
+        <span className="truncate">{entry.name}</span>
       </button>
       {isDir && isOpen && entry.children && (
         <div>
@@ -276,7 +279,10 @@ export function FileTreePane({
           onDropFiles(Array.from(e.dataTransfer.files));
         }
       }}
-      className={cx("group/pane flex min-h-0 flex-1 flex-col", draggingOver && "ring-1 ring-inset ring-accent")}
+      className={cx(
+        "group/pane flex min-h-0 flex-1 flex-col",
+        draggingOver && "ring-1 ring-inset ring-accent",
+      )}
     >
       <ViewHeader
         title={mode === "explorer" ? "Explorer" : "Search"}
@@ -294,10 +300,18 @@ export function FileTreePane({
               >
                 <FolderOpenIcon size={14} />
               </IconButton>
-              <IconButton label="Import File(s) from Computer" onClick={onImportFilesClick} className={ACTION_REVEAL}>
+              <IconButton
+                label="Import File(s) from Computer"
+                onClick={onImportFilesClick}
+                className={ACTION_REVEAL}
+              >
                 <UploadIcon size={14} />
               </IconButton>
-              <IconButton label="New File" onClick={() => setCreating((v) => !v)} className={ACTION_REVEAL}>
+              <IconButton
+                label="New File"
+                onClick={() => setCreating((v) => !v)}
+                className={ACTION_REVEAL}
+              >
                 <PlusIcon size={14} />
               </IconButton>
               <IconButton label="Refresh Explorer" onClick={onRefresh} className={ACTION_REVEAL}>
@@ -360,7 +374,11 @@ export function FileTreePane({
               className={cx(SECTION_HEADER, "justify-between")}
             >
               <span className="flex items-center gap-0.5">
-                {openEditorsExpanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+                {openEditorsExpanded ? (
+                  <ChevronDownIcon size={12} />
+                ) : (
+                  <ChevronRightIcon size={12} />
+                )}
                 <span>OPEN EDITORS</span>
               </span>
               <Badge>{openTabs.length}</Badge>
@@ -387,7 +405,10 @@ export function FileTreePane({
                         className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                       >
                         <span
-                          className={cx("shrink-0 rounded-ctl px-0.5 font-mono text-[8.5px] font-bold leading-none", badge.className)}
+                          className={cx(
+                            "shrink-0 rounded-ctl px-0.5 font-mono text-[8.5px] font-bold leading-none",
+                            badge.className,
+                          )}
                         >
                           {badge.label}
                         </span>

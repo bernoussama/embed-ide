@@ -2,7 +2,11 @@ import type { CompilerProblem } from "./arduino-cli.ts";
 import { parseLibDepSpec } from "./platformio-libdeps.ts";
 
 function libraryKey(name: string): string {
-  return name.toLowerCase().replace(/-\d+(?:\.\d+)+(?:-.*)?$/, "").replace(/[^a-z0-9]/g, "").replace(/library$/, "");
+  return name
+    .toLowerCase()
+    .replace(/-\d+(?:\.\d+)+(?:-.*)?$/, "")
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/library$/, "");
 }
 
 export function findMissingLibrary(
@@ -10,14 +14,20 @@ export function findMissingLibrary(
   dependencies: readonly string[],
   projectPaths: readonly string[],
 ): string | null {
-  const declared = new Set(dependencies.flatMap((dependency) => {
-    const spec = parseLibDepSpec(dependency);
-    const name = spec.kind === "registry" ? spec.name
-      : spec.kind === "github" ? spec.repo
-      : spec.kind === "local" ? spec.targetPath.split("/").at(-1)
-      : spec.nameHint;
-    return [name, spec.alias].filter((value): value is string => Boolean(value)).map(libraryKey);
-  }));
+  const declared = new Set(
+    dependencies.flatMap((dependency) => {
+      const spec = parseLibDepSpec(dependency);
+      const name =
+        spec.kind === "registry"
+          ? spec.name
+          : spec.kind === "github"
+            ? spec.repo
+            : spec.kind === "local"
+              ? spec.targetPath.split("/").at(-1)
+              : spec.nameHint;
+      return [name, spec.alias].filter((value): value is string => Boolean(value)).map(libraryKey);
+    }),
+  );
 
   for (const problem of problems) {
     if (problem.severity !== "error") continue;

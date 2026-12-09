@@ -6,7 +6,11 @@ import { AvrRunner, CLOCK_HZ } from "../src/simulator/avr-runner.ts";
 import { parseIntelHex } from "../src/simulator/intel-hex.ts";
 
 const load = (name: string) =>
-  new AvrRunner(parseIntelHex(readFileSync(new URL(`../src/simulator/fixtures/${name}.hex`, import.meta.url), "utf8")));
+  new AvrRunner(
+    parseIntelHex(
+      readFileSync(new URL(`../src/simulator/fixtures/${name}.hex`, import.meta.url), "utf8"),
+    ),
+  );
 
 function maxSpeed(name: string, simSeconds: number) {
   const runner = load(name);
@@ -37,7 +41,9 @@ async function realtime(name: string, wallSeconds: number) {
 
 for (const name of ["blink", "serial"]) {
   const fast = maxSpeed(name, 20);
-  console.log(`${name}: max speed ${fast.mhz.toFixed(1)} MHz (${(fast.mhz / 16).toFixed(1)}x real time), 20 sim s in ${fast.seconds.toFixed(2)} s`);
+  console.log(
+    `${name}: max speed ${fast.mhz.toFixed(1)} MHz (${(fast.mhz / 16).toFixed(1)}x real time), 20 sim s in ${fast.seconds.toFixed(2)} s`,
+  );
 }
 
 const rt = await realtime("blink", 4);
