@@ -39,8 +39,8 @@ interface SimulatorPaneProps {
   onRunBuild: () => void;
   /** Replaces the "Simulator" header title, e.g. with the right sidebar tabs. */
   headerTitle?: ReactNode;
-  /** Closes the sidebar; the loaded program keeps running. */
-  onClose: () => void;
+  /** Closes the sidebar; the loaded program keeps running. Omit to hide the close button. */
+  onClose?: () => void;
 }
 
 /** Simulated board and parts with Run / Pause / Reset controls and a speed readout. */
@@ -91,9 +91,11 @@ export function SimulatorPane({
       <ViewHeader
         title={headerTitle ?? "Simulator"}
         actions={
-          <IconButton label="Close sidebar" onClick={onClose}>
-            <CloseIcon size={14} />
-          </IconButton>
+          onClose && (
+            <IconButton label="Close sidebar" onClick={onClose}>
+              <CloseIcon size={14} />
+            </IconButton>
+          )
         }
       />
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { KernelHandle, Pty } from "unkernel/web";
 import {
   downloadTextFile,
@@ -63,6 +63,7 @@ import {
   type CompilerProblem,
   type CompilerProblemRemapOptions,
   type PlatformIOCompileOptions,
+  BOARD_PRESETS,
 } from "../toolchain/arduino-cli.ts";
 import {
   analyzePlatformIOEnvironment,
@@ -92,6 +93,7 @@ import { GitHubStarButton } from "./GitHubStarButton";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
 import {
+  CheckIcon,
   ChipIcon,
   CloseIcon,
   ErrorCircleIcon,
@@ -100,6 +102,7 @@ import {
   FolderOpenIcon,
   LibraryIcon,
   PanelBottomIcon,
+  PlayIcon,
   PlugIcon,
   PlusIcon,
   SearchIcon,
@@ -111,11 +114,18 @@ import {
 } from "./icons.tsx";
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
 import { SimulatorPane } from "./SimulatorPane.tsx";
+import {
+  MobileWorkbench,
+  isNarrowScreen,
+  useIsNarrow,
+  type MobileTab,
+} from "./MobileWorkbench.tsx";
 import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
 import {
   Badge,
   Button,
+  Callout,
   cx,
   HeaderTabs,
   IconButton,
@@ -400,6 +410,12 @@ export function Workbench() {
   const [rightTab, setRightTab] = useState<"hardware" | "simulator">("hardware");
   const bodyRef = useRef<HTMLDivElement>(null);
   const [bottomTab, setBottomTab] = useState<BottomTab>("build");
+  const isNarrow = useIsNarrow();
+  const [mobileTab, setMobileTab] = useState<MobileTab>("code");
+  // On phones the build VM boots on the first Verify / Run instead of on load.
+  const deferredBootRef = useRef<(() => void) | null>(null);
+  const [vmDeferred, setVmDeferred] = useState(false);
+  const [pendingMobileAction, setPendingMobileAction] = useState<"build" | "run" | null>(null);
 
   const [buildLogs, setBuildLogs] = useState("");
   const [lastBuildWorkspace, setLastBuildWorkspace] = useState<EditableWorkspace | null>(null);
@@ -576,7 +592,8 @@ export function Workbench() {
     workspace,
     allFilePaths,
     sketchDir,
-    simulator.loaded || (showRightInspector && rightTab === "simulator"),
+    simulator.loaded ||
+      (isNarrow ? mobileTab === "simulator" : showRightInspector && rightTab === "simulator"),
     simulatableBuild?.id,
     (path) => void refreshTreeAndOpenTabs(workspace, [path]),
   );
@@ -1240,23 +1257,36 @@ export function Workbench() {
         }
 
         if (!detected.support.ok || !bootWorkspace) return;
+        const vmWorkspace = bootWorkspace;
 
-        try {
-          const vm = await runtime.boot(bootWorkspace, detected, loadMachineSettings());
-          if (!active) return;
-          portManager.bindKernel(vm);
-          const latestWs = workspaceRef.current;
-          if (latestWs !== bootWorkspace && isWorkspaceBackend(latestWs)) {
-            await mountWorkspace(latestWs);
-          } else {
-            setMountedWorkspace(bootWorkspace);
-            await attachShellPty(vm);
+        const startVm = async () => {
+          try {
+            const vm = await runtime.boot(vmWorkspace, detected, loadMachineSettings());
+            if (!active) return;
+            portManager.bindKernel(vm);
+            const latestWs = workspaceRef.current;
+            if (latestWs !== vmWorkspace && isWorkspaceBackend(latestWs)) {
+              await mountWorkspace(latestWs);
+            } else {
+              setMountedWorkspace(vmWorkspace);
+              await attachShellPty(vm);
+            }
+          } catch (err) {
+            appendBuildLog(
+              `\nBuild tools didn't start: ${err instanceof Error ? err.message : String(err)}\n`,
+            );
           }
-        } catch (err) {
-          appendBuildLog(
-            `\nBuild tools didn't start: ${err instanceof Error ? err.message : String(err)}\n`,
-          );
+        };
+        if (isNarrowScreen()) {
+          deferredBootRef.current = () => {
+            deferredBootRef.current = null;
+            setVmDeferred(false);
+            void startVm();
+          };
+          setVmDeferred(true);
+          return;
         }
+        await startVm();
       })();
     });
 
@@ -1289,6 +1319,8 @@ export function Workbench() {
 
     rebootInFlightRef.current = true;
     setRebootingVm(true);
+    deferredBootRef.current = null;
+    setVmDeferred(false);
     try {
       const detected = caps ?? (await detectBrowserCapabilities());
       if (!caps) setCaps(detected);
@@ -2091,31 +2123,36 @@ export function Workbench() {
     return result.ok;
   }, [appendBuildLog, buildBlockedReason, executeBuild]);
 
-  /** Runs the last AVR build in the simulator, building first when there is none. */
-  const handleRunInSimulator = useCallback(async () => {
+  /**
+   * Runs the last AVR build in the simulator, building first when there is none.
+   * Resolves false when nothing could be loaded.
+   */
+  const handleRunInSimulator = useCallback(async (): Promise<boolean> => {
     const vm = runtimeRef.current?.vm;
-    if (!vm) return;
+    if (!vm) return false;
     setShowRightInspector(true);
     setRightTab("simulator");
     let buildPath = simulatableBuild?.buildPath;
     if (!buildPath) {
       if (buildBlockedReason) {
         await handleBuild(); // logs why the build is blocked
-        return;
+        return false;
       }
       const result = await executeBuild();
-      if (!result.ok) return;
+      if (!result.ok) return false;
       buildPath = result.simulatableBuildPath;
       if (!buildPath) {
         setStatusNotice("The simulator runs AVR boards only (Arduino Uno, Nano).");
-        return;
+        return false;
       }
     }
     try {
       const hex = await readBuiltHex(vm, buildPath);
       simulator.runHex(hex.text, hex.name);
+      return true;
     } catch (error) {
       setStatusNotice(error instanceof Error ? error.message : String(error));
+      return false;
     }
   }, [simulatableBuild, simulator.runHex, buildBlockedReason, handleBuild, executeBuild]);
 
@@ -2277,11 +2314,43 @@ export function Workbench() {
   // Shown in Build Output before the first build: why Verify is unavailable, or how to start.
   const buildPlaceholder = vmProblem
     ? vmProblem
-    : runtimeState.status !== "ready"
-      ? "Starting build tools… Verify is available once they are ready."
-      : !isVmReady
-        ? "Mounting project..."
-        : (buildBlockedReason ?? "Click Verify to compile.");
+    : vmDeferred
+      ? "Tap Verify or Run to start the build tools."
+      : runtimeState.status !== "ready"
+        ? "Starting build tools… Verify is available once they are ready."
+        : !isVmReady
+          ? "Mounting project..."
+          : (buildBlockedReason ?? "Click Verify to compile.");
+
+  // Mobile Verify / Run: starts the deferred VM first and runs the action once it is ready.
+  const mobileCanAct =
+    !isBusy && !rebootingVm && !pendingMobileAction && !vmProblem && (isVmReady || vmDeferred);
+  const runMobileAction = async (action: "build" | "run") => {
+    if (!isVmReady) {
+      setPendingMobileAction(action);
+      deferredBootRef.current?.();
+      return;
+    }
+    if (action === "run") setMobileTab("simulator");
+    const ok = action === "run" ? await handleRunInSimulator() : await handleBuild();
+    if (!ok) setMobileTab("output");
+  };
+  useEffect(() => {
+    if (!pendingMobileAction) return;
+    if (vmProblem) {
+      setPendingMobileAction(null);
+      setMobileTab("output");
+    } else if (isVmReady && !isBoardResolving) {
+      setPendingMobileAction(null);
+      void runMobileAction(pendingMobileAction);
+    }
+    // runMobileAction is recreated each render; the action runs once when the VM becomes ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingMobileAction, isVmReady, isBoardResolving, vmProblem]);
+  // A phone rotated or resized to desktop width boots the VM the desktop layout expects.
+  useEffect(() => {
+    if (!isNarrow) deferredBootRef.current?.();
+  }, [isNarrow, vmDeferred]);
 
   // Global VS Code keyboard shortcuts.
   useEffect(() => {
@@ -2339,592 +2408,748 @@ export function Workbench() {
   const statusChip =
     "inline-flex h-5 items-center gap-1.5 rounded-ctl px-1.5 whitespace-nowrap hover:bg-white/8 hover:text-fg-bright";
 
-  return (
-    <div className="flex h-screen flex-col overflow-hidden bg-chrome text-ui text-fg">
-      {/* 40px title bar */}
-      <header className="grid h-10 shrink-0 grid-cols-[1fr_minmax(220px,440px)_1fr] items-center gap-2 bg-chrome px-2.5">
-        <div className="flex min-w-0 items-center gap-1">
-          <span className="flex items-center gap-1.5 pr-2 text-ui font-semibold text-fg-bright">
-            <ChipIcon size={16} className="text-accent-fg" />
-            <span>embed-ide</span>
-          </span>
-
-          <IconButton
-            label="New project"
-            onClick={() => setProjectDialog("new")}
-            disabled={isBusy || rebootingVm}
-          >
-            <PlusIcon size={15} />
-          </IconButton>
-
-          <Button
-            variant="ghost"
-            icon={<FolderOpenIcon size={13} />}
-            onClick={() => void handleOpenLocalFolder()}
-            title={
-              caps?.hasDirectoryPicker
-                ? "Mount a local project folder (live disk sync)"
-                : "Import a project folder from your computer"
-            }
-          >
-            Open Folder
-          </Button>
-
-          <Button
-            variant="ghost"
-            icon={<UploadIcon size={13} />}
-            onClick={() => fileInputRef.current?.click()}
-            title="Import one or more files from your computer into the workspace"
-          >
-            <span className="hidden sm:inline">Open File</span>
-          </Button>
-
-          {workspace.isLocal && typeof window.showOpenFilePicker === "function" && (
-            <Button variant="ghost" onClick={() => void handleLinkPlatformIOConfig()}>
-              Link platformio.ini
-            </Button>
-          )}
-
-          {recentRecord && !workspace.isLocal && !needsLocalReconnect && (
-            <Button
-              variant="secondary"
-              className="truncate"
-              onClick={() => void handleReconnectRecent()}
-            >
-              Reconnect {recentRecord.name}
-            </Button>
-          )}
-
-          {(workspace.isLocal || workspace.id.startsWith("imported:")) && (
-            <Button variant="ghost" onClick={() => void handleSwitchToStarter()}>
-              Starter
-            </Button>
-          )}
-        </div>
-
-        {/* Centered command center */}
-        <button
-          type="button"
-          onClick={() => {
-            setQuickQuery("");
-            setQuickOpen(true);
-          }}
-          className="flex h-7 w-full items-center justify-center gap-2 rounded-md border border-border-strong bg-white/[0.03] px-3 text-xs text-fg-muted transition-colors hover:bg-white/[0.06]"
-          title="Quick Open File (Ctrl/⌘+P)"
-        >
-          <SearchIcon size={12} />
-          <span className="truncate">
-            {workspace.label} — <strong className="font-medium text-fg">{activeFileName}</strong>
-          </span>
-          <kbd className="rounded-ctl border border-border-strong px-1 font-mono text-[10px] text-fg-muted">
-            ⌘P
-          </kbd>
-        </button>
-
-        {/* VM telemetry + layout toggles */}
-        <div className="flex items-center justify-end gap-1">
-          <GitHubStarButton />
-          <IconButton label="Build tools settings" onClick={() => setSettingsOpen(true)}>
-            <SettingsIcon size={15} />
-          </IconButton>
-          <IconButton
-            label="Toggle Primary Sidebar (Ctrl/⌘+B)"
-            active={showPrimarySidebar}
-            onClick={() => setShowPrimarySidebar((v) => !v)}
-          >
-            <SidebarLeftIcon size={15} />
-          </IconButton>
-          <IconButton
-            label="Toggle Bottom Panel (Ctrl/⌘+J)"
-            active={showBottomPanel}
-            onClick={() => setShowBottomPanel((v) => !v)}
-          >
-            <PanelBottomIcon size={15} />
-          </IconButton>
-          <IconButton
-            label="Toggle Hardware Inspector (Ctrl/⌘+Alt+B)"
-            active={showRightInspector}
-            onClick={() => setShowRightInspector((v) => !v)}
-          >
-            <SidebarRightIcon size={15} />
-          </IconButton>
-        </div>
-      </header>
-
-      {needsLocalReconnect && recentRecord && !workspace.isLocal && (
-        <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs text-fg">
+  const capsBanner = caps &&
+    (!caps.support.ok ||
+      (!isNarrow && !cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
+      <div className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
+        {!caps.support.ok ? (
           <span>
-            Local folder{" "}
-            <strong className="font-semibold text-fg-bright">{recentRecord.name}</strong> needs
-            permission to remount after refresh.
+            Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
+            Chrome/Edge 137+, Firefox 153+, or Safari 27+.
           </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="primary" className="h-6" onClick={() => void handleReconnectRecent()}>
-              Reconnect {recentRecord.name}
-            </Button>
-            <Button
-              variant="secondary"
-              className="h-6"
-              onClick={() => void handleSwitchToStarter()}
-            >
-              Use Starter
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {caps &&
-        (!caps.support.ok ||
-          (!cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
-          <div className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
-            {!caps.support.ok ? (
-              <span>
-                Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
-                Chrome/Edge 137+, Firefox 153+, or Safari 27+.
-              </span>
-            ) : caps.canUseWebUsb && caps.serialBlockedReason ? (
-              <span>
-                Edit, compile &amp; Direct USB (WebUSB) active. Web Serial disabled (
-                {caps.serialBlockedReason}). Use Direct USB for CH340/CP210x/FTDI/PL2303 boards.
-              </span>
-            ) : (
-              <span>
-                Edit &amp; compile active. USB flashing disabled (
-                {caps.serialBlockedReason ?? caps.usbBlockedReason ?? "unsupported browser"}). Use
-                desktop Chromium over HTTPS or localhost for USB flashing.
-              </span>
-            )}
-          </div>
-        )}
-
-      {statusNotice && (
-        <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-border-strong bg-raised px-3 py-1.5 text-xs text-fg">
-          <span>{statusNotice}</span>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            className="text-fg-muted hover:text-fg-bright"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Body: floating panels on the chrome */}
-      <div ref={bodyRef} className="flex min-h-0 flex-1 gap-1.5 px-1.5">
-        {/* Primary sidebar */}
-        {showPrimarySidebar && (
-          <Panel style={{ width: `${primarySidebarWidth}px` }} className="relative shrink-0">
-            <ResizeSash
-              edge="right"
-              size={primarySidebarWidth}
-              min={200}
-              max={() =>
-                Math.max(
-                  200,
-                  Math.min(
-                    480,
-                    (bodyRef.current?.clientWidth ?? window.innerWidth) -
-                      (showRightInspector ? rightInspectorWidth : 0) -
-                      320 -
-                      24,
-                  ),
-                )
-              }
-              onResize={setPrimarySidebarWidth}
-              title="Drag to resize sidebar"
-            />
-            <div className="flex h-[38px] shrink-0 items-center gap-1 px-2">
-              <IconButton
-                label="Explorer"
-                active={sidebarMode === "explorer"}
-                onClick={() => setSidebarMode("explorer")}
-              >
-                <FilesIcon size={16} />
-              </IconButton>
-              <IconButton
-                label="Library Manager"
-                onClick={() => openLibraryManager()}
-                disabled={Boolean(cargoManifest) || isBusy || rebootingVm || showConfigPrompt}
-              >
-                <LibraryIcon size={16} />
-              </IconButton>
-              <IconButton
-                label="Search Workspace"
-                active={sidebarMode === "search"}
-                onClick={() => setSidebarMode("search")}
-              >
-                <SearchIcon size={15} />
-              </IconButton>
-            </div>
-            <FileTreePane
-              mode={sidebarMode}
-              workspaceId={workspace.id}
-              workspaceKind={
-                workspace.isLocal
-                  ? "local"
-                  : workspace.id.startsWith("imported:")
-                    ? "imported"
-                    : "starter"
-              }
-              workspaceLabel={workspace.label}
-              entries={tree}
-              openTabs={tabs}
-              activePath={activePath}
-              hasDirectoryPicker={Boolean(caps?.hasDirectoryPicker)}
-              onOpenFolder={() => void handleOpenLocalFolder()}
-              onImportFilesClick={() => fileInputRef.current?.click()}
-              onDropFiles={(files) => void handleImportFiles(files)}
-              onSelectFile={(p) => void openFile(p)}
-              onCloseTab={closeTab}
-              onCreateFile={async (newPath) => {
-                await workspace.createFile(newPath, "");
-                await refreshTreeAndOpenTabs(workspace, [newPath]);
-                await openFile(newPath);
-              }}
-              onRefresh={() => void refreshTreeAndOpenTabs(workspace)}
-              onSearchWorkspace={handleSearchWorkspace}
-            />
-          </Panel>
-        )}
-
-        {/* Center: editor + resizable bottom drawer */}
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <Panel className="min-h-0 flex-1">
-            <div className="min-h-0 flex-1">
-              <MonacoEditorPane
-                tabs={tabs}
-                activePath={activePath}
-                workspaceLabel={workspace.label}
-                arduinoProjectDir={
-                  activePioAnalysis?.isArduinoFramework ? (pioProject?.projectDir ?? null) : null
-                }
-                cppProject={cppProject}
-                getSourceAccess={getSourceAccess}
-                getKernel={() => runtimeRef.current?.vm ?? null}
-                getTargetFamily={() => {
-                  if (activePioAnalysis?.boardMapping.family)
-                    return activePioAnalysis.boardMapping.family;
-                  const fqbn = boardResolution.fqbn ?? "";
-                  if (fqbn.includes("esp32")) return "esp32";
-                  if (fqbn.includes("avr")) return "avr";
-                  return null;
-                }}
-                onStatus={(message) => setStatusNotice(message)}
-                onSelectTab={setActivePath}
-                onCloseTab={closeTab}
-                onChangeContent={(filePath, value) => {
-                  if (isExamplesWorkspace && examplesNote === "off") setExamplesNote("on");
-                  setTabs((prev) =>
-                    prev.map((t) => (t.path === filePath ? { ...t, content: value } : t)),
-                  );
-                }}
-                onSaveFile={(filePath) => void handleSaveFile(filePath)}
-                onResolveConflict={(filePath, action) =>
-                  void handleResolveConflict(filePath, action)
-                }
-                onCursorChange={setCursorPos}
-                canBuild={isVmReady && !buildBlockedReason}
-                canFlash={
-                  isVmReady &&
-                  Boolean(cargoManifest || caps?.canFlashHardware) &&
-                  !buildBlockedReason
-                }
-                busyAction={busyAction}
-                isStoppingBuild={stoppingBuild}
-                onBuild={() => void handleBuild()}
-                onStopBuild={handleStopBuild}
-                onBuildAndFlash={() => void handleBuildAndFlash()}
-                showRunActions={!(showRightInspector && rightTab === "hardware")}
-                uploadLabel={cargoManifest ? "Save UF2…" : "Upload"}
-                onDownloadFile={
-                  !workspace.isLocal ? (tab) => downloadTextFile(tab.name, tab.content) : undefined
-                }
-              />
-            </div>
-            {isExamplesWorkspace && examplesNote === "on" && activeTab && (
-              <div className="m-2 flex shrink-0 items-center gap-2 rounded-ctl border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-xs">
-                <span className="min-w-0 flex-1">
-                  Changes to examples are lost when you reload the page.
-                </span>
-                <Button onClick={() => downloadTextFile(activeTab.name, activeTab.content)}>
-                  Download {activeTab.name}
-                </Button>
-                <IconButton label="Dismiss" onClick={() => setExamplesNote("dismissed")}>
-                  <CloseIcon size={12} />
-                </IconButton>
-              </div>
-            )}
-          </Panel>
-
-          {showBottomPanel && (
-            <BottomDrawer
-              activeTab={bottomTab}
-              onSelectTab={setBottomTab}
-              onClosePanel={() => setShowBottomPanel(false)}
-              buildLogs={buildLogs}
-              buildPlaceholder={buildPlaceholder}
-              onClearBuildLogs={() => {
-                setBuildLogs("");
-                setLastBuildLog("");
-              }}
-              isBuilding={busyAction === "build"}
-              isStoppingBuild={stoppingBuild}
-              onStopBuild={handleStopBuild}
-              onFindLibrary={
-                missingLibrary && !isBusy ? () => openLibraryManager(missingLibrary) : undefined
-              }
-              serialLogs={serialLogs}
-              serialMonitorActive={monitorActive}
-              serialBaudRate={baudRate}
-              boardConnected={boardInfo !== null}
-              boardPortPath={boardInfo?.portPath ?? null}
-              onChangeBaudRate={(b) => void handleChangeBaudRate(b)}
-              onToggleMonitor={() => void handleToggleMonitor()}
-              serialSource={simulator.loaded ? "simulator" : "board"}
-              onRunInSimulator={
-                simulatableBuild && isVmReady && !isBusy
-                  ? () => void handleRunInSimulator()
-                  : undefined
-              }
-              onSendSerial={async (text) => {
-                if (simulator.loaded) simulator.sendSerial(text);
-                else await ensurePortManager().then((pm) => pm.sendMonitorInput(text));
-              }}
-              onClearSerialLogs={() => setSerialLogs("")}
-              shellLogs={shellLogs}
-              shellReady={shellPtyRef.current !== null && isVmReady}
-              onSendShellCommand={(cmd) => {
-                void shellPtyRef.current?.write(`${cmd}\n`);
-              }}
-              onClearShellLogs={() => setShellLogs("")}
-              problems={problems}
-              onSelectProblem={handleSelectProblem}
-            />
-          )}
-        </div>
-
-        {/* Right: hardware inspector */}
-        {showRightInspector && (
-          <Panel style={{ width: `${rightInspectorWidth}px` }} className="relative shrink-0">
-            <ResizeSash
-              edge="left"
-              size={rightInspectorWidth}
-              min={260}
-              max={() =>
-                Math.max(
-                  260,
-                  Math.min(
-                    520,
-                    (bodyRef.current?.clientWidth ?? window.innerWidth) -
-                      (showPrimarySidebar ? primarySidebarWidth : 0) -
-                      320 -
-                      24,
-                  ),
-                )
-              }
-              onResize={setRightInspectorWidth}
-              title="Drag to resize right sidebar"
-            />
-            <div
-              className={cx("h-full min-h-0 flex-col", rightTab === "hardware" ? "flex" : "hidden")}
-            >
-              <HardwareInspectorPane
-                headerTitle={rightTabs}
-                onClose={() => setShowRightInspector(false)}
-                cargoManifest={cargoManifest}
-                boardResolution={boardResolution}
-                onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
-                onSaveSketchYaml={() => void handleSaveSketchYaml()}
-                caps={caps}
-                boardInfo={boardInfo}
-                onConnectBoard={() => void handleConnectBoard()}
-                onConnectUsb={() => void handleConnectUsb()}
-                onOpenSerialMonitor={() => {
-                  setShowBottomPanel(true);
-                  setBottomTab("serial");
-                }}
-                isVmReady={isVmReady}
-                isConnectingBoard={isConnectingBoard}
-                busyAction={busyAction}
-                isStoppingBuild={stoppingBuild}
-                onBuild={() => void handleBuild()}
-                onStopBuild={handleStopBuild}
-                onBuildAndFlash={() => void handleBuildAndFlash()}
-                memoryUsage={memoryUsage}
-                lastBuildSummary={lastBuildSummary}
-                uploadState={uploadState}
-                vmError={vmProblem}
-                onRetryBoot={() => void rebootVm(machineSettings)}
-                onOpenSettings={() => setSettingsOpen(true)}
-                platformio={
-                  pioProject
-                    ? {
-                        project: pioProject,
-                        activeEnv: activePioEnv,
-                        analysis: activePioAnalysis,
-                        onSelectEnv: setSelectedPioEnv,
-                        ...(boardResolution.source === "saved-preference"
-                          ? { onResetBoardToPlatformIO: () => void handleResetBoardToPlatformIO() }
-                          : {}),
-                      }
-                    : null
-                }
-                buildBlockedReason={buildBlockedReason}
-              />
-            </div>
-            {/* Stays mounted while the Hardware tab shows so the stage keeps its state. */}
-            {(rightTab === "simulator" || simulator.loaded) && (
-              <div
-                className={cx(
-                  "h-full min-h-0 flex-col",
-                  rightTab === "simulator" ? "flex" : "hidden",
-                )}
-              >
-                <SimulatorPane
-                  headerTitle={rightTabs}
-                  sim={simulator}
-                  diagram={simulatorDiagram.diagram}
-                  diagramSource={simulatorDiagram.source}
-                  diagramError={simulatorDiagram.error}
-                  diagramSaveError={simulatorDiagram.saveError}
-                  onDiagramChange={simulatorDiagram.update}
-                  canRun={isVmReady && !isBusy}
-                  hasBuild={simulatableBuild !== null}
-                  onRunBuild={() => void handleRunInSimulator()}
-                  onClose={() => setShowRightInspector(false)}
-                />
-              </div>
-            )}
-          </Panel>
+        ) : caps.canUseWebUsb && caps.serialBlockedReason ? (
+          <span>
+            Edit, compile &amp; Direct USB (WebUSB) active. Web Serial disabled (
+            {caps.serialBlockedReason}). Use Direct USB for CH340/CP210x/FTDI/PL2303 boards.
+          </span>
+        ) : (
+          <span>
+            Edit &amp; compile active. USB flashing disabled (
+            {caps.serialBlockedReason ?? caps.usbBlockedReason ?? "unsupported browser"}). Use
+            desktop Chromium over HTTPS or localhost for USB flashing.
+          </span>
         )}
       </div>
-
-      {/* 24px status bar */}
-      <footer className="flex h-6 shrink-0 items-center justify-between bg-chrome px-1.5 text-xs text-fg-muted">
-        <div className="flex h-full items-center gap-0.5">
-          {runtimeState.status !== "ready" && (
-            <button
-              type="button"
-              onClick={() => {
-                setShowBottomPanel(true);
-                setBottomTab("build");
-              }}
-              className={cx(statusChip, vmProblem && "text-err")}
-              title={vmProblem ?? runtimeState.stageLabel}
-            >
-              <StatusDot
-                tone={vmProblem ? "err" : vmTone}
-                pulse={!vmProblem && vmTone === "warn"}
-              />
-              <span>
-                {runtimeState.status === "error"
-                  ? "Build tools failed"
-                  : vmStopped
-                    ? "Build tools stopped"
-                    : "Starting build tools"}
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              setSidebarMode("explorer");
-              setShowPrimarySidebar(true);
-            }}
-            className={statusChip}
-            title={
-              pioProject && activePioEnv
-                ? `Active PlatformIO environment (${pioProject.configPath})`
-                : "Active sketch directory"
-            }
-          >
-            ⑂ {pioProject && activePioEnv ? `env:${activePioEnv.name}` : sketchDir}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setShowBottomPanel(true);
-              setBottomTab("problems");
-            }}
-            className={cx(statusChip, "gap-2")}
-            title="Show Compiler Problems"
-          >
-            <span className="inline-flex items-center gap-1">
-              <ErrorCircleIcon size={12} className={errorCount > 0 ? "text-err" : ""} />
-              <span>{errorCount}</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <WarningIcon size={12} className={warningCount > 0 ? "text-warn" : ""} />
-              <span>{warningCount}</span>
-            </span>
-          </button>
-
-          {lastBuildSummary && (
-            <button
-              type="button"
-              onClick={() => {
-                setShowBottomPanel(true);
-                setBottomTab("build");
-              }}
-              className={cx(
-                statusChip,
-                "hidden sm:inline-flex",
-                lastBuildSummary.ok ? "text-ok" : "text-err",
-              )}
-            >
-              {lastBuildSummary.ok ? "✓ Built" : "✗ Failed"}{" "}
-              {(lastBuildSummary.durationMs / 1000).toFixed(1)}s
-            </button>
-          )}
-        </div>
-
-        <div className="flex h-full items-center gap-0.5">
-          <span className="hidden px-1.5 md:inline">
-            Ln {cursorPos.line}, Col {cursorPos.column}
+    );
+  const statusBanner = statusNotice && (
+    <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-border-strong bg-raised px-3 py-1.5 text-xs text-fg">
+      <span>{statusNotice}</span>
+      <button
+        type="button"
+        onClick={() => setStatusNotice(null)}
+        className="text-fg-muted hover:text-fg-bright"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+  const boardName =
+    BOARD_PRESETS.find((preset) => preset.fqbn === boardResolution.fqbn)?.name ??
+    boardResolution.fqbn ??
+    "No board";
+  const mobileStatus =
+    busyAction === "build"
+      ? { text: "Building…", className: "text-fg-muted" }
+      : pendingMobileAction
+        ? { text: "Starting build tools…", className: "text-fg-muted" }
+        : vmProblem
+          ? { text: "Build tools didn't start", className: "text-err" }
+          : lastBuildSummary
+            ? lastBuildSummary.ok
+              ? {
+                  text: `Built in ${(lastBuildSummary.durationMs / 1000).toFixed(1)}s`,
+                  className: "text-ok",
+                }
+              : { text: "Build failed", className: "text-err" }
+            : { text: boardName, className: "text-fg-muted" };
+  // Panes shared by the desktop and mobile layouts.
+  const fileTreePane = (
+    <FileTreePane
+      mode={sidebarMode}
+      workspaceId={workspace.id}
+      workspaceKind={
+        workspace.isLocal ? "local" : workspace.id.startsWith("imported:") ? "imported" : "starter"
+      }
+      workspaceLabel={workspace.label}
+      entries={tree}
+      openTabs={tabs}
+      activePath={activePath}
+      hasDirectoryPicker={Boolean(caps?.hasDirectoryPicker)}
+      onOpenFolder={() => void handleOpenLocalFolder()}
+      onImportFilesClick={() => fileInputRef.current?.click()}
+      onDropFiles={(files) => void handleImportFiles(files)}
+      onSelectFile={(p) => {
+        void openFile(p);
+        setMobileTab("code");
+      }}
+      onCloseTab={closeTab}
+      onCreateFile={async (newPath) => {
+        await workspace.createFile(newPath, "");
+        await refreshTreeAndOpenTabs(workspace, [newPath]);
+        await openFile(newPath);
+      }}
+      onRefresh={() => void refreshTreeAndOpenTabs(workspace)}
+      onSearchWorkspace={handleSearchWorkspace}
+    />
+  );
+  const editorPane = (
+    <MonacoEditorPane
+      tabs={tabs}
+      activePath={activePath}
+      workspaceLabel={workspace.label}
+      arduinoProjectDir={
+        activePioAnalysis?.isArduinoFramework ? (pioProject?.projectDir ?? null) : null
+      }
+      cppProject={cppProject}
+      getSourceAccess={getSourceAccess}
+      getKernel={() => runtimeRef.current?.vm ?? null}
+      getTargetFamily={() => {
+        if (activePioAnalysis?.boardMapping.family) return activePioAnalysis.boardMapping.family;
+        const fqbn = boardResolution.fqbn ?? "";
+        if (fqbn.includes("esp32")) return "esp32";
+        if (fqbn.includes("avr")) return "avr";
+        return null;
+      }}
+      onStatus={(message) => setStatusNotice(message)}
+      onSelectTab={setActivePath}
+      onCloseTab={closeTab}
+      onChangeContent={(filePath, value) => {
+        if (isExamplesWorkspace && examplesNote === "off") setExamplesNote("on");
+        setTabs((prev) => prev.map((t) => (t.path === filePath ? { ...t, content: value } : t)));
+      }}
+      onSaveFile={(filePath) => void handleSaveFile(filePath)}
+      onResolveConflict={(filePath, action) => void handleResolveConflict(filePath, action)}
+      onCursorChange={setCursorPos}
+      canBuild={isVmReady && !buildBlockedReason}
+      canFlash={
+        isVmReady && Boolean(cargoManifest || caps?.canFlashHardware) && !buildBlockedReason
+      }
+      busyAction={busyAction}
+      isStoppingBuild={stoppingBuild}
+      onBuild={() => void handleBuild()}
+      onStopBuild={handleStopBuild}
+      onBuildAndFlash={() => void handleBuildAndFlash()}
+      showRunActions={!isNarrow && !(showRightInspector && rightTab === "hardware")}
+      uploadLabel={cargoManifest ? "Save UF2…" : "Upload"}
+      onDownloadFile={
+        !workspace.isLocal ? (tab) => downloadTextFile(tab.name, tab.content) : undefined
+      }
+    />
+  );
+  const examplesNotice = (
+    <>
+      {isExamplesWorkspace && examplesNote === "on" && activeTab && (
+        <div className="m-2 flex shrink-0 items-center gap-2 rounded-ctl border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-xs">
+          <span className="min-w-0 flex-1">
+            Changes to examples are lost when you reload the page.
           </span>
-          <span className="hidden px-1.5 lg:inline">Spaces: 2</span>
-          <span className="hidden px-1.5 lg:inline">UTF-8</span>
-          <span className="px-1.5">{detectLanguageLabel(activePath)}</span>
-
-          <button
-            type="button"
-            onClick={() => setShowRightInspector((v) => !v)}
-            className={statusChip}
-            title="Toggle Hardware Inspector"
-          >
-            {"{ }"} {cargoManifest ? RP2040_ZERO_BOARD.name : boardResolution.fqbn}
-          </button>
-
-          <button
-            type="button"
-            disabled={!caps?.canFlashHardware || busyAction !== null || isConnectingBoard}
-            onClick={() =>
-              void (!boardInfo && !caps?.canUseWebSerial && caps?.canUseWebUsb
-                ? handleConnectUsb()
-                : handleConnectBoard())
-            }
-            className={cx(
-              "hidden md:inline-flex",
-              statusChip,
-              "disabled:opacity-40",
-              boardInfo && "bg-accent text-fg-bright hover:bg-accent-hover",
-            )}
-            title="Connect or disconnect board (Web Serial / Direct USB)"
-          >
-            {boardInfo ? (
-              <>
-                <PlugIcon size={12} />
-                {boardInfo.portPath}
-              </>
-            ) : (
-              "Connect board"
-            )}
-          </button>
+          <Button onClick={() => downloadTextFile(activeTab.name, activeTab.content)}>
+            Download {activeTab.name}
+          </Button>
+          <IconButton label="Dismiss" onClick={() => setExamplesNote("dismissed")}>
+            <CloseIcon size={12} />
+          </IconButton>
         </div>
-      </footer>
+      )}
+    </>
+  );
+  const bottomDrawer = (
+    <BottomDrawer
+      activeTab={bottomTab}
+      onSelectTab={setBottomTab}
+      onClosePanel={isNarrow ? undefined : () => setShowBottomPanel(false)}
+      buildLogs={buildLogs}
+      buildPlaceholder={buildPlaceholder}
+      onClearBuildLogs={() => {
+        setBuildLogs("");
+        setLastBuildLog("");
+      }}
+      isBuilding={busyAction === "build"}
+      isStoppingBuild={stoppingBuild}
+      onStopBuild={handleStopBuild}
+      onFindLibrary={
+        missingLibrary && !isBusy ? () => openLibraryManager(missingLibrary) : undefined
+      }
+      serialLogs={serialLogs}
+      serialMonitorActive={monitorActive}
+      serialBaudRate={baudRate}
+      boardConnected={boardInfo !== null}
+      boardPortPath={boardInfo?.portPath ?? null}
+      onChangeBaudRate={(b) => void handleChangeBaudRate(b)}
+      onToggleMonitor={() => void handleToggleMonitor()}
+      serialSource={simulator.loaded ? "simulator" : "board"}
+      onRunInSimulator={
+        simulatableBuild && isVmReady && !isBusy ? () => void handleRunInSimulator() : undefined
+      }
+      onSendSerial={async (text) => {
+        if (simulator.loaded) simulator.sendSerial(text);
+        else await ensurePortManager().then((pm) => pm.sendMonitorInput(text));
+      }}
+      onClearSerialLogs={() => setSerialLogs("")}
+      shellLogs={shellLogs}
+      shellReady={shellPtyRef.current !== null && isVmReady}
+      onSendShellCommand={(cmd) => {
+        void shellPtyRef.current?.write(`${cmd}\n`);
+      }}
+      onClearShellLogs={() => setShellLogs("")}
+      problems={problems}
+      onSelectProblem={handleSelectProblem}
+    />
+  );
+  const simulatorPane = (headerTitle: ReactNode, onClose?: () => void) => (
+    <SimulatorPane
+      headerTitle={headerTitle}
+      sim={simulator}
+      diagram={simulatorDiagram.diagram}
+      diagramSource={simulatorDiagram.source}
+      diagramError={simulatorDiagram.error}
+      diagramSaveError={simulatorDiagram.saveError}
+      onDiagramChange={simulatorDiagram.update}
+      canRun={isNarrow ? mobileCanAct : isVmReady && !isBusy}
+      hasBuild={simulatableBuild !== null}
+      onRunBuild={() => void (isNarrow ? runMobileAction("run") : handleRunInSimulator())}
+      onClose={onClose}
+    />
+  );
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-chrome text-ui text-fg">
+      {isNarrow ? (
+        <MobileWorkbench
+          tab={mobileTab}
+          onTabChange={setMobileTab}
+          fileName={activeFileName}
+          outputTone={
+            busyAction === "build"
+              ? "warn"
+              : lastBuildSummary
+                ? lastBuildSummary.ok
+                  ? "ok"
+                  : "err"
+                : null
+          }
+          menu={[
+            {
+              label: "Verify",
+              detail: boardName,
+              ...(mobileCanAct ? { onSelect: () => void runMobileAction("build") } : {}),
+            },
+            { label: "Build tools", onSelect: () => setSettingsOpen(true) },
+            ...(isBusy || rebootingVm
+              ? [{ label: "New project" }]
+              : [{ label: "New project", onSelect: () => setProjectDialog("new") }]),
+            { label: "Import files…", onSelect: () => fileInputRef.current?.click() },
+            { label: "Upload to board", detail: "Needs Chrome or Edge on a desktop" },
+          ]}
+          banner={
+            <>
+              {capsBanner}
+              {statusBanner}
+            </>
+          }
+          panes={{
+            files: (
+              <Panel className="min-h-0 flex-1">
+                {fileTreePane}
+                <div className="flex shrink-0 gap-1.5 border-t border-border p-2">
+                  <Button
+                    icon={<PlusIcon size={13} />}
+                    onClick={() => setProjectDialog("new")}
+                    disabled={isBusy || rebootingVm}
+                  >
+                    New project
+                  </Button>
+                  <Button
+                    icon={<UploadIcon size={13} />}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    Import files
+                  </Button>
+                </div>
+              </Panel>
+            ),
+            code: (
+              <Panel className="min-h-0 flex-1">
+                <div className="min-h-0 flex-1">{editorPane}</div>
+                {examplesNotice}
+                <div className="flex shrink-0 items-center gap-1.5 border-t border-border p-2">
+                  <Button
+                    icon={<CheckIcon size={13} />}
+                    disabled={!mobileCanAct}
+                    onClick={() => void runMobileAction("build")}
+                  >
+                    Verify
+                  </Button>
+                  <Button
+                    variant="primary"
+                    icon={<PlayIcon size={11} />}
+                    disabled={!mobileCanAct}
+                    onClick={() => void runMobileAction("run")}
+                  >
+                    Run in Simulator
+                  </Button>
+                  <span
+                    className={cx(
+                      "min-w-0 flex-1 truncate text-right text-xs",
+                      mobileStatus.className,
+                    )}
+                  >
+                    {mobileStatus.text}
+                  </span>
+                </div>
+              </Panel>
+            ),
+            simulator:
+              simulator.loaded || mobileTab === "simulator" ? (
+                <Panel className="min-h-0 flex-1">
+                  {simulatorPane(
+                    <span className="flex items-center gap-1.5">
+                      Simulator
+                      <Badge
+                        tone="warn"
+                        title="Still in development: expect missing parts and bugs."
+                      >
+                        Alpha
+                      </Badge>
+                    </span>,
+                  )}
+                </Panel>
+              ) : null,
+            output: (
+              <>
+                {bottomDrawer}
+                <div className="mt-1.5 shrink-0">
+                  <Callout>
+                    <strong className="font-semibold text-fg-bright">
+                      Flashing a board needs a desktop.
+                    </strong>{" "}
+                    Open this project in Chrome or Edge on a computer to upload over USB.
+                  </Callout>
+                </div>
+              </>
+            ),
+          }}
+        />
+      ) : (
+        <>
+          {/* 40px title bar */}
+          <header className="grid h-10 shrink-0 grid-cols-[1fr_minmax(220px,440px)_1fr] items-center gap-2 bg-chrome px-2.5">
+            <div className="flex min-w-0 items-center gap-1">
+              <span className="flex items-center gap-1.5 pr-2 text-ui font-semibold text-fg-bright">
+                <ChipIcon size={16} className="text-accent-fg" />
+                <span>embed-ide</span>
+              </span>
+
+              <IconButton
+                label="New project"
+                onClick={() => setProjectDialog("new")}
+                disabled={isBusy || rebootingVm}
+              >
+                <PlusIcon size={15} />
+              </IconButton>
+
+              <Button
+                variant="ghost"
+                icon={<FolderOpenIcon size={13} />}
+                onClick={() => void handleOpenLocalFolder()}
+                title={
+                  caps?.hasDirectoryPicker
+                    ? "Mount a local project folder (live disk sync)"
+                    : "Import a project folder from your computer"
+                }
+              >
+                Open Folder
+              </Button>
+
+              <Button
+                variant="ghost"
+                icon={<UploadIcon size={13} />}
+                onClick={() => fileInputRef.current?.click()}
+                title="Import one or more files from your computer into the workspace"
+              >
+                <span className="hidden sm:inline">Open File</span>
+              </Button>
+
+              {workspace.isLocal && typeof window.showOpenFilePicker === "function" && (
+                <Button variant="ghost" onClick={() => void handleLinkPlatformIOConfig()}>
+                  Link platformio.ini
+                </Button>
+              )}
+
+              {recentRecord && !workspace.isLocal && !needsLocalReconnect && (
+                <Button
+                  variant="secondary"
+                  className="truncate"
+                  onClick={() => void handleReconnectRecent()}
+                >
+                  Reconnect {recentRecord.name}
+                </Button>
+              )}
+
+              {(workspace.isLocal || workspace.id.startsWith("imported:")) && (
+                <Button variant="ghost" onClick={() => void handleSwitchToStarter()}>
+                  Starter
+                </Button>
+              )}
+            </div>
+
+            {/* Centered command center */}
+            <button
+              type="button"
+              onClick={() => {
+                setQuickQuery("");
+                setQuickOpen(true);
+              }}
+              className="flex h-7 w-full items-center justify-center gap-2 rounded-md border border-border-strong bg-white/[0.03] px-3 text-xs text-fg-muted transition-colors hover:bg-white/[0.06]"
+              title="Quick Open File (Ctrl/⌘+P)"
+            >
+              <SearchIcon size={12} />
+              <span className="truncate">
+                {workspace.label} —{" "}
+                <strong className="font-medium text-fg">{activeFileName}</strong>
+              </span>
+              <kbd className="rounded-ctl border border-border-strong px-1 font-mono text-[10px] text-fg-muted">
+                ⌘P
+              </kbd>
+            </button>
+
+            {/* VM telemetry + layout toggles */}
+            <div className="flex items-center justify-end gap-1">
+              <GitHubStarButton />
+              <IconButton label="Build tools settings" onClick={() => setSettingsOpen(true)}>
+                <SettingsIcon size={15} />
+              </IconButton>
+              <IconButton
+                label="Toggle Primary Sidebar (Ctrl/⌘+B)"
+                active={showPrimarySidebar}
+                onClick={() => setShowPrimarySidebar((v) => !v)}
+              >
+                <SidebarLeftIcon size={15} />
+              </IconButton>
+              <IconButton
+                label="Toggle Bottom Panel (Ctrl/⌘+J)"
+                active={showBottomPanel}
+                onClick={() => setShowBottomPanel((v) => !v)}
+              >
+                <PanelBottomIcon size={15} />
+              </IconButton>
+              <IconButton
+                label="Toggle Hardware Inspector (Ctrl/⌘+Alt+B)"
+                active={showRightInspector}
+                onClick={() => setShowRightInspector((v) => !v)}
+              >
+                <SidebarRightIcon size={15} />
+              </IconButton>
+            </div>
+          </header>
+
+          {needsLocalReconnect && recentRecord && !workspace.isLocal && (
+            <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs text-fg">
+              <span>
+                Local folder{" "}
+                <strong className="font-semibold text-fg-bright">{recentRecord.name}</strong> needs
+                permission to remount after refresh.
+              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  variant="primary"
+                  className="h-6"
+                  onClick={() => void handleReconnectRecent()}
+                >
+                  Reconnect {recentRecord.name}
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="h-6"
+                  onClick={() => void handleSwitchToStarter()}
+                >
+                  Use Starter
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {capsBanner}
+
+          {statusBanner}
+
+          {/* Body: floating panels on the chrome */}
+          <div ref={bodyRef} className="flex min-h-0 flex-1 gap-1.5 px-1.5">
+            {/* Primary sidebar */}
+            {showPrimarySidebar && (
+              <Panel style={{ width: `${primarySidebarWidth}px` }} className="relative shrink-0">
+                <ResizeSash
+                  edge="right"
+                  size={primarySidebarWidth}
+                  min={200}
+                  max={() =>
+                    Math.max(
+                      200,
+                      Math.min(
+                        480,
+                        (bodyRef.current?.clientWidth ?? window.innerWidth) -
+                          (showRightInspector ? rightInspectorWidth : 0) -
+                          320 -
+                          24,
+                      ),
+                    )
+                  }
+                  onResize={setPrimarySidebarWidth}
+                  title="Drag to resize sidebar"
+                />
+                <div className="flex h-[38px] shrink-0 items-center gap-1 px-2">
+                  <IconButton
+                    label="Explorer"
+                    active={sidebarMode === "explorer"}
+                    onClick={() => setSidebarMode("explorer")}
+                  >
+                    <FilesIcon size={16} />
+                  </IconButton>
+                  <IconButton
+                    label="Library Manager"
+                    onClick={() => openLibraryManager()}
+                    disabled={Boolean(cargoManifest) || isBusy || rebootingVm || showConfigPrompt}
+                  >
+                    <LibraryIcon size={16} />
+                  </IconButton>
+                  <IconButton
+                    label="Search Workspace"
+                    active={sidebarMode === "search"}
+                    onClick={() => setSidebarMode("search")}
+                  >
+                    <SearchIcon size={15} />
+                  </IconButton>
+                </div>
+                {fileTreePane}
+              </Panel>
+            )}
+
+            {/* Center: editor + resizable bottom drawer */}
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <Panel className="min-h-0 flex-1">
+                <div className="min-h-0 flex-1">{editorPane}</div>
+                {examplesNotice}
+              </Panel>
+
+              {showBottomPanel && bottomDrawer}
+            </div>
+
+            {/* Right: hardware inspector */}
+            {showRightInspector && (
+              <Panel style={{ width: `${rightInspectorWidth}px` }} className="relative shrink-0">
+                <ResizeSash
+                  edge="left"
+                  size={rightInspectorWidth}
+                  min={260}
+                  max={() =>
+                    Math.max(
+                      260,
+                      Math.min(
+                        520,
+                        (bodyRef.current?.clientWidth ?? window.innerWidth) -
+                          (showPrimarySidebar ? primarySidebarWidth : 0) -
+                          320 -
+                          24,
+                      ),
+                    )
+                  }
+                  onResize={setRightInspectorWidth}
+                  title="Drag to resize right sidebar"
+                />
+                <div
+                  className={cx(
+                    "h-full min-h-0 flex-col",
+                    rightTab === "hardware" ? "flex" : "hidden",
+                  )}
+                >
+                  <HardwareInspectorPane
+                    headerTitle={rightTabs}
+                    onClose={() => setShowRightInspector(false)}
+                    cargoManifest={cargoManifest}
+                    boardResolution={boardResolution}
+                    onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
+                    onSaveSketchYaml={() => void handleSaveSketchYaml()}
+                    caps={caps}
+                    boardInfo={boardInfo}
+                    onConnectBoard={() => void handleConnectBoard()}
+                    onConnectUsb={() => void handleConnectUsb()}
+                    onOpenSerialMonitor={() => {
+                      setShowBottomPanel(true);
+                      setBottomTab("serial");
+                    }}
+                    isVmReady={isVmReady}
+                    isConnectingBoard={isConnectingBoard}
+                    busyAction={busyAction}
+                    isStoppingBuild={stoppingBuild}
+                    onBuild={() => void handleBuild()}
+                    onStopBuild={handleStopBuild}
+                    onBuildAndFlash={() => void handleBuildAndFlash()}
+                    memoryUsage={memoryUsage}
+                    lastBuildSummary={lastBuildSummary}
+                    uploadState={uploadState}
+                    vmError={vmProblem}
+                    onRetryBoot={() => void rebootVm(machineSettings)}
+                    onOpenSettings={() => setSettingsOpen(true)}
+                    platformio={
+                      pioProject
+                        ? {
+                            project: pioProject,
+                            activeEnv: activePioEnv,
+                            analysis: activePioAnalysis,
+                            onSelectEnv: setSelectedPioEnv,
+                            ...(boardResolution.source === "saved-preference"
+                              ? {
+                                  onResetBoardToPlatformIO: () =>
+                                    void handleResetBoardToPlatformIO(),
+                                }
+                              : {}),
+                          }
+                        : null
+                    }
+                    buildBlockedReason={buildBlockedReason}
+                  />
+                </div>
+                {/* Stays mounted while the Hardware tab shows so the stage keeps its state. */}
+                {(rightTab === "simulator" || simulator.loaded) && (
+                  <div
+                    className={cx(
+                      "h-full min-h-0 flex-col",
+                      rightTab === "simulator" ? "flex" : "hidden",
+                    )}
+                  >
+                    {simulatorPane(rightTabs, () => setShowRightInspector(false))}
+                  </div>
+                )}
+              </Panel>
+            )}
+          </div>
+
+          {/* 24px status bar */}
+          <footer className="flex h-6 shrink-0 items-center justify-between bg-chrome px-1.5 text-xs text-fg-muted">
+            <div className="flex h-full items-center gap-0.5">
+              {runtimeState.status !== "ready" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBottomPanel(true);
+                    setBottomTab("build");
+                  }}
+                  className={cx(statusChip, vmProblem && "text-err")}
+                  title={vmProblem ?? runtimeState.stageLabel}
+                >
+                  <StatusDot
+                    tone={vmProblem ? "err" : vmTone}
+                    pulse={!vmProblem && vmTone === "warn"}
+                  />
+                  <span>
+                    {runtimeState.status === "error"
+                      ? "Build tools failed"
+                      : vmStopped
+                        ? "Build tools stopped"
+                        : "Starting build tools"}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarMode("explorer");
+                  setShowPrimarySidebar(true);
+                }}
+                className={statusChip}
+                title={
+                  pioProject && activePioEnv
+                    ? `Active PlatformIO environment (${pioProject.configPath})`
+                    : "Active sketch directory"
+                }
+              >
+                ⑂ {pioProject && activePioEnv ? `env:${activePioEnv.name}` : sketchDir}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBottomPanel(true);
+                  setBottomTab("problems");
+                }}
+                className={cx(statusChip, "gap-2")}
+                title="Show Compiler Problems"
+              >
+                <span className="inline-flex items-center gap-1">
+                  <ErrorCircleIcon size={12} className={errorCount > 0 ? "text-err" : ""} />
+                  <span>{errorCount}</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <WarningIcon size={12} className={warningCount > 0 ? "text-warn" : ""} />
+                  <span>{warningCount}</span>
+                </span>
+              </button>
+
+              {lastBuildSummary && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowBottomPanel(true);
+                    setBottomTab("build");
+                  }}
+                  className={cx(
+                    statusChip,
+                    "hidden sm:inline-flex",
+                    lastBuildSummary.ok ? "text-ok" : "text-err",
+                  )}
+                >
+                  {lastBuildSummary.ok ? "✓ Built" : "✗ Failed"}{" "}
+                  {(lastBuildSummary.durationMs / 1000).toFixed(1)}s
+                </button>
+              )}
+            </div>
+
+            <div className="flex h-full items-center gap-0.5">
+              <span className="hidden px-1.5 md:inline">
+                Ln {cursorPos.line}, Col {cursorPos.column}
+              </span>
+              <span className="hidden px-1.5 lg:inline">Spaces: 2</span>
+              <span className="hidden px-1.5 lg:inline">UTF-8</span>
+              <span className="px-1.5">{detectLanguageLabel(activePath)}</span>
+
+              <button
+                type="button"
+                onClick={() => setShowRightInspector((v) => !v)}
+                className={statusChip}
+                title="Toggle Hardware Inspector"
+              >
+                {"{ }"} {cargoManifest ? RP2040_ZERO_BOARD.name : boardResolution.fqbn}
+              </button>
+
+              <button
+                type="button"
+                disabled={!caps?.canFlashHardware || busyAction !== null || isConnectingBoard}
+                onClick={() =>
+                  void (!boardInfo && !caps?.canUseWebSerial && caps?.canUseWebUsb
+                    ? handleConnectUsb()
+                    : handleConnectBoard())
+                }
+                className={cx(
+                  "hidden md:inline-flex",
+                  statusChip,
+                  "disabled:opacity-40",
+                  boardInfo && "bg-accent text-fg-bright hover:bg-accent-hover",
+                )}
+                title="Connect or disconnect board (Web Serial / Direct USB)"
+              >
+                {boardInfo ? (
+                  <>
+                    <PlugIcon size={12} />
+                    {boardInfo.portPath}
+                  </>
+                ) : (
+                  "Connect board"
+                )}
+              </button>
+            </div>
+          </footer>
+        </>
+      )}
 
       {/* Quick Open Overlay (Ctrl/⌘+P) */}
       {quickOpen && (
