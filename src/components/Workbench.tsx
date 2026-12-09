@@ -88,6 +88,7 @@ import { readBuiltHex } from "../simulator/build-hex.ts";
 import { useSimulator } from "../simulator/use-simulator.ts";
 import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
+import { GitHubStarButton } from "./GitHubStarButton";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
 import {
@@ -2415,6 +2416,7 @@ export function Workbench() {
 
         {/* VM telemetry + layout toggles */}
         <div className="flex items-center justify-end gap-1">
+          <GitHubStarButton />
           <IconButton label="Build tools settings" onClick={() => setSettingsOpen(true)}>
             <SettingsIcon size={15} />
           </IconButton>

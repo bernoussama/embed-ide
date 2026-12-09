@@ -38,6 +38,7 @@
   --color-warn: #cca700;
   --color-err: #f14c4c;
   --color-info: #3794ff;
+  --color-star: #e3b341; /* GitHub star button on hover */
 
   /* file-type badge colors (VS Code Seti-like) */
   --color-lang-ino: #4ec9b0;
