@@ -2,6 +2,8 @@
 
 Write, build and flash Arduino sketches from a browser tab. Live at https://embed-ide.bernoussama.com
 
+![embed-ide editing the AVR blink example, with the Hardware panel open](docs/images/screenshot.png)
+
 <!-- demo video -->
 
 ## What it is
