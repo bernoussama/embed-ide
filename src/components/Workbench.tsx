@@ -18,6 +18,7 @@ import {
   type SavedWorkspaceRecord,
 } from "../fs/recent-handles.ts";
 import { PreviewStarterWorkspace } from "../fs/starter-files.ts";
+import { normalizeBoardId, trackEvent } from "../telemetry/umami.ts";
 import {
   clearPersistedImportedWorkspace,
   deletePersistedWorkspacePaths,
@@ -1604,6 +1605,7 @@ export function Workbench() {
     setNeedsLocalReconnect(false);
     setRecentRecord({ id: "last-workspace", name: handle.name, handle, updatedAt: Date.now() });
     setWorkspace(project);
+    trackEvent("project_created", { kind: options.kind });
     setStatusNotice(
       options.kind === "rust"
         ? `Created ${name}.`
@@ -1647,6 +1649,7 @@ export function Workbench() {
       setPioProject(parsePlatformIOIni(updated, path));
       configRevisionRef.current += 1;
       setConfigRevision(configRevisionRef.current);
+      trackEvent("lib", { kind: "platformio" });
       return `Saved ${library.name}@${version} in [env:${activePioEnv.name}]. Verify to compile.`;
     }
 
@@ -1675,6 +1678,7 @@ export function Workbench() {
       );
     }
     await refreshTreeAndOpenTabs(workspace);
+    trackEvent("lib", { kind: "arduino" });
     return `Installed ${library.name}@${version}. Verify to compile.`;
   };
 
@@ -1948,6 +1952,7 @@ export function Workbench() {
           ok = exitCode === 0;
           const durationMs = performance.now() - start;
           setLastBuildSummary({ ok, durationMs });
+          trackEvent("build", { toolchain: "rust", board: RP2040_ZERO_BOARD.fqbn, ok });
           if (artifact) {
             const firmware = await vm.exec("cat", [artifact.path], {
               encoding: "buffer",
@@ -2075,6 +2080,11 @@ export function Workbench() {
           ok,
           durationMs: outcome.durationMs,
         });
+        trackEvent("build", {
+          toolchain: snapshot.pioProject ? "platformio" : "arduino",
+          board: normalizeBoardId(snapshot.fqbn),
+          ok,
+        });
         appendBuildLog(
           `\n[embed-ide] Build ${ok ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
         );
@@ -2149,12 +2159,20 @@ export function Workbench() {
     try {
       const hex = await readBuiltHex(vm, buildPath);
       simulator.runHex(hex.text, hex.name);
+      trackEvent("sim", { board: normalizeBoardId(boardResolution.fqbn) });
       return true;
     } catch (error) {
       setStatusNotice(error instanceof Error ? error.message : String(error));
       return false;
     }
-  }, [simulatableBuild, simulator.runHex, buildBlockedReason, handleBuild, executeBuild]);
+  }, [
+    simulatableBuild,
+    simulator.runHex,
+    boardResolution.fqbn,
+    buildBlockedReason,
+    handleBuild,
+    executeBuild,
+  ]);
 
   const handleBuildAndFlash = async () => {
     const vm = runtimeRef.current?.vm;
@@ -2218,6 +2236,11 @@ export function Workbench() {
             onLog: appendBuildLog,
           });
           setUploadResult({ ok: outcome.exitCode === 0, target });
+          trackEvent("flash", {
+            board: normalizeBoardId(snap.fqbn),
+            transport: targetBoard.transport,
+            ok: outcome.exitCode === 0,
+          });
           appendBuildLog(
             outcome.exitCode === 0
               ? `\nUploaded to ${portPath} in ${(outcome.durationMs / 1000).toFixed(1)} s\n`
@@ -2243,6 +2266,7 @@ export function Workbench() {
         await pm.stopMonitor();
       } else {
         await pm.startMonitor(baudRate);
+        trackEvent("serial", { baud: baudRate });
       }
     } catch (err) {
       setStatusNotice(err instanceof Error ? err.message : String(err));

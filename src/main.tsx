@@ -2,6 +2,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { router } from "./routes/router.tsx";
+import { initTelemetry } from "./telemetry/umami.ts";
 import "./styles.css";
 
 const rootEl = document.getElementById("root");
@@ -14,6 +15,8 @@ createRoot(rootEl).render(
     <RouterProvider router={router} />
   </StrictMode>,
 );
+
+initTelemetry();
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("/pwa-sw.js").catch((error: unknown) => {
