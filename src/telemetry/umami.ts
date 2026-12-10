@@ -32,22 +32,12 @@ export interface InitTelemetryOptions {
   doc?: Document;
 }
 
-// Public tracker config for stats.bernoussama.com; env vars override it.
-const DEFAULT_SCRIPT_URL = "https://stats.bernoussama.com/a.js";
-const DEFAULT_WEBSITE_ID = "01a261ac-3221-7030-8541-8b7a0ff55974";
-
+// Loads the tracker in production builds when VITE_UMAMI_SCRIPT_URL and
+// VITE_UMAMI_WEBSITE_ID are set; otherwise telemetry stays off.
 export function initTelemetry(options?: InitTelemetryOptions): boolean {
   const enabled = options?.enabled ?? import.meta.env.PROD;
-  const scriptUrl = (
-    options?.scriptUrl ??
-    import.meta.env.VITE_UMAMI_SCRIPT_URL ??
-    DEFAULT_SCRIPT_URL
-  ).trim();
-  const websiteId = (
-    options?.websiteId ??
-    import.meta.env.VITE_UMAMI_WEBSITE_ID ??
-    DEFAULT_WEBSITE_ID
-  ).trim();
+  const scriptUrl = (options?.scriptUrl ?? import.meta.env.VITE_UMAMI_SCRIPT_URL)?.trim();
+  const websiteId = (options?.websiteId ?? import.meta.env.VITE_UMAMI_WEBSITE_ID)?.trim();
   const doc = options?.doc ?? (typeof document !== "undefined" ? document : undefined);
 
   if (!enabled || !scriptUrl || !websiteId || !doc?.head) return false;

@@ -1,5 +1,7 @@
 # Checks every PR and push to main, then deploys the Worker on push to main.
 # Deploy needs repo secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# Telemetry is on only when repo variables VITE_UMAMI_SCRIPT_URL and
+# VITE_UMAMI_WEBSITE_ID are set.
 # setup-vp installs Vite+, Node and pnpm, then runs `vp install`.
 name: CI
 
@@ -25,6 +27,9 @@ jobs:
       - run: vp check
       - run: vp test run
       - run: vp build
+        env:
+          VITE_UMAMI_SCRIPT_URL: ${{ vars.VITE_UMAMI_SCRIPT_URL }}
+          VITE_UMAMI_WEBSITE_ID: ${{ vars.VITE_UMAMI_WEBSITE_ID }}
       - run: vp exec cf deploy --prebuilt --dry-run
       - if: github.event_name == 'push'
         run: vp exec cf deploy --prebuilt --message "${{ github.sha }}"
