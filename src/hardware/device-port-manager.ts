@@ -126,6 +126,7 @@ export interface DevicePortManagerOptions {
   usbBackendFactory?: (device: WebUsbDevice) => UsbBackend;
   ttyProbeTimeoutMs?: number;
   ttyProbeIntervalMs?: number;
+  onMonitorError?: (message: string) => void;
   onLog?: (line: string) => void;
   onWantedRequest?: (slot: number) => Promise<void>;
   maxRecentLines?: number;
@@ -138,6 +139,7 @@ export class DevicePortManager {
   readonly #usbBackendFactory: (device: WebUsbDevice) => UsbBackend;
   readonly #ttyProbeTimeoutMs: number;
   readonly #ttyProbeIntervalMs: number;
+  readonly #onMonitorError?: (message: string) => void;
   readonly #onLog?: (line: string) => void;
   readonly #maxRecentLines: number;
 
@@ -175,6 +177,7 @@ export class DevicePortManager {
     this.#ttyProbeTimeoutMs = opts.ttyProbeTimeoutMs ?? 4000;
     this.#ttyProbeIntervalMs = opts.ttyProbeIntervalMs ?? 120;
     this.#onLog = opts.onLog;
+    this.#onMonitorError = opts.onMonitorError;
     this.#maxRecentLines = opts.maxRecentLines ?? 500;
     this.#onWantedRequest = opts.onWantedRequest;
   }
@@ -762,20 +765,18 @@ export class DevicePortManager {
   }
 
   async #pumpMonitorOutput(proc: Subprocess): Promise<void> {
-    const decOut = new TextDecoder();
-    const decErr = new TextDecoder();
-
-    const readStream = async (stream: ReadableStream<Uint8Array>, decoder: TextDecoder) => {
+    const readStream = async (stream: ReadableStream<Uint8Array>, emit: (text: string) => void) => {
+      const decoder = new TextDecoder();
       const reader = stream.getReader();
       try {
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
           const chunk = decoder.decode(value, { stream: true });
-          if (chunk) this.#pushMonitorText(chunk);
+          if (chunk && this.#monitorProc === proc) emit(chunk);
         }
         const tail = decoder.decode();
-        if (tail) this.#pushMonitorText(tail);
+        if (tail && this.#monitorProc === proc) emit(tail);
       } catch {
         // Stream aborted when monitor stops.
       } finally {
@@ -784,8 +785,8 @@ export class DevicePortManager {
     };
 
     await Promise.all([
-      readStream(proc.stdout, decOut),
-      readStream(proc.stderr, decErr),
+      readStream(proc.stdout, (text) => this.#pushMonitorText(text)),
+      readStream(proc.stderr, (text) => this.#onMonitorError?.(text)),
       proc.ended.catch(() => undefined),
     ]);
 

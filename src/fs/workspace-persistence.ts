@@ -7,7 +7,8 @@ const SESSION_HINT_KEY = "embed-ide:active-workspace:v1";
 const OPEN_TABS_KEY = "embed-ide:open-tabs:v1";
 
 const DB_NAME = "embed-ide-workspace-db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+const GENERATIONS_STORE = "generation-entries";
 const META_STORE = "meta";
 const ENTRIES_STORE = "entries";
 const IMPORTED_META_KEY = "imported-workspace";
@@ -37,6 +38,7 @@ interface WorkspaceMetaRecord {
   label: string;
   omittedLargeCount: number;
   updatedAt: number;
+  generation?: string;
 }
 
 type PersistedEntryRecord =
@@ -182,8 +184,24 @@ function openWorkspaceDb(): Promise<IDBDatabase | null> {
       if (!db.objectStoreNames.contains(ENTRIES_STORE)) {
         db.createObjectStore(ENTRIES_STORE, { keyPath: "path" });
       }
+      if (!db.objectStoreNames.contains(GENERATIONS_STORE)) {
+        db.createObjectStore(GENERATIONS_STORE, { keyPath: ["generation", "path"] });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    let blocked = false;
+    req.onblocked = () => {
+      blocked = true;
+      reject(new Error("Close other embed-ide tabs to upgrade the workspace cache."));
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      if (blocked) {
+        db.close();
+        return;
+      }
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -198,211 +216,224 @@ function toPersistedBlob(data: File | Uint8Array): Blob {
   return new Blob([new Uint8Array(data)], { type: "application/octet-stream" });
 }
 
-export async function savePersistedImportedWorkspace(
-  opts: {
-    id: string;
-    label: string;
-    files: ReadonlyMap<string, File>;
-    dirs?: readonly string[];
-  },
+// Serialize operations within this page, including clear and import publication.
+let pending: Promise<unknown> = Promise.resolve();
+function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  const result = pending.then(operation);
+  pending = result.catch(() => undefined);
+  return result;
+}
+
+function transactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error("Workspace transaction aborted"));
+    tx.onerror = () => reject(tx.error ?? new Error("Workspace transaction failed"));
+  });
+}
+
+export function savePersistedImportedWorkspace(
+  opts: { id: string; label: string; files: ReadonlyMap<string, File>; dirs?: readonly string[] },
   isCancelled?: () => boolean,
-): Promise<{ persistedCount: number; omittedLargeCount: number }> {
+): Promise<{ persistedCount: number; omittedLargeCount: number; published: boolean }> {
   const { entries, omittedLargeCount } = selectFilesForPersistence(opts.files);
-  if (isCancelled?.()) {
-    return { persistedCount: 0, omittedLargeCount };
+  const records: PersistedEntryRecord[] = entries.map(({ path, file }) => ({
+    path,
+    kind: "file",
+    name: file.name || fileNameFromPath(path),
+    blob: file,
+    lastModified: file.lastModified,
+  }));
+  for (const path of opts.dirs ?? []) {
+    if (path && path !== "/") records.push({ path, kind: "dir" });
   }
-
-  const db = await openWorkspaceDb();
-  if (!db) {
-    return { persistedCount: 0, omittedLargeCount };
-  }
-
-  try {
-    if (isCancelled?.()) {
-      return { persistedCount: 0, omittedLargeCount };
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([META_STORE, ENTRIES_STORE], "readwrite");
+  return enqueue(async () => {
+    const cancelled = () => isCancelled?.() ?? false;
+    const skipped = { persistedCount: 0, omittedLargeCount, published: false };
+    if (cancelled()) return skipped;
+    const db = await openWorkspaceDb();
+    if (!db) throw new Error("IndexedDB is unavailable");
+    const generation = crypto.randomUUID();
+    let published = false;
+    try {
+      for (let i = 0; i < records.length; i += PERSIST_BATCH_SIZE) {
+        if (cancelled()) return skipped;
+        const tx = db.transaction(GENERATIONS_STORE, "readwrite");
+        for (const record of records.slice(i, i + PERSIST_BATCH_SIZE)) {
+          tx.objectStore(GENERATIONS_STORE).put({ ...record, generation });
+        }
+        await transactionDone(tx);
+      }
+      if (cancelled()) return skipped;
+      const tx = db.transaction([META_STORE, ENTRIES_STORE, GENERATIONS_STORE], "readwrite");
       tx.objectStore(ENTRIES_STORE).clear();
+      const previous = tx.objectStore(META_STORE).get(IMPORTED_META_KEY);
+      previous.onsuccess = () => {
+        const oldGeneration = (previous.result as WorkspaceMetaRecord | undefined)?.generation;
+        if (oldGeneration) {
+          tx.objectStore(GENERATIONS_STORE).delete(
+            IDBKeyRange.bound([oldGeneration, ""], [oldGeneration, "\uffff"]),
+          );
+        }
+      };
       const meta: WorkspaceMetaRecord = {
         key: IMPORTED_META_KEY,
         id: opts.id,
         label: opts.label,
         omittedLargeCount,
         updatedAt: Date.now(),
+        generation,
       };
       tx.objectStore(META_STORE).put(meta);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-
-    const records: PersistedEntryRecord[] = entries.map(({ path, file }) => ({
-      path,
-      kind: "file",
-      name: file.name || fileNameFromPath(path),
-      blob: file,
-      lastModified: file.lastModified,
-    }));
-
-    if (opts.dirs) {
-      for (const dirPath of opts.dirs) {
-        if (!dirPath || dirPath === "/") continue;
-        records.push({ path: dirPath, kind: "dir" });
-      }
-    }
-
-    let persistedCount = 0;
-    for (let i = 0; i < records.length; i += PERSIST_BATCH_SIZE) {
-      if (isCancelled?.()) {
-        return { persistedCount, omittedLargeCount };
-      }
-      const batch = records.slice(i, i + PERSIST_BATCH_SIZE);
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(ENTRIES_STORE, "readwrite");
-        const store = tx.objectStore(ENTRIES_STORE);
-        for (const rec of batch) {
-          store.put(rec);
+      await transactionDone(tx);
+      published = true;
+      return { persistedCount: entries.length, omittedLargeCount, published: true };
+    } finally {
+      if (!published) {
+        try {
+          const tx = db.transaction(GENERATIONS_STORE, "readwrite");
+          tx.objectStore(GENERATIONS_STORE).delete(
+            IDBKeyRange.bound([generation, ""], [generation, "\uffff"]),
+          );
+          await transactionDone(tx);
+        } catch {
+          /* Preserve the original failure. */
         }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-      persistedCount += batch.filter((r) => r.kind === "file").length;
+      }
+      db.close();
     }
-
-    return { persistedCount, omittedLargeCount };
-  } finally {
-    db.close();
-  }
+  });
 }
 
 export async function loadPersistedImportedWorkspace(): Promise<PersistedImportedWorkspace | null> {
+  // Wait for pending operations so callers observe the latest completed write.
+  await pending;
   const db = await openWorkspaceDb();
   if (!db) return null;
-
   try {
-    const meta = await new Promise<WorkspaceMetaRecord | null>((resolve, reject) => {
-      const tx = db.transaction(META_STORE, "readonly");
-      const req = tx.objectStore(META_STORE).get(IMPORTED_META_KEY);
-      req.onsuccess = () => resolve((req.result as WorkspaceMetaRecord | undefined) ?? null);
-      req.onerror = () => reject(req.error);
+    const tx = db.transaction([META_STORE, ENTRIES_STORE, GENERATIONS_STORE], "readonly");
+    const metaReq = tx.objectStore(META_STORE).get(IMPORTED_META_KEY);
+    const result = await new Promise<{
+      meta: WorkspaceMetaRecord;
+      entries: PersistedEntryRecord[];
+    } | null>((resolve, reject) => {
+      metaReq.onerror = () => reject(metaReq.error);
+      metaReq.onsuccess = () => {
+        const meta = metaReq.result as WorkspaceMetaRecord | undefined;
+        if (!meta) {
+          resolve(null);
+          return;
+        }
+        const req = meta.generation
+          ? tx
+              .objectStore(GENERATIONS_STORE)
+              .getAll(IDBKeyRange.bound([meta.generation, ""], [meta.generation, "\uffff"]))
+          : tx.objectStore(ENTRIES_STORE).getAll();
+        req.onsuccess = () => resolve({ meta, entries: req.result as PersistedEntryRecord[] });
+        req.onerror = () => reject(req.error);
+      };
     });
-    if (!meta) return null;
-
-    const rawEntries = await new Promise<PersistedEntryRecord[]>((resolve, reject) => {
-      const tx = db.transaction(ENTRIES_STORE, "readonly");
-      const req = tx.objectStore(ENTRIES_STORE).getAll();
-      req.onsuccess = () => resolve((req.result as PersistedEntryRecord[] | undefined) ?? []);
-      req.onerror = () => reject(req.error);
-    });
-
+    if (!result) return null;
     const files = new Map<string, File>();
     const dirs: string[] = [];
-
-    for (const rec of rawEntries) {
+    for (const rec of result.entries) {
       if (rec.kind === "dir") {
         dirs.push(rec.path);
         continue;
       }
-      const file =
-        rec.blob instanceof File && rec.blob.name === rec.name
-          ? rec.blob
-          : new File([rec.blob], rec.name, {
-              lastModified: rec.lastModified,
-              type: rec.blob.type || "application/octet-stream",
-            });
-      files.set(rec.path, file);
+      files.set(
+        rec.path,
+        new File([rec.blob], rec.name, {
+          lastModified: rec.lastModified,
+          type: rec.blob.type || "application/octet-stream",
+        }),
+      );
     }
-
     return {
-      id: meta.id,
-      label: meta.label,
+      id: result.meta.id,
+      label: result.meta.label,
       files,
       dirs,
-      omittedLargeCount: meta.omittedLargeCount,
+      omittedLargeCount: result.meta.omittedLargeCount,
     };
   } finally {
     db.close();
   }
 }
 
-export async function putPersistedWorkspaceFile(
+function mutateWorkspace(
+  id: string,
+  mutate: (store: IDBObjectStore, generation?: string) => void,
+): Promise<void> {
+  return enqueue(async () => {
+    const db = await openWorkspaceDb();
+    if (!db) throw new Error("IndexedDB is unavailable");
+    try {
+      const tx = db.transaction([META_STORE, ENTRIES_STORE, GENERATIONS_STORE], "readwrite");
+      const req = tx.objectStore(META_STORE).get(IMPORTED_META_KEY);
+      req.onsuccess = () => {
+        const meta = req.result as WorkspaceMetaRecord | undefined;
+        if (meta?.id === id)
+          mutate(
+            tx.objectStore(meta.generation ? GENERATIONS_STORE : ENTRIES_STORE),
+            meta.generation,
+          );
+      };
+      await transactionDone(tx);
+    } finally {
+      db.close();
+    }
+  });
+}
+
+export function putPersistedWorkspaceFile(
+  id: string,
   path: string,
   data: File | Uint8Array,
   mtimeMs: number,
 ): Promise<void> {
   const byteLength = data instanceof Blob ? data.size : data.byteLength;
-  if (byteLength > MAX_PERSIST_SINGLE_FILE_BYTES) return;
-
-  const db = await openWorkspaceDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(ENTRIES_STORE, "readwrite");
-      const rec: PersistedEntryRecord = {
-        path,
-        kind: "file",
-        name: fileNameFromPath(path),
-        blob: toPersistedBlob(data),
-        lastModified: mtimeMs,
-      };
-      tx.objectStore(ENTRIES_STORE).put(rec);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
+  if (byteLength > MAX_PERSIST_SINGLE_FILE_BYTES)
+    return Promise.reject(new Error(`File too large to cache: ${path}`));
+  return mutateWorkspace(id, (store, generation) => {
+    const rec: PersistedEntryRecord = {
+      path,
+      kind: "file",
+      name: fileNameFromPath(path),
+      blob: toPersistedBlob(data),
+      lastModified: mtimeMs,
+    };
+    store.put(generation ? { ...rec, generation } : rec);
+  });
 }
 
-export async function putPersistedWorkspaceDir(path: string): Promise<void> {
-  if (!path || path === "/") return;
-  const db = await openWorkspaceDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(ENTRIES_STORE, "readwrite");
-      const rec: PersistedEntryRecord = { path, kind: "dir" };
-      tx.objectStore(ENTRIES_STORE).put(rec);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
+export function putPersistedWorkspaceDir(id: string, path: string): Promise<void> {
+  if (!path || path === "/") return Promise.resolve();
+  return mutateWorkspace(id, (store, generation) => {
+    const rec: PersistedEntryRecord = { path, kind: "dir" };
+    store.put(generation ? { ...rec, generation } : rec);
+  });
 }
 
-export async function deletePersistedWorkspacePaths(paths: readonly string[]): Promise<void> {
-  if (paths.length === 0) return;
-  const db = await openWorkspaceDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(ENTRIES_STORE, "readwrite");
-      const store = tx.objectStore(ENTRIES_STORE);
-      for (const path of paths) {
-        store.delete(path);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
+export function deletePersistedWorkspacePaths(id: string, paths: readonly string[]): Promise<void> {
+  if (!paths.length) return Promise.resolve();
+  return mutateWorkspace(id, (store, generation) => {
+    for (const path of paths) store.delete(generation ? [generation, path] : path);
+  });
 }
 
-export async function clearPersistedImportedWorkspace(): Promise<void> {
-  const db = await openWorkspaceDb();
-  if (!db) return;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([META_STORE, ENTRIES_STORE], "readwrite");
-      tx.objectStore(META_STORE).clear();
+export function clearPersistedImportedWorkspace(): Promise<void> {
+  return enqueue(async () => {
+    const db = await openWorkspaceDb();
+    if (!db) throw new Error("IndexedDB is unavailable");
+    try {
+      const tx = db.transaction([META_STORE, ENTRIES_STORE, GENERATIONS_STORE], "readwrite");
+      tx.objectStore(META_STORE).delete(IMPORTED_META_KEY);
       tx.objectStore(ENTRIES_STORE).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
+      tx.objectStore(GENERATIONS_STORE).clear();
+      await transactionDone(tx);
+    } finally {
+      db.close();
+    }
+  });
 }

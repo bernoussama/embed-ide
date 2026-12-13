@@ -84,6 +84,8 @@ export async function detectBrowserCapabilities(): Promise<BrowserCapabilities> 
 export class EmbeddedKernelRuntime {
   #vm: KernelHandle | null = null;
   #workspaceMount: Mount | null = null;
+  #operations: Promise<unknown> = Promise.resolve();
+  #generation = 0;
   #state: KernelRuntimeState = {
     status: "idle",
     stageLabel: "Not booted",
@@ -127,11 +129,31 @@ export class EmbeddedKernelRuntime {
     }
   }
 
-  async boot(
+  boot(
     initialWorkspace: WorkspaceBackend,
     caps: BrowserCapabilities,
     settings?: Partial<MachineSettings> | null,
   ): Promise<KernelHandle> {
+    const generation = ++this.#generation;
+    return this.#enqueue(() => this.#boot(initialWorkspace, caps, settings, generation));
+  }
+
+  #enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#operations.then(operation, operation);
+    this.#operations = result.catch(() => undefined);
+    return result;
+  }
+
+  async #boot(
+    initialWorkspace: WorkspaceBackend,
+    caps: BrowserCapabilities,
+    settings: Partial<MachineSettings> | null | undefined,
+    generation: number,
+  ): Promise<KernelHandle> {
+    const checkCurrent = () => {
+      if (generation !== this.#generation) throw new Error("Boot superseded");
+    };
+    checkCurrent();
     if (this.#vm) return this.#vm;
     if (!caps.support.ok) {
       const msg = `Browser missing required WebAssembly features: ${caps.support.problems.join(", ")}`;
@@ -183,6 +205,7 @@ export class EmbeddedKernelRuntime {
       prefetch: false,
     };
 
+    let vm: KernelHandle | null = null;
     try {
       const { createKernel } = await loadUnkernel();
       const rustUrl = resolveImageAssetUrl(RP2040_RUST_ASSET, imageUrlOptions);
@@ -197,7 +220,8 @@ export class EmbeddedKernelRuntime {
       ) {
         disks.push({ kind: "http", url: rustUrl, readOnly: true, prefetch: false });
       }
-      const vm = await createKernel({
+      checkCurrent();
+      vm = await createKernel({
         worker: resolved.worker,
         cpus: resolved.cpus,
         jit: resolved.jit,
@@ -211,6 +235,7 @@ export class EmbeddedKernelRuntime {
           "/workspace": initialWorkspace.fs,
         },
         onProgress: (p) => {
+          if (generation !== this.#generation) return;
           const labels: Record<string, string> = {
             download: "Downloading Linux kernel...",
             compile: "Compiling Wasm kernel...",
@@ -232,13 +257,19 @@ export class EmbeddedKernelRuntime {
         },
       });
 
-      this.#vm = vm;
-      this.#workspaceMount = vm.mounts.get("/workspace") ?? null;
-
+      checkCurrent();
+      let exited = false;
+      void vm.exited.then(() => {
+        exited = true;
+      });
       this.#setState({ stageLabel: "Mounting embedded toolchains..." });
       await this.#mountToolchains(vm);
+      checkCurrent();
+      if (exited) throw new Error("Kernel exited during boot");
 
       const stats = vm.stats();
+      this.#vm = vm;
+      this.#workspaceMount = vm.mounts.get("/workspace") ?? null;
       this.#setState({
         status: "ready",
         stageLabel: "Ready",
@@ -249,8 +280,9 @@ export class EmbeddedKernelRuntime {
         transport: vm.transport,
       });
 
-      void vm.exited.then((res) => {
-        if (this.#vm === vm) {
+      const readyVm = vm;
+      void readyVm.exited.then((res) => {
+        if (this.#vm === readyVm) {
           this.#vm = null;
           this.#workspaceMount = null;
           this.#setState({
@@ -262,8 +294,11 @@ export class EmbeddedKernelRuntime {
 
       return vm;
     } catch (err) {
+      if (vm) await vm.stop({ code: 1, reason: "Boot failed" }).catch(() => undefined);
       const msg = err instanceof Error ? err.message : String(err);
-      this.#setState({ status: "error", stageLabel: "Boot failed", errorMessage: msg });
+      if (generation === this.#generation) {
+        this.#setState({ status: "error", stageLabel: "Boot failed", errorMessage: msg });
+      }
       throw err;
     }
   }
@@ -315,22 +350,34 @@ export class EmbeddedKernelRuntime {
     this.#workspaceMount = await this.#vm.mount("/workspace", workspace.fs);
   }
 
-  async shutdown(): Promise<void> {
+  shutdown(): Promise<void> {
+    ++this.#generation;
+    return this.#enqueue(() => this.#shutdown());
+  }
+
+  async #shutdown(): Promise<void> {
     const vm = this.#vm;
-    if (!vm) return;
-    await vm.sync().catch(() => false);
-    await vm.stop({ code: 0, reason: "User shutdown" }).catch(() => undefined);
+    if (!vm) {
+      this.#setState({ status: "idle", stageLabel: "Stopped", errorMessage: undefined });
+      return;
+    }
     this.#vm = null;
     this.#workspaceMount = null;
+    this.#setState({ status: "idle", stageLabel: "Stopping" });
+    await vm.sync().catch(() => false);
+    await vm.stop({ code: 0, reason: "User shutdown" }).catch(() => undefined);
     this.#setState({ status: "idle", stageLabel: "Stopped" });
   }
 
-  async reboot(
+  reboot(
     workspace: WorkspaceBackend,
     caps: BrowserCapabilities,
     settings: Partial<MachineSettings> | null,
   ): Promise<KernelHandle> {
-    await this.shutdown();
-    return this.boot(workspace, caps, settings);
+    const generation = ++this.#generation;
+    return this.#enqueue(async () => {
+      await this.#shutdown();
+      return this.#boot(workspace, caps, settings, generation);
+    });
   }
 }

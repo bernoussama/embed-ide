@@ -245,6 +245,7 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["unkernel"],
     include: [
+      "avr8js",
       "monaco-editor/editor/editor.api.js",
       "monaco-editor/features/codicon/register.js",
       "monaco-editor/features/find/register.js",

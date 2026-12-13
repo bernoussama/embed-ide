@@ -24,3 +24,12 @@ describe("parseIntelHex", () => {
     expect(() => parseIntelHex("")).toThrow(/no data/);
   });
 });
+
+it.each([
+  ":010000001GFE\n:00000001FF",
+  ":0100000001FE",
+  ":00000001FF",
+  ":0100000001FE\n:0100000100FE",
+])("rejects incomplete or malformed firmware %s", (text) => {
+  expect(() => parseIntelHex(text)).toThrow();
+});

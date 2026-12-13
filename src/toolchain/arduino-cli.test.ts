@@ -142,6 +142,19 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(uploadScript).toContain("arduino-cli upload --fqbn 'arduino:avr:uno' -p '/dev/ttyACM0'");
   });
 
+  it.each(["/workspace-demo", "/workspace/blink"])(
+    "uses the mounted sketch for both steps in %s",
+    (sketchPath) => {
+      const target = { projectKey: "project", fqbn: "arduino:avr:uno", sketchPath };
+      for (const script of [
+        buildCompileScript(target, "/build"),
+        buildUploadScript({ ...target, port: "/dev/ttyACM0" }, "/build"),
+      ]) {
+        expect(script).toContain("ORIGINAL_SKETCH='/workspace" + sketchPath + "'");
+      }
+    },
+  );
+
   it("parses AVR and ESP32 memory usage summaries from arduino-cli output", () => {
     const avrLog = [
       "Sketch uses 1916 bytes (5%) of program storage space. Maximum is 32256 bytes.",
@@ -204,10 +217,15 @@ describe("ArduinoCliAdapter board resolution", () => {
   });
 
   it("generates isolated PlatformIO compile and upload scripts without mutating /workspace", () => {
+    expect(buildPathForProject("proj", "arduino:avr:uno", undefined, "/a")).not.toBe(
+      buildPathForProject("proj", "arduino:avr:uno", undefined, "/b"),
+    );
+    expect(stageDirForPlatformIO("proj", "arduino:avr:uno", "uno", "/a")).not.toBe(
+      stageDirForPlatformIO("proj", "arduino:avr:uno", "uno", "/b"),
+    );
     const buildPath = buildPathForProject("proj:1", "esp32:esp32:esp32", "esp32_dev");
     expect(buildPath).toBe("/var/cache/embed-ide/proj_1-esp32_esp32_esp32-esp32_dev");
-    const stageDir = stageDirForPlatformIO("proj:1", "esp32:esp32:esp32", "esp32_dev");
-    expect(stageDir).toBe("/tmp/embed-ide-pio/proj_1-esp32_esp32_esp32-esp32_dev");
+    const stageDir = stageDirForPlatformIO("proj:1", "esp32:esp32:esp32", "esp32_dev", "/");
 
     const compileScript = buildCompileScript(
       {
