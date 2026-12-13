@@ -1,3 +1,4 @@
+import type { EditorTab } from "../editor/document-session.ts";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
 import type { KernelHandle } from "unkernel/web";
@@ -14,13 +15,7 @@ import {
 
 const MonacoCanvas = lazy(() => import("./MonacoCanvas.tsx"));
 
-export interface EditorTab {
-  path: string;
-  name: string;
-  content: string;
-  savedContent: string;
-  externalConflict: boolean;
-}
+export type { EditorTab } from "../editor/document-session.ts";
 
 interface MonacoEditorPaneProps {
   tabs: readonly EditorTab[];

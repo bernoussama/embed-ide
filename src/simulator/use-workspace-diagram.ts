@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { EditableWorkspace } from "../fs/workspace.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DocumentSession } from "../editor/document-session.ts";
 import {
   DEFAULT_DIAGRAM,
   diagramPathFor,
@@ -29,6 +29,64 @@ const DEFAULT: Loaded = {
   saveError: null,
 };
 
+// Reads and writes use the editor queue, including when the same diagram is open as JSON.
+export class DiagramSession {
+  #version = 0;
+  #unsaved = false;
+  readonly #documents: Pick<DocumentSession, "read" | "replace">;
+  constructor(documents: Pick<DocumentSession, "read" | "replace">) {
+    this.#documents = documents;
+  }
+  cancel() {
+    this.#version++;
+  }
+  async load(path: string | null, publish: (state: Loaded) => void) {
+    if (this.#unsaved) return;
+    const version = ++this.#version;
+    if (!path) {
+      publish(DEFAULT);
+      return;
+    }
+    let state: Loaded;
+    try {
+      state = {
+        diagram: parseDiagram(await this.#documents.read(path)),
+        source: path,
+        error: null,
+        saveError: null,
+      };
+    } catch (error) {
+      state = { ...DEFAULT, error: error instanceof Error ? error.message : String(error) };
+    }
+    if (version === this.#version) publish(state);
+  }
+  async save(
+    target: string,
+    diagram: Diagram,
+    publish: (state: Loaded) => void,
+    onSaved: (path: string) => void,
+  ) {
+    const version = ++this.#version;
+    this.#unsaved = true;
+    const state = { diagram, source: target, error: null, saveError: null };
+    publish(state);
+    try {
+      await this.#documents.replace(target, serializeDiagram(diagram));
+    } catch (error) {
+      if (version === this.#version)
+        publish({
+          ...state,
+          source: target + " (unsaved)",
+          saveError: error instanceof Error ? error.message : String(error),
+        });
+      return;
+    }
+    if (version !== this.#version) return;
+    this.#unsaved = false;
+    onSaved(target);
+  }
+}
+
 /**
  * Loads the sketch's diagram.json (next to the sketch, else at the workspace root) and falls
  * back to the default diagram. Re-reads when `reloadKey` changes, e.g. after a build.
@@ -36,7 +94,7 @@ const DEFAULT: Loaded = {
  * (e.g. to refresh the file tree).
  */
 export function useWorkspaceDiagram(
-  workspace: EditableWorkspace,
+  documents: DocumentSession,
   filePaths: readonly string[],
   sketchDir: string,
   enabled: boolean,
@@ -45,54 +103,29 @@ export function useWorkspaceDiagram(
 ): WorkspaceDiagram {
   const [loaded, setLoaded] = useState<Loaded>(DEFAULT);
   const path = findDiagramPath(filePaths, sketchDir);
-  /** Sketch whose last edit failed to save; its in-memory diagram must not be replaced by a reload. */
-  const unsavedIn = useRef<string | null>(null);
-  const sketchKey = `${workspace.id}:${sketchDir}`;
+  const session = useMemo(() => new DiagramSession(documents), [documents, sketchDir]);
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
-
   useEffect(() => {
-    if (!enabled || unsavedIn.current === sketchKey) return;
-    if (!path) {
-      setLoaded(DEFAULT);
-      return;
-    }
+    setLoaded(DEFAULT);
+    return () => session.cancel();
+  }, [session]);
+  useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
-    void workspace
-      .readFileText(path)
-      .then((text): Loaded => ({
-        diagram: parseDiagram(text),
-        source: path,
-        error: null,
-        saveError: null,
-      }))
-      .catch((error: unknown): Loaded => ({
-        ...DEFAULT,
-        error: error instanceof Error ? error.message : String(error),
-      }))
-      .then((next) => {
-        if (!cancelled) setLoaded(next);
-      });
+    void session.load(path, (state) => {
+      if (!cancelled) setLoaded(state);
+    });
     return () => {
       cancelled = true;
     };
-  }, [workspace, path, enabled, reloadKey, sketchKey]);
-
+  }, [session, path, enabled, reloadKey]);
   const update = useCallback(
     (next: Diagram) => {
-      // Edits to the default diagram (or an unreadable one) start a diagram.json next to the sketch.
       const target = path && !loaded.error ? path : diagramPathFor(sketchDir);
-      setLoaded({ diagram: next, source: target, error: null, saveError: null });
-      workspace
-        .writeFileText(target, serializeDiagram(next))
-        .then(() => onSavedRef.current(target))
-        .catch((error: unknown) => {
-          unsavedIn.current = sketchKey;
-          const message = error instanceof Error ? error.message : String(error);
-          setLoaded((s) => ({ ...s, source: `${target} (unsaved)`, saveError: message }));
-        });
+      void session.save(target, next, setLoaded, (p) => onSavedRef.current(p));
     },
-    [workspace, path, sketchDir, sketchKey, loaded.error],
+    [session, path, sketchDir, loaded.error],
   );
 
   return { ...loaded, update };

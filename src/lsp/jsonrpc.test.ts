@@ -32,3 +32,10 @@ describe("LSP framing", () => {
     ).toThrow(/Content-Length/);
   });
 });
+
+it("delivers every complete frame in a large final chunk", () => {
+  const parser = new LspFrameParser();
+  const frame = encodeMessage({ jsonrpc: "2.0", method: "initialized" });
+  parser.push(Buffer.concat(Array(1001).fill(frame)));
+  expect(parser.take()).toHaveLength(1001);
+});

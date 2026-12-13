@@ -4,6 +4,13 @@ import { CLANGD_ARGS, clangdConfigYaml, uriToPath, workspacePathToUri } from "./
 describe("clangd paths", () => {
   it("maps editor paths onto the guest /workspace mount and back", () => {
     expect(workspacePathToUri("/src/main.cpp")).toBe("file:///workspace/src/main.cpp");
+    expect(workspacePathToUri("/workspace-demo/main.cpp")).toBe(
+      "file:///workspace/workspace-demo/main.cpp",
+    );
+    expect(workspacePathToUri("/workspace/src/main.cpp")).toBe(
+      "file:///workspace/workspace/src/main.cpp",
+    );
+    expect(uriToPath("file:///workspace/workspace/src/main.cpp")).toBe("/workspace/src/main.cpp");
     expect(uriToPath("file:///workspace/src/main.cpp")).toBe("/src/main.cpp");
     expect(uriToPath("file:///opt/toolchains/cores/Arduino.h")).toBe(
       "/opt/toolchains/cores/Arduino.h",

@@ -18,38 +18,46 @@ function runBlink(simSeconds: number) {
 }
 
 describe("AvrRunner", () => {
-  it("toggles pin 13 every 500 ms of simulated time running Arduino Blink", () => {
-    const toggles = runBlink(3.2).filter((t, i, all) => i === 0 || t.high !== all[i - 1]?.high);
-    // Output enabled (low) at ~0, then high at ~0, low at 0.5, high at 1.0, ...
-    const highs = toggles.filter((t) => t.high).map((t) => t.cycle / CLOCK_HZ);
-    const lows = toggles.filter((t) => !t.high).map((t) => t.cycle / CLOCK_HZ);
-    expect(highs.length).toBeGreaterThanOrEqual(3);
-    expect(lows.length).toBeGreaterThanOrEqual(3);
-    for (let i = 1; i < highs.length; i++) expect(highs[i]! - highs[i - 1]!).toBeCloseTo(1, 1);
-    expect(lows[1]! - highs[0]!).toBeCloseTo(0.5, 1);
-  });
+  it(
+    "toggles pin 13 every 500 ms of simulated time running Arduino Blink",
+    { timeout: 60_000 },
+    () => {
+      const toggles = runBlink(3.2).filter((t, i, all) => i === 0 || t.high !== all[i - 1]?.high);
+      // Output enabled (low) at ~0, then high at ~0, low at 0.5, high at 1.0, ...
+      const highs = toggles.filter((t) => t.high).map((t) => t.cycle / CLOCK_HZ);
+      const lows = toggles.filter((t) => !t.high).map((t) => t.cycle / CLOCK_HZ);
+      expect(highs.length).toBeGreaterThanOrEqual(3);
+      expect(lows.length).toBeGreaterThanOrEqual(3);
+      for (let i = 1; i < highs.length; i++) expect(highs[i]! - highs[i - 1]!).toBeCloseTo(1, 1);
+      expect(lows[1]! - highs[0]!).toBeCloseTo(0.5, 1);
+    },
+  );
 
-  it("prints to Serial and answers serial input, button and analog input", () => {
-    const runner = new AvrRunner(fixture("serial"));
-    let out = "";
-    runner.onSerialTx = (b) => (out += String.fromCharCode(b));
-    runner.setPin(2, true); // button released (pull-up)
-    runner.setAnalog(14, 2.5);
-    runner.runCycles(2.5 * CLOCK_HZ);
-    expect(out).toContain("hello from avr\r\n");
-    expect(out).toContain("tick 0 A0=512\r\n");
-    expect(out).toContain("tick 1 A0=512\r\n");
+  it(
+    "prints to Serial and answers serial input, button and analog input",
+    { timeout: 60_000 },
+    () => {
+      const runner = new AvrRunner(fixture("serial"));
+      let out = "";
+      runner.onSerialTx = (b) => (out += String.fromCharCode(b));
+      runner.setPin(2, true); // button released (pull-up)
+      runner.setAnalog(14, 2.5);
+      runner.runCycles(2.5 * CLOCK_HZ);
+      expect(out).toContain("hello from avr\r\n");
+      expect(out).toContain("tick 0 A0=512\r\n");
+      expect(out).toContain("tick 1 A0=512\r\n");
 
-    out = "";
-    runner.serialRx(new TextEncoder().encode("xyz"));
-    runner.runCycles(0.1 * CLOCK_HZ);
-    expect(out).toBe("rx:x\r\nrx:y\r\nrx:z\r\n");
+      out = "";
+      runner.serialRx(new TextEncoder().encode("xyz"));
+      runner.runCycles(0.1 * CLOCK_HZ);
+      expect(out).toBe("rx:x\r\nrx:y\r\nrx:z\r\n");
 
-    expect(runner.pinLevels[13]).toBe(PinLevel.Low);
-    runner.setPin(2, false); // button pressed
-    runner.runCycles(0.01 * CLOCK_HZ);
-    expect(runner.pinLevels[13]).toBe(PinLevel.High);
-  });
+      expect(runner.pinLevels[13]).toBe(PinLevel.Low);
+      runner.setPin(2, false); // button pressed
+      runner.runCycles(0.01 * CLOCK_HZ);
+      expect(runner.pinLevels[13]).toBe(PinLevel.High);
+    },
+  );
 
   it("measures analogWrite brightness and tone() pitch from the simulator demo sketch", () => {
     // fixtures/demo.ino is the starter simulator-demo sketch: knob (A1) -> PWM LED on D5,

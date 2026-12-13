@@ -1,3 +1,4 @@
+import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle } from "unkernel/web";
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
 import { resolveImageAssetUrl } from "../kernel/runtime.ts";
@@ -499,9 +500,7 @@ async function guestIncludeDirs(
   const dirs: string[] = [];
   const add = (dir: string) => {
     const guest =
-      dir.startsWith("/opt/") || dir.startsWith("/usr/") || dir.startsWith("/workspace/")
-        ? dir
-        : `/workspace${dir.startsWith("/") ? dir : `/${dir}`}`;
+      dir.startsWith("/opt/") || dir.startsWith("/usr/") ? dir : toGuestPath(workspacePath(dir));
     if (!dirs.includes(guest)) dirs.push(guest);
   };
   for (const dir of project.includeDirs) add(dir);
