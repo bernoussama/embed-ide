@@ -499,6 +499,13 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_ESCAPE_RE, "");
+}
+
 async function runStreamingBash(
   vm: KernelHandle,
   script: string,
@@ -517,10 +524,10 @@ async function runStreamingBash(
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        const text = decoder.decode(value, { stream: true });
+        const text = stripAnsi(decoder.decode(value, { stream: true }));
         if (text && onLog) onLog(text);
       }
-      const tail = decoder.decode();
+      const tail = stripAnsi(decoder.decode());
       if (tail && onLog) onLog(tail);
     } finally {
       reader.releaseLock();
@@ -541,6 +548,7 @@ async function runStreamingBash(
 
 const TOOLCHAIN_ENV = [
   'export PATH="/opt/toolchains/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
+  "export NO_COLOR=1",
   "export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data",
   "export ARDUINO_DIRECTORIES_USER=/tmp/arduino-user",
   "export ARDUINO_DIRECTORIES_DOWNLOADS=/tmp/arduino-dl",
@@ -1268,7 +1276,7 @@ PY
     PROP_ARGS+=(--build-property "recipe.c.combine.pattern=$COMBINE_PATTERN")
   fi
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --build-path ${shellQuote(buildPath)} ${'${LIB_ARGS[@]+"${LIB_ARGS[@]}"}'} ${'${PROP_ARGS[@]+"${PROP_ARGS[@]}"}'} "$STAGE_SKETCH"
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${'${LIB_ARGS[@]+"${LIB_ARGS[@]}"}'} ${'${PROP_ARGS[@]+"${PROP_ARGS[@]}"}'} "$STAGE_SKETCH"
 `;
 }
 
@@ -1296,7 +1304,7 @@ LIB_FLAG=""
 if [ -d /workspace/libraries ]; then
   LIB_FLAG="--libraries /workspace/libraries"
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --build-path ${shellQuote(buildPath)} $LIB_FLAG "$SKETCH"
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} $LIB_FLAG "$SKETCH"
 `;
 }
 
