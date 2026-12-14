@@ -281,7 +281,12 @@ export function BottomDrawer({
           {(onFindLibrary || onRunInSimulator) && (
             <div className="flex shrink-0 justify-end gap-1 border-t border-border px-2 py-1">
               {onRunInSimulator && (
-                <Button variant="ghost" className="h-6" onClick={onRunInSimulator}>
+                <Button
+                  data-pin="run-build"
+                  variant="ghost"
+                  className="h-6"
+                  onClick={onRunInSimulator}
+                >
                   Run in Simulator
                 </Button>
               )}

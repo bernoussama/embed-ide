@@ -22,6 +22,8 @@ interface UnkernelSettingsModalProps {
   busy: boolean;
   onApplyAndReboot: (settings: MachineSettings) => void;
   onOpenShell: () => void;
+  onReplayTour?: () => void;
+  onShowPin?: () => void;
 }
 
 export function UnkernelSettingsModal({
@@ -33,6 +35,8 @@ export function UnkernelSettingsModal({
   busy,
   onApplyAndReboot,
   onOpenShell,
+  onReplayTour,
+  onShowPin,
 }: UnkernelSettingsModalProps) {
   const hwConcurrency = typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
   const deviceMemory =
@@ -327,6 +331,12 @@ export function UnkernelSettingsModal({
         {/* Footer */}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <div className="flex items-center gap-3 text-xs text-fg-muted">
+            {onShowPin && <Button onClick={onShowPin}>Show Pin</Button>}
+            {onReplayTour && (
+              <Button disabled={busy} onClick={onReplayTour}>
+                Replay Pin tour
+              </Button>
+            )}
             <button
               type="button"
               onClick={() =>
