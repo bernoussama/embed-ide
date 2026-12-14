@@ -124,6 +124,7 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(compileScript).toContain("ARDUINO_UPDATER_ENABLE_NOTIFICATION=false");
     expect(compileScript).toContain("ARDUINO_METRICS_ENABLED=false");
     expect(compileScript).toContain("/tmp/arduino-data/library_index.json");
+    expect(compileScript).toContain("export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr");
     expect(compileScript).toContain("arduino-cli compile -j 4 --fqbn 'arduino:avr:uno'");
 
     const uploadScript = buildUploadScript(
