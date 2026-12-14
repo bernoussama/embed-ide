@@ -109,7 +109,10 @@ function Step({
       >
         {status === "done" ? <CheckIcon size={12} /> : n}
       </div>
-      <div className="flex min-h-[22px] min-w-0 items-center gap-2 text-ui">
+      <div
+        data-pin={n === 1 ? "board" : undefined}
+        className="flex min-h-[22px] min-w-0 items-center gap-2 text-ui"
+      >
         <span className="font-semibold text-fg-bright">{title}</span>
         {value !== undefined && (
           <span className="ml-auto flex min-w-0 items-center gap-2 text-right text-xs text-fg-muted">
@@ -472,6 +475,7 @@ export function HardwareInspectorPane({
               <Button
                 icon={<StopIcon size={11} className="text-err" />}
                 disabled={isStoppingBuild}
+                data-pin="verify"
                 onClick={onStopBuild}
                 title="Stop active build"
               >
@@ -481,6 +485,7 @@ export function HardwareInspectorPane({
               <Button
                 icon={<CheckIcon size={13} className="text-ok" />}
                 disabled={!isVmReady || busyAction !== null || Boolean(buildBlockedReason)}
+                data-pin="verify"
                 onClick={onBuild}
                 title={buildBlockedReason ?? "Verify (Ctrl/⌘+Shift+B)"}
               >
@@ -553,7 +558,7 @@ export function HardwareInspectorPane({
       />
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2.5">
-        <div className="pt-1">
+        <div data-pin-steps="" className="pt-1">
           {renderBoardStep()}
           {renderPortStep()}
           {renderUploadStep()}

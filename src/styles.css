@@ -187,3 +187,109 @@ body {
 .react-flow__edge * {
   pointer-events: none !important;
 }
+
+.pin-body,
+.pin-shadow,
+.pin-eyes,
+.pin-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.pin-body {
+  transform-origin: center bottom;
+  animation: pin-bob 3.6s ease-in-out infinite;
+}
+.pin-shadow {
+  animation: pin-shade 3.6s ease-in-out infinite;
+}
+.pin-eyes {
+  animation: pin-blink 4s infinite;
+}
+.pin-mouth {
+  animation: pin-talk 480ms ease-in-out infinite;
+}
+@keyframes pin-talk {
+  0%,
+  54%,
+  100% {
+    transform: scale(1, 0.25);
+  }
+  25% {
+    transform: scale(0.85, 1);
+  }
+  78% {
+    transform: scale(0.7, 0.7);
+  }
+}
+.pin-light {
+  animation: pin-light 1s steps(2) infinite;
+}
+/* Both hands pivot around the local origin at the center of the cuff. */
+.pin-wave {
+  animation: pin-wave 5s ease-in-out infinite;
+}
+.pin-rest {
+  animation: pin-relax 3.6s ease-in-out infinite;
+}
+@keyframes pin-bob {
+  50% {
+    transform: translateY(-7px) rotate(3deg);
+  }
+}
+@keyframes pin-shade {
+  50% {
+    transform: scale(0.72);
+    opacity: 0.6;
+  }
+}
+@keyframes pin-blink {
+  45%,
+  51% {
+    transform: scaleY(1);
+  }
+  48% {
+    transform: scaleY(0.08);
+  }
+}
+@keyframes pin-light {
+  50% {
+    opacity: 0.3;
+  }
+}
+@keyframes pin-wave {
+  0%,
+  32%,
+  100% {
+    transform: rotate(9deg);
+  }
+  6%,
+  19% {
+    transform: rotate(-8deg);
+  }
+  12%,
+  25% {
+    transform: rotate(26deg);
+  }
+}
+@keyframes pin-relax {
+  50% {
+    transform: rotate(7deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pin * {
+    animation: none;
+  }
+}
+
+.pin-target {
+  outline: 2px solid var(--color-lang-ino);
+  outline-offset: 3px;
+  border-radius: var(--radius-ctl);
+}
+.pin-tour[data-direction="down"] .pin-point {
+  transform: rotate(92deg);
+}
+.pin-tour[data-direction="up"] .pin-point {
+  transform: rotate(-76deg);
+}

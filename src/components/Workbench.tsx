@@ -101,6 +101,7 @@ import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { GitHubStarButton } from "./GitHubStarButton";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
+import { PinCompanion, PinGuide, usePinGuide } from "./PinGuide.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
 import {
   CheckIcon,
@@ -440,11 +441,13 @@ export function Workbench() {
   );
   // Result of the last upload (Rust: UF2 offered for saving), tagged with the target it went to. Reset by the next build.
   const [uploadResult, setUploadResult] = useState<{ ok: boolean; target: string } | null>(null);
+  const pin = usePinGuide();
   const uploadTargetRef = useRef("");
   const rebootInFlightRef = useRef(false);
   const [lastBuildSummary, setLastBuildSummary] = useState<{
     ok: boolean;
     durationMs: number;
+    target: string;
   } | null>(null);
   const [serialLogs, setSerialLogs] = useState("");
   const [shellLogs, setShellLogs] = useState("");
@@ -590,6 +593,7 @@ export function Workbench() {
   const simulator = useSimulator(
     (text) => setSerialLogs((prev) => `${prev}${text}`),
     (name) => {
+      if (!isNarrow) pin.complete();
       setSerialLogs(
         (prev) => `${prev}${prev && !prev.endsWith("\n") ? "\n" : ""}--- Simulator: ${name} ---\n`,
       );
@@ -1923,7 +1927,7 @@ export function Workbench() {
           if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
           ok = exitCode === 0;
           const durationMs = performance.now() - start;
-          setLastBuildSummary({ ok, durationMs });
+          setLastBuildSummary({ ok, durationMs, target: uploadTarget });
           trackEvent("build", { toolchain: "rust", board: RP2040_ZERO_BOARD.fqbn, ok });
           if (artifact) {
             const firmware = await vm.exec("cat", [artifact.path], {
@@ -1954,7 +1958,7 @@ export function Workbench() {
         if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
         if (snapshot.blockedReason) {
           appendBuildLog(`\n[embed-ide] Cannot build: ${snapshot.blockedReason}\n`);
-          setLastBuildSummary({ ok: false, durationMs: 0 });
+          setLastBuildSummary({ ok: false, durationMs: 0, target: uploadTarget });
           return { ok: false, snapshot };
         }
 
@@ -2051,6 +2055,7 @@ export function Workbench() {
         const simulationHex = outcome.simulationHex;
         if (simulationHex) setLastBuildArtifact({ identity, hex: simulationHex });
         setLastBuildSummary({
+          target: uploadTarget,
           ok,
           durationMs: outcome.durationMs,
         });
@@ -2073,7 +2078,7 @@ export function Workbench() {
         appendBuildLog(
           `\n[embed-ide] Cannot build: ${error instanceof Error ? error.message : String(error)}\n`,
         );
-        setLastBuildSummary({ ok: false, durationMs: 0 });
+        setLastBuildSummary({ ok: false, durationMs: 0, target: uploadTarget });
         return { ok: false, snapshot };
       } finally {
         if (buildAbortControllerRef.current === controller) {
@@ -2090,6 +2095,7 @@ export function Workbench() {
       cargoManifest,
       saveDocuments,
       resolveFreshBuildSnapshot,
+      uploadTarget,
       runtimeState.cpus,
       workspace,
       identity,
@@ -2101,12 +2107,12 @@ export function Workbench() {
       setShowBottomPanel(true);
       setBottomTab("build");
       appendBuildLog(`\n[embed-ide] Cannot build: ${buildBlockedReason}\n`);
-      setLastBuildSummary({ ok: false, durationMs: 0 });
+      setLastBuildSummary({ ok: false, durationMs: 0, target: uploadTarget });
       return false;
     }
     const result = await executeBuild();
     return result.ok;
-  }, [appendBuildLog, buildBlockedReason, executeBuild]);
+  }, [appendBuildLog, buildBlockedReason, executeBuild, uploadTarget]);
 
   /**
    * Runs the last AVR build in the simulator, building first when there is none.
@@ -2310,6 +2316,11 @@ export function Workbench() {
       : vmStopped
         ? `Build tools stopped: ${runtimeState.stageLabel}`
         : null;
+  const canTour =
+    !isNarrow &&
+    !cargoManifest &&
+    boardResolution.fqbn.includes(":avr:") &&
+    (isBoardResolving || !buildBlockedReason);
   const isExamplesWorkspace = !workspace.isLocal && !workspace.id.startsWith("imported:");
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const isBusy = busyAction !== null || projectDialog !== null;
@@ -2413,7 +2424,10 @@ export function Workbench() {
   const capsBanner = caps &&
     (!caps.support.ok ||
       (!isNarrow && !cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
-      <div className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
+      <div
+        data-pin="compatibility"
+        className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg"
+      >
         {!caps.support.ok ? (
           <span>
             Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
@@ -2819,7 +2833,11 @@ export function Workbench() {
             {/* VM telemetry + layout toggles */}
             <div className="flex items-center justify-end gap-1">
               <GitHubStarButton />
-              <IconButton label="Build tools settings" onClick={() => setSettingsOpen(true)}>
+              <IconButton
+                data-pin="settings"
+                label="Build tools settings"
+                onClick={() => setSettingsOpen(true)}
+              >
                 <SettingsIcon size={15} />
               </IconButton>
               <IconButton
@@ -2837,6 +2855,7 @@ export function Workbench() {
                 <PanelBottomIcon size={15} />
               </IconButton>
               <IconButton
+                data-pin="inspector"
                 label="Toggle Hardware Inspector (Ctrl/⌘+Alt+B)"
                 active={showRightInspector}
                 onClick={() => setShowRightInspector((v) => !v)}
@@ -3155,6 +3174,33 @@ export function Workbench() {
         </>
       )}
 
+      {!isNarrow && pin.phase === "idle" && <PinCompanion onClose={pin.close} />}
+      {canTour &&
+        !projectDialog &&
+        busyAction !== "flash" &&
+        pin.phase !== "idle" &&
+        pin.phase !== "hidden" && (
+          <PinGuide
+            guide={pin}
+            tools={
+              caps?.support.ok === false
+                ? "unsupported"
+                : vmProblem
+                  ? "failed"
+                  : isVmReady && !buildBlockedReason
+                    ? "ready"
+                    : "starting"
+            }
+            inspector={showRightInspector ? rightTab : "closed"}
+            building={busyAction === "build"}
+            failed={lastBuildSummary?.target === uploadTarget && !lastBuildSummary.ok}
+            hasBuild={Boolean(simulatableBuild)}
+            buildOutputVisible={showBottomPanel && bottomTab === "build"}
+            simulatorLoaded={simulator.loaded}
+            simulatorError={Boolean(simulator.error)}
+          />
+        )}
+
       {/* Quick Open Overlay (Ctrl/⌘+P) */}
       {quickOpen && (
         <div
@@ -3336,6 +3382,24 @@ export function Workbench() {
         runtimeState={runtimeState}
         caps={caps}
         busy={isBusy || rebootingVm}
+        onShowPin={
+          !isNarrow && !canTour && pin.phase !== "idle"
+            ? () => {
+                setSettingsOpen(false);
+                pin.skip();
+              }
+            : undefined
+        }
+        onReplayTour={
+          canTour
+            ? () => {
+                setSettingsOpen(false);
+                setShowRightInspector(true);
+                setRightTab("hardware");
+                pin.replay();
+              }
+            : undefined
+        }
         onOpenShell={() => {
           setSettingsOpen(false);
           setShowBottomPanel(true);
