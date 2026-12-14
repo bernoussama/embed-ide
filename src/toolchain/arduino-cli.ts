@@ -798,9 +798,10 @@ function buildCoreSeedSnippet(fqbn: string, buildPath: string): string {
   return `mkdir -p ${shellQuote(buildPath)}
 if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ]; then
   printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
-  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ${core}
+  mkdir -p ${core}
+  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core/.`)} ${core}
   find ${core} -exec touch {} +
-  FIRST_DEP=$(find ${core} -name '*.d' | head -n 1)
+  FIRST_DEP=$(find ${core} -name '*.d' -size +0 | head -n 1)
   OLD_ROOT=$( [ -z "$FIRST_DEP" ] || head -n 1 "$FIRST_DEP" | cut -d: -f1 | sed 's#/core/.*##')
   if [ -n "$OLD_ROOT" ] && [ "$OLD_ROOT" != ${shellQuote(buildPath)} ]; then
     find ${core} -name '*.d' -exec sed -i "s#$OLD_ROOT/#"${shellQuote(`${buildPath}/`)}"#g" {} +

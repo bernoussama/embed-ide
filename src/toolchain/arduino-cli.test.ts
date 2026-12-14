@@ -127,6 +127,12 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(compileScript).toContain("export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr");
     expect(compileScript).toContain("arduino-cli compile -j 4 --fqbn 'arduino:avr:uno'");
 
+    const esp32Script = buildCompileScript(
+      { projectKey: "starter", sketchPath: "/blink-esp32", fqbn: "esp32:esp32:esp32", cpus: 4 },
+      buildPathForProject("starter", "esp32:esp32:esp32"),
+    );
+    expect(esp32Script).not.toContain("arduino-data-avr");
+
     const uploadScript = buildUploadScript(
       {
         projectKey: "starter",
