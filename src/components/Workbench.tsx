@@ -3383,7 +3383,7 @@ export function Workbench() {
         caps={caps}
         busy={isBusy || rebootingVm}
         onShowPin={
-          !isNarrow && !canTour && pin.phase === "hidden"
+          !isNarrow && !canTour && pin.phase !== "idle"
             ? () => {
                 setSettingsOpen(false);
                 pin.skip();

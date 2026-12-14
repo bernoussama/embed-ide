@@ -141,7 +141,7 @@ export function tourStep({
       };
     if (building)
       return {
-        target: "run",
+        target: simulatorLoaded ? "reload" : "run",
         clip: "compiling",
         text: "Compiling the sketch before the simulator starts.",
       };
@@ -330,6 +330,7 @@ function usePinVoice(
       removeListeners();
       audio.onplaying = audio.onended = audio.onerror = audio.onpause = audio.onwaiting = null;
       audio.pause();
+      callbacksRef.current?.onDone?.(clip);
     };
   }, [clip, muted]);
 
