@@ -5,27 +5,38 @@ import { Pin } from "./Pin.tsx";
 
 const storageKey = "embed-ide:pin-dismissed";
 type Phase = "board" | "verify" | "finished" | "idle" | "hidden";
+/** What the user last chose: null = never answered, "idle" = declined or skipped, "done" = finished the tour, "true" = closed Pin. */
+type Stored = "idle" | "done" | "true" | null;
 
-function initialPhase(): Phase {
+function readStored(): Stored {
   try {
     const stored = localStorage.getItem(storageKey);
-    if (stored === "true") return "hidden";
-    if (stored === "idle") return "idle";
+    if (stored === "idle" || stored === "done" || stored === "true") return stored;
   } catch {
-    // The tour still works in this session without local storage.
+    // Pin still works in this session without local storage.
   }
-  return "board";
+  return null;
 }
 
+/** Pin offers the tour on the start screen until the user finishes it or closes Pin. */
+export function shouldOfferTour(stored: Stored): boolean {
+  return stored === null || stored === "idle";
+}
+
+/** The tour only starts when the user accepts Pin's offer or replays it. */
 export function usePinGuide() {
-  const [phase, setPhase] = useState(initialPhase);
+  const [stored, setStored] = useState(readStored);
+  const [phase, setPhase] = useState<Phase>(() => (stored === "true" ? "hidden" : "idle"));
+  // Answered this page visit: the offer returns on the next visit, not on the next trip to the start screen.
+  const [answered, setAnswered] = useState(false);
 
   function move(next: Phase) {
     setPhase(next);
+    if (next === "board" || next === "verify") return;
+    const value = next === "hidden" ? "true" : next === "finished" ? "done" : "idle";
+    setStored(value);
     try {
-      if (next === "board") localStorage.removeItem(storageKey);
-      else if (next !== "verify")
-        localStorage.setItem(storageKey, next === "hidden" ? "true" : "idle");
+      localStorage.setItem(storageKey, value);
     } catch {
       // Browser storage can be disabled.
     }
@@ -39,13 +50,24 @@ export function usePinGuide() {
 
   return {
     phase,
+    offering: !answered && phase === "idle" && shouldOfferTour(stored),
     confirm: () => move("verify"),
-    skip: () => move("idle"),
-    close: () => move("hidden"),
+    skip: () => {
+      setAnswered(true);
+      move("idle");
+    },
+    close: () => {
+      setAnswered(true);
+      move("hidden");
+    },
+    show: () => move("idle"),
     complete: () => {
       if (phase === "board" || phase === "verify") move("finished");
     },
-    replay: () => move("board"),
+    replay: () => {
+      setAnswered(true);
+      move("board");
+    },
   };
 }
 
@@ -453,6 +475,60 @@ export function PinCompanion({ onClose }: { onClose: () => void }) {
       >
         <CloseIcon size={14} />
       </IconButton>
+    </aside>
+  );
+}
+
+/**
+ * Pin's greeting on the start screen: plays the welcome clip and asks whether to
+ * take the tour. "Show me around" starts it; "No thanks" keeps Pin as a companion.
+ */
+export function PinOffer({
+  onAccept,
+  onDecline,
+  onClose,
+}: {
+  onAccept: () => void;
+  onDecline: () => void;
+  onClose: () => void;
+}) {
+  const voice = usePinVoice("starting");
+  const action = "px-2 text-xs text-chrome! hover:bg-black/10!";
+  return (
+    <aside aria-label="Pin" className="pin-tour fixed bottom-9 left-4 z-30 flex items-center gap-3">
+      <div className="relative w-72 rounded-card bg-fg-bright px-3 py-2 text-ui leading-snug text-chrome shadow-popover">
+        <span
+          aria-hidden="true"
+          className="absolute top-1/2 -right-1 size-2 rotate-45 bg-fg-bright"
+        />
+        <p role="status">
+          Welcome to embed-ide! I’m Pin. Your Linux VM is booting right here in the browser. Want a
+          quick tour?
+        </p>
+        <div className="mt-2 flex items-center gap-1">
+          <Button onClick={onAccept}>Show me around</Button>
+          <Button variant="ghost" className={action} onClick={onDecline}>
+            No thanks
+          </Button>
+        </div>
+        <div className="mt-1 flex items-center justify-between gap-1">
+          <Button
+            aria-label={voice.muted ? "Unmute Pin" : "Mute Pin"}
+            onClick={voice.toggle}
+            icon={voice.muted ? <VolumeOffIcon /> : <VolumeIcon />}
+            variant="ghost"
+            className="bg-black/10! px-2 text-xs text-chrome! hover:bg-black/20!"
+          >
+            {voice.muted ? "Unmute" : "Mute"}
+          </Button>
+          <Button variant="ghost" className={action} onClick={onClose}>
+            Close Pin
+          </Button>
+        </div>
+      </div>
+      <div className="w-26">
+        <Pin pointing={false} speaking={voice.speaking} />
+      </div>
     </aside>
   );
 }

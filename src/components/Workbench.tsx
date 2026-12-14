@@ -18,6 +18,7 @@ import type { ImportedFsMutation } from "../fs/imported-folder-fs.ts";
 import { createNewProjectFiles } from "../fs/new-project.ts";
 import {
   createBlankSketchFiles,
+  START_OPTIONS,
   shouldShowStartScreen,
   type StartOption,
 } from "../fs/start-options.ts";
@@ -106,7 +107,8 @@ import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { GitHubStarButton } from "./GitHubStarButton";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
-import { PinCompanion, PinGuide, usePinGuide } from "./PinGuide.tsx";
+import { Pin } from "./Pin.tsx";
+import { PinCompanion, PinGuide, PinOffer, usePinGuide } from "./PinGuide.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
 import {
   CheckIcon,
@@ -2381,6 +2383,17 @@ export function Workbench() {
     !cargoManifest &&
     boardResolution.fqbn.includes(":avr:") &&
     (isBoardResolving || !buildBlockedReason);
+  const startTour = () => {
+    setShowRightInspector(true);
+    setRightTab("hardware");
+    pin.replay();
+  };
+  /** Pin's "Show me around": opens the Blink example, then the tour takes over in the workbench. */
+  const acceptPinTour = async () => {
+    const blink = START_OPTIONS.find((option) => option.id === "blink-avr")!;
+    await handleStartOption(blink);
+    startTour();
+  };
   const isExamplesWorkspace = !workspace.isLocal && !workspace.id.startsWith("imported:");
   const recentProjects: RecentProject[] = [];
   if (!isExamplesWorkspace || visitedWorkbench)
@@ -2966,6 +2979,21 @@ export function Workbench() {
             <div className="flex items-center justify-end gap-1">
               <GitHubStarButton />
               <IconButton
+                label={
+                  canTour
+                    ? "Replay Pin’s tour"
+                    : pin.phase === "hidden"
+                      ? "Show Pin"
+                      : "Pin’s tour needs an Arduino AVR board"
+                }
+                disabled={!canTour && pin.phase !== "hidden"}
+                onClick={canTour ? startTour : pin.show}
+              >
+                <span className="w-4">
+                  <Pin pointing={false} />
+                </span>
+              </IconButton>
+              <IconButton
                 data-pin="settings"
                 label="Build tools settings"
                 onClick={() => setSettingsOpen(true)}
@@ -3306,23 +3334,22 @@ export function Workbench() {
         </>
       )}
 
-      {!isNarrow && pin.phase === "idle" && <PinCompanion onClose={pin.close} />}
+      {!isNarrow && showStart && pin.offering && (
+        <PinOffer onAccept={() => void acceptPinTour()} onDecline={pin.skip} onClose={pin.close} />
+      )}
+      {!isNarrow && pin.phase === "idle" && !(showStart && pin.offering) && (
+        <PinCompanion onClose={pin.close} />
+      )}
       {canTour &&
+        !showStart &&
         !projectDialog &&
         busyAction !== "flash" &&
         pin.phase !== "idle" &&
         pin.phase !== "hidden" && (
           <PinGuide
             guide={pin}
-            tools={
-              caps?.support.ok === false
-                ? "unsupported"
-                : vmProblem
-                  ? "failed"
-                  : isVmReady && !buildBlockedReason
-                    ? "ready"
-                    : "starting"
-            }
+            // Pin already greeted with the boot line on the start screen, so the tour skips it.
+            tools={caps?.support.ok === false ? "unsupported" : vmProblem ? "failed" : "ready"}
             inspector={showRightInspector ? rightTab : "closed"}
             building={busyAction === "build"}
             failed={lastBuildSummary?.target === uploadTarget && !lastBuildSummary.ok}
@@ -3529,7 +3556,7 @@ export function Workbench() {
           !isNarrow && !canTour && pin.phase === "hidden"
             ? () => {
                 setSettingsOpen(false);
-                pin.skip();
+                pin.show();
               }
             : undefined
         }
@@ -3537,9 +3564,7 @@ export function Workbench() {
           canTour
             ? () => {
                 setSettingsOpen(false);
-                setShowRightInspector(true);
-                setRightTab("hardware");
-                pin.replay();
+                startTour();
               }
             : undefined
         }
