@@ -4,28 +4,41 @@ import { CloseIcon, VolumeIcon, VolumeOffIcon } from "./icons.tsx";
 import { Pin } from "./Pin.tsx";
 
 const storageKey = "embed-ide:pin-dismissed";
+const touredKey = "embed-ide:pin-toured";
 type Phase = "board" | "verify" | "finished" | "idle" | "hidden";
-/** What the user last chose: null = never answered, "idle" = declined or skipped, "done" = finished the tour, "true" = closed Pin. */
-type Stored = "idle" | "done" | "true" | null;
+/** Pin's visibility: null = never answered, "idle" = shown as the companion, "true" = closed. */
+type Stored = "idle" | "true" | null;
 
-function readStored(): Stored {
+function readStorage(key: string): string | null {
   try {
-    const stored = localStorage.getItem(storageKey);
-    if (stored === "idle" || stored === "done" || stored === "true") return stored;
+    return localStorage.getItem(key);
   } catch {
     // Pin still works in this session without local storage.
+    return null;
   }
-  return null;
+}
+
+function writeStorage(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Browser storage can be disabled.
+  }
 }
 
 /** Pin offers the tour on the start screen until the user finishes it or closes Pin. */
-export function shouldOfferTour(stored: Stored): boolean {
-  return stored === null || stored === "idle";
+export function shouldOfferTour(stored: Stored, toured: boolean): boolean {
+  return !toured && stored !== "true";
 }
 
 /** The tour only starts when the user accepts Pin's offer or replays it. */
 export function usePinGuide() {
-  const [stored, setStored] = useState(readStored);
+  const [stored, setStored] = useState<Stored>(() => {
+    const value = readStorage(storageKey);
+    return value === "idle" || value === "true" ? value : null;
+  });
+  // Kept apart from visibility so closing and re-showing Pin don't forget a finished tour.
+  const [toured, setToured] = useState(() => readStorage(touredKey) === "true");
   const [phase, setPhase] = useState<Phase>(() => (stored === "true" ? "hidden" : "idle"));
   // Answered this page visit: the offer returns on the next visit, not on the next trip to the start screen.
   const [answered, setAnswered] = useState(false);
@@ -33,13 +46,9 @@ export function usePinGuide() {
   function move(next: Phase) {
     setPhase(next);
     if (next === "board" || next === "verify") return;
-    const value = next === "hidden" ? "true" : next === "finished" ? "done" : "idle";
+    const value = next === "hidden" ? "true" : "idle";
     setStored(value);
-    try {
-      localStorage.setItem(storageKey, value);
-    } catch {
-      // Browser storage can be disabled.
-    }
+    writeStorage(storageKey, value);
   }
 
   useEffect(() => {
@@ -50,7 +59,9 @@ export function usePinGuide() {
 
   return {
     phase,
-    offering: !answered && phase === "idle" && shouldOfferTour(stored),
+    offering: !answered && phase === "idle" && shouldOfferTour(stored, toured),
+    /** Hides the offer for this visit without changing Pin. */
+    answer: () => setAnswered(true),
     confirm: () => move("verify"),
     skip: () => {
       setAnswered(true);
@@ -62,7 +73,10 @@ export function usePinGuide() {
     },
     show: () => move("idle"),
     complete: () => {
-      if (phase === "board" || phase === "verify") move("finished");
+      if (phase !== "board" && phase !== "verify") return;
+      setToured(true);
+      writeStorage(touredKey, "true");
+      move("finished");
     },
     replay: () => {
       setAnswered(true);

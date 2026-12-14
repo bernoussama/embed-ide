@@ -64,9 +64,9 @@ describe("Pin’s simulator tour", () => {
 
 describe("Pin’s start-screen offer", () => {
   it("asks until the tour is finished or Pin is closed", () => {
-    expect(shouldOfferTour(null)).toBe(true);
-    expect(shouldOfferTour("idle")).toBe(true);
-    expect(shouldOfferTour("done")).toBe(false);
-    expect(shouldOfferTour("true")).toBe(false);
+    expect(shouldOfferTour(null, false)).toBe(true);
+    expect(shouldOfferTour("idle", false)).toBe(true);
+    expect(shouldOfferTour("idle", true)).toBe(false);
+    expect(shouldOfferTour("true", false)).toBe(false);
   });
 });

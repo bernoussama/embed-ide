@@ -360,6 +360,9 @@ async function readInstalledLibdepNames(
   return out;
 }
 
+/** The example Pin's tour runs on: it says "Looks like you want to blink an LED". */
+const PIN_TOUR_OPTION_ID = "blink-avr";
+
 export function Workbench() {
   const runtimeRef = useRef<EmbeddedKernelRuntime | null>(null);
   const toolchainRef = useRef(new ArduinoCliAdapter());
@@ -406,6 +409,8 @@ export function Workbench() {
   const [showStart, setShowStart] = useState(() =>
     shouldShowStartScreen(initialHintRef.current ?? null),
   );
+  // Example path whose tour starts once its board resolves (set by Pin's offer).
+  const [pendingTour, setPendingTour] = useState<string | null>(null);
   // Lets the start screen offer "back to the examples" only after someone has used them.
   const [visitedWorkbench, setVisitedWorkbench] = useState(!showStart);
   useEffect(() => {
@@ -1585,15 +1590,16 @@ export function Workbench() {
     void handleImportFolderFiles(picked);
   };
 
-  const handleStartOption = async (option: StartOption) => {
+  /** Opens a start-screen option; true once the workbench is showing an example. */
+  const handleStartOption = async (option: StartOption): Promise<boolean> => {
     if (option.kind === "template") {
       openGeneratedProject(option.name, option.files());
-      return;
+      return false;
     }
     setStatusNotice(null);
     if (isExamplesWorkspace) {
       await openFile(option.path);
-      if (!documents.tabs.some((tab) => tab.path === option.path)) return;
+      if (!documents.tabs.some((tab) => tab.path === option.path)) return false;
     } else {
       // The examples workspace reopens its saved tabs once it loads.
       saveOpenTabsSnapshot({
@@ -1604,6 +1610,7 @@ export function Workbench() {
       await handleSwitchToStarter();
     }
     setShowStart(false);
+    return true;
   };
 
   const handleSwitchToStarter = async () => {
@@ -2388,12 +2395,24 @@ export function Workbench() {
     setRightTab("hardware");
     pin.replay();
   };
-  /** Pin's "Show me around": opens the Blink example, then the tour takes over in the workbench. */
+  /** Pin's "Show me around": opens the Blink example; the tour starts once its board resolves. */
   const acceptPinTour = async () => {
-    const blink = START_OPTIONS.find((option) => option.id === "blink-avr")!;
-    await handleStartOption(blink);
-    startTour();
+    pin.answer();
+    const blink = START_OPTIONS.find((option) => option.id === PIN_TOUR_OPTION_ID);
+    if (blink?.kind === "example" && (await handleStartOption(blink))) setPendingTour(blink.path);
   };
+  useEffect(() => {
+    if (!pendingTour) return;
+    if (showStart) {
+      setPendingTour(null);
+      return;
+    }
+    if (activePath !== pendingTour || isBoardResolving) return;
+    setPendingTour(null);
+    if (canTour) startTour();
+    // startTour only sets state; the tour starts once, when the example's board is known.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingTour, showStart, activePath, isBoardResolving, canTour]);
   const isExamplesWorkspace = !workspace.isLocal && !workspace.id.startsWith("imported:");
   const recentProjects: RecentProject[] = [];
   if (!isExamplesWorkspace || visitedWorkbench)
@@ -3337,9 +3356,12 @@ export function Workbench() {
       {!isNarrow && showStart && pin.offering && (
         <PinOffer onAccept={() => void acceptPinTour()} onDecline={pin.skip} onClose={pin.close} />
       )}
-      {!isNarrow && pin.phase === "idle" && !(showStart && pin.offering) && (
-        <PinCompanion onClose={pin.close} />
-      )}
+      {/* The companion also stands in when a tour step can't show here, so Pin never vanishes. */}
+      {!isNarrow &&
+        !(showStart && pin.offering) &&
+        (pin.phase === "idle" || (pin.phase !== "hidden" && (showStart || !canTour))) && (
+          <PinCompanion onClose={pin.close} />
+        )}
       {canTour &&
         !showStart &&
         !projectDialog &&
