@@ -404,6 +404,11 @@ export function Workbench() {
   const [showStart, setShowStart] = useState(() =>
     shouldShowStartScreen(initialHintRef.current ?? null),
   );
+  // Lets the start screen offer "back to the examples" only after someone has used them.
+  const [visitedWorkbench, setVisitedWorkbench] = useState(!showStart);
+  useEffect(() => {
+    if (!showStart) setVisitedWorkbench(true);
+  }, [showStart]);
   const [recentRecord, setRecentRecord] = useState<SavedWorkspaceRecord | null>(null);
   const [tree, setTree] = useState<WorkspaceEntry[]>([]);
   const documents = useMemo(
@@ -1257,6 +1262,7 @@ export function Workbench() {
           }
         } else if (hint?.kind === "imported") {
           saveWorkspaceSessionHint({ kind: "starter" });
+          setShowStart(true);
         }
 
         if (!bootWorkspace && detected.support.ok) {
@@ -1582,8 +1588,10 @@ export function Workbench() {
       openGeneratedProject(option.name, option.files());
       return;
     }
+    setStatusNotice(null);
     if (isExamplesWorkspace) {
       await openFile(option.path);
+      if (!documents.tabs.some((tab) => tab.path === option.path)) return;
     } else {
       // The examples workspace reopens its saved tabs once it loads.
       saveOpenTabsSnapshot({
@@ -1593,7 +1601,6 @@ export function Workbench() {
       });
       await handleSwitchToStarter();
     }
-    setStatusNotice(null);
     setShowStart(false);
   };
 
@@ -2376,11 +2383,15 @@ export function Workbench() {
     (isBoardResolving || !buildBlockedReason);
   const isExamplesWorkspace = !workspace.isLocal && !workspace.id.startsWith("imported:");
   const recentProjects: RecentProject[] = [];
-  if (!isExamplesWorkspace)
+  if (!isExamplesWorkspace || visitedWorkbench)
     recentProjects.push({
       key: "current",
       name: workspace.label,
-      detail: workspace.isLocal ? "Open now · folder on disk" : "Open now · saved in this browser",
+      detail: workspace.isLocal
+        ? "Open now · folder on disk"
+        : isExamplesWorkspace
+          ? "Open now · built-in examples"
+          : "Open now · saved in this browser",
       onOpen: () => setShowStart(false),
     });
   if (recentRecord && !(workspace.isLocal && workspace.label === recentRecord.name))
@@ -2436,6 +2447,7 @@ export function Workbench() {
   // Global VS Code keyboard shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (showStart) return;
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === "Escape" && quickOpen) {
         e.preventDefault();
@@ -2464,13 +2476,19 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [buildBlockedReason, handleBuild, isBusy, isVmReady, quickOpen]);
+  }, [buildBlockedReason, handleBuild, isBusy, isVmReady, quickOpen, showStart]);
 
   // Ctrl/⌘+U uploads, as in Arduino IDE. Capture phase so it wins over Monaco's
   // Cursor Undo binding and the browser's view-source shortcut.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "u")
+      if (
+        showStart ||
+        !(e.metaKey || e.ctrlKey) ||
+        e.shiftKey ||
+        e.altKey ||
+        e.key.toLowerCase() !== "u"
+      )
         return;
       e.preventDefault();
       e.stopPropagation();
@@ -2480,7 +2498,15 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [buildBlockedReason, handleBuildAndFlash, isBusy, isVmReady, quickOpen, settingsOpen]);
+  }, [
+    buildBlockedReason,
+    handleBuildAndFlash,
+    isBusy,
+    isVmReady,
+    quickOpen,
+    settingsOpen,
+    showStart,
+  ]);
 
   const activeFileName = activePath ? (activePath.split("/").pop() ?? activePath) : "No file";
 
@@ -2706,8 +2732,14 @@ export function Workbench() {
           onOpenFolder={() => void handleOpenLocalFolder()}
           onOpenZip={() => zipInputRef.current?.click()}
           recent={recentProjects}
+          notice={statusNotice}
           status={
-            vmProblem ? (
+            caps && !caps.support.ok ? (
+              <span>
+                This browser can&apos;t run the build tools ({caps.support.problems.join(", ")}).
+                Use Chrome/Edge 137+, Firefox 153+, or Safari 27+.
+              </span>
+            ) : vmProblem ? (
               <span className="flex items-center gap-1.5 text-err">
                 <StatusDot tone="err" />
                 {vmProblem}

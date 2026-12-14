@@ -1,4 +1,3 @@
-import { formatSketchYaml } from "../toolchain/arduino-cli.ts";
 import { RP2040_ZERO_BOARD } from "../toolchain/rp2040-rust.ts";
 import { createNewProjectFiles } from "./new-project.ts";
 import type { WorkspaceSessionHint } from "./workspace-persistence.ts";
@@ -97,10 +96,9 @@ export const START_OPTIONS: readonly StartOption[] = [
 
 /** Files for "Blank sketch": an empty Arduino Uno sketch. */
 export function createBlankSketchFiles(): Map<string, string> {
-  return new Map([
-    ["sketch/sketch.ino", "void setup() {\n}\n\nvoid loop() {\n}\n"],
-    ["sketch/sketch.yaml", formatSketchYaml("arduino:avr:uno")],
-  ]);
+  const files = createNewProjectFiles({ name: "sketch", fqbn: "arduino:avr:uno", kind: "arduino" });
+  files.set("sketch/sketch.ino", "void setup() {\n}\n\nvoid loop() {\n}\n");
+  return files;
 }
 
 function wordMatches(word: string, keyword: string): boolean {

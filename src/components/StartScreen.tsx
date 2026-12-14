@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { matchStartOptions, START_OPTIONS, type StartOption } from "../fs/start-options.ts";
-import { Button, TextInput } from "../ui/primitives.tsx";
+import { Button, Callout, TextInput } from "../ui/primitives.tsx";
 import { ChipIcon, FolderOpenIcon, PlusIcon, UploadIcon } from "./icons.tsx";
 import { isNarrowScreen } from "./MobileWorkbench.tsx";
 
@@ -21,6 +21,7 @@ export function StartScreen({
   onOpenFolder,
   onOpenZip,
   recent,
+  notice,
   status,
 }: {
   onPick: (option: StartOption) => void;
@@ -28,6 +29,8 @@ export function StartScreen({
   onOpenFolder: () => void;
   onOpenZip: () => void;
   recent: readonly RecentProject[];
+  /** Result of the last action, e.g. why an import failed or that it is saving. */
+  notice?: string | null;
   /** Build tools state, shown at the bottom. */
   status?: ReactNode;
 }) {
@@ -63,6 +66,11 @@ export function StartScreen({
             className="h-10 text-sm"
             autoComplete="off"
           />
+          {notice && (
+            <div role="status">
+              <Callout>{notice}</Callout>
+            </div>
+          )}
           <div>
             <Button icon={<PlusIcon size={13} />} onClick={onBlank}>
               Blank sketch
