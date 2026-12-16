@@ -26,6 +26,7 @@ import {
   saveRecentDirectory,
   type SavedWorkspaceRecord,
 } from "../fs/recent-handles.ts";
+import { EXAMPLE_LIBRARIES, missingExampleLibraries } from "../fs/example-libraries.ts";
 import { PreviewStarterWorkspace } from "../fs/starter-files.ts";
 import { normalizeBoardId, trackEvent } from "../telemetry/umami.ts";
 import {
@@ -234,6 +235,13 @@ function hasBinarySearchExtension(filePath: string): boolean {
 
 function isWorkspaceBackend(ws: EditableWorkspace): ws is WorkspaceBackend {
   return "fs" in ws;
+}
+
+async function installedLibraryDirs(workspace: EditableWorkspace): Promise<string[]> {
+  const libraryRoot = (await workspace.listTree()).find((entry) => entry.path === "/libraries");
+  return (
+    libraryRoot?.children?.filter((entry) => entry.type === "dir").map((entry) => entry.name) ?? []
+  );
 }
 
 class RestoringWorkspacePlaceholder implements EditableWorkspace {
@@ -1962,6 +1970,37 @@ export function Workbench() {
           return { ok: false, snapshot };
         }
 
+        if (workspace.id === "starter:blink") {
+          const exampleFolder = snapshot.sketchPath.replace(/^\/+|\/+$/g, "");
+          const required = EXAMPLE_LIBRARIES[exampleFolder] ?? [];
+          if (required.length > 0) {
+            const attempted = new Set<string>();
+            let missing = missingExampleLibraries(required, await installedLibraryDirs(workspace));
+            for (let spec = missing.find((item) => !attempted.has(item.name)); spec;) {
+              attempted.add(spec.name);
+              appendBuildLog(`Installing ${spec.name} ${spec.version} for this example…\n`);
+              const result = await installArduinoLibrary(vm, {
+                name: spec.name,
+                version: spec.version,
+                signal,
+                isCurrent: () =>
+                  runtimeRef.current?.vm === vm && workspaceRef.current === workspace,
+                onLog: appendBuildLog,
+              });
+              if (result.unresolvedDeps.length > 0) {
+                throw new Error(
+                  `Could not install ${spec.name}@${spec.version}: ${result.unresolvedDeps.join(", ")}`,
+                );
+              }
+              if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
+              trackEvent("lib", { kind: "arduino" });
+              missing = missingExampleLibraries(required, await installedLibraryDirs(workspace));
+              spec = missing.find((item) => !attempted.has(item.name));
+            }
+            if (attempted.size > 0) await refreshTreeAndOpenTabs(workspace);
+          }
+        }
+
         const buildBaseRemap = (
           snap: BuildSnapshot,
           opts: PlatformIOCompileOptions,
@@ -2099,6 +2138,7 @@ export function Workbench() {
       runtimeState.cpus,
       workspace,
       identity,
+      refreshTreeAndOpenTabs,
     ],
   );
 
