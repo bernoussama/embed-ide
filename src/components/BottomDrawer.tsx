@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { WaitStatusData } from "../kernel/boot-progress.ts";
 import type { CompilerProblem } from "../toolchain/arduino-cli.ts";
 import {
   CloseIcon,
@@ -19,6 +20,7 @@ import {
   TextInput,
   cx,
 } from "../ui/primitives.tsx";
+import { WaitStatus } from "./WaitStatus.tsx";
 
 export type BottomTab = "build" | "serial" | "shell" | "problems";
 
@@ -30,6 +32,8 @@ interface BottomDrawerProps {
   buildLogs: string;
   /** Shown when there are no build logs yet (e.g. the current VM boot step). */
   buildPlaceholder: string;
+  /** Live boot/build step with real numbers where measurable; shown while waiting. */
+  buildWaitStatus?: WaitStatusData | null;
   onClearBuildLogs: () => void;
   isBuilding?: boolean;
   isStoppingBuild?: boolean;
@@ -64,6 +68,7 @@ export function BottomDrawer({
   onClosePanel,
   buildLogs,
   buildPlaceholder,
+  buildWaitStatus = null,
   onClearBuildLogs,
   isBuilding = false,
   isStoppingBuild = false,
@@ -274,10 +279,22 @@ export function BottomDrawer({
 
       {activeTab === "build" && (
         <div className="flex min-h-0 flex-1 flex-col">
-          <pre className={logClass}>
-            {buildLogs || buildPlaceholder}
-            <div ref={buildEndRef} />
-          </pre>
+          {isBuilding && buildWaitStatus && buildLogs && (
+            <div className="shrink-0 border-b border-border px-3.5 py-1.5">
+              <WaitStatus status={buildWaitStatus} />
+            </div>
+          )}
+          {!buildLogs && buildWaitStatus ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-3.5 py-2">
+              <WaitStatus status={buildWaitStatus} />
+              <p className="text-xs text-fg-muted">{buildPlaceholder}</p>
+            </div>
+          ) : (
+            <pre className={logClass}>
+              {buildLogs || buildPlaceholder}
+              <div ref={buildEndRef} />
+            </pre>
+          )}
           {(onFindLibrary || onRunInSimulator) && (
             <div className="flex shrink-0 justify-end gap-1 border-t border-border px-2 py-1">
               {onRunInSimulator && (
