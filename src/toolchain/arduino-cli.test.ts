@@ -17,6 +17,7 @@ import {
   resolveBoardFqbn,
   resolveWorkspaceGuestPath,
   stageDirForPlatformIO,
+  stripAnsi,
 } from "./arduino-cli.ts";
 
 describe("ArduinoCliAdapter board resolution", () => {
@@ -123,15 +124,26 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(compileScript).toContain("ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data");
     expect(compileScript).toContain("ARDUINO_UPDATER_ENABLE_NOTIFICATION=false");
     expect(compileScript).toContain("ARDUINO_METRICS_ENABLED=false");
+    expect(compileScript).toContain("NO_COLOR=1");
     expect(compileScript).toContain("/tmp/arduino-data/library_index.json");
     expect(compileScript).toContain("export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr");
-    expect(compileScript).toContain("arduino-cli compile -j 4 --fqbn 'arduino:avr:uno'");
+    expect(compileScript).toContain("arduino-cli compile -j 4 --fqbn 'arduino:avr:uno' --no-color");
 
     const esp32Script = buildCompileScript(
       { projectKey: "starter", sketchPath: "/blink-esp32", fqbn: "esp32:esp32:esp32", cpus: 4 },
       buildPathForProject("starter", "esp32:esp32:esp32"),
     );
     expect(esp32Script).not.toContain("arduino-data-avr");
+  });
+
+  it("strips ANSI escape sequences from compiler logs", () => {
+    const colored =
+      "\u001b[92mUsed platform\u001b[0m \u001b[93marduino:avr\u001b[0m \u001b[90m1.8.8\u001b[0m";
+    expect(stripAnsi(colored)).toBe("Used platform arduino:avr 1.8.8");
+  });
+
+  it("generates offline upload script with /tmp/arduino-data shim", () => {
+    const buildPath = buildPathForProject("starter", "arduino:avr:uno");
 
     const uploadScript = buildUploadScript(
       {

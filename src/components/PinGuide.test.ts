@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { resolveTourStep, tourStep } from "./PinGuide.tsx";
+import { resolveTourStep, shouldOfferTour, tourStep } from "./PinGuide.tsx";
 
 const start = {
   phase: "board",
@@ -58,5 +58,14 @@ describe("Pin’s simulator tour", () => {
       clip: "board",
     });
     expect(resolveTourStep({ ...start, building: true }, true).clip).toBe("coffee");
+  });
+});
+
+describe("Pin’s start-screen offer", () => {
+  it("asks until the tour is finished or Pin is closed", () => {
+    expect(shouldOfferTour(null, false)).toBe(true);
+    expect(shouldOfferTour("idle", false)).toBe(true);
+    expect(shouldOfferTour("idle", true)).toBe(false);
+    expect(shouldOfferTour("true", false)).toBe(false);
   });
 });
