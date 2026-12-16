@@ -11,6 +11,8 @@ import {
   ReactFlow,
   useNodesState,
   type Edge,
+  type EdgeProps,
+  type EdgeTypes,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
@@ -23,6 +25,14 @@ import {
 } from "../simulator/diagram.ts";
 import { partSpec, type PartKind } from "../simulator/parts.ts";
 import { PinLevel } from "../simulator/pins.ts";
+import {
+  routeWires,
+  wirePath,
+  type Point,
+  type WireRect,
+  type WireRequest,
+  type WireSide,
+} from "../simulator/wire-routing.ts";
 
 /** Subset of the wokwi-elements API this view touches. */
 type WokwiElement = HTMLElement & {
@@ -94,6 +104,9 @@ function wireColor(color: string): string {
 
 /** The side of the part nearest to a pin, which is where its wire leaves. */
 function exitSide(pin: { x: number; y: number }, width: number, height: number): Position {
+  const close = 4;
+  // Pins in the lower half (LED legs and similar) leave downward unless they sit on a side edge.
+  if (pin.y >= height * 0.5 && pin.x > close && width - pin.x > close) return Position.Bottom;
   const sides: Array<[distance: number, side: Position]> = [
     [pin.y, Position.Top],
     [height - pin.y, Position.Bottom],
@@ -102,6 +115,55 @@ function exitSide(pin: { x: number; y: number }, width: number, height: number):
   ];
   return sides.reduce((best, s) => (s[0] < best[0] ? s : best))[1];
 }
+
+function wireSide(side: Position): WireSide {
+  switch (side) {
+    case Position.Top:
+      return "top";
+    case Position.Right:
+      return "right";
+    case Position.Bottom:
+      return "bottom";
+    default:
+      return "left";
+  }
+}
+
+interface WireData extends Record<string, unknown> {
+  path: string;
+  color: string;
+}
+
+type WireEdge = Edge<WireData, "wire">;
+
+/** Orthogonal wire with rounded corners and a dark outline so it stays readable over the board. */
+function WireEdgeView({ data }: EdgeProps<WireEdge>) {
+  const path = data?.path ?? "";
+  const color = data?.color ?? "var(--color-fg-muted)";
+  return (
+    <>
+      <path
+        d={path}
+        fill="none"
+        stroke="var(--color-black)"
+        strokeWidth={4.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d={path}
+        fill="none"
+        stroke={color}
+        strokeWidth={3}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </>
+  );
+}
+
+const nodeTypes = { part: PartNodeView };
+const edgeTypes: EdgeTypes = { wire: WireEdgeView };
 
 /**
  * One diagram part: its wokwi element at native size plus an invisible handle per pin, so edges end at the
@@ -157,8 +219,6 @@ function PartNodeView({ data, selected }: NodeProps<PartNode>) {
   );
 }
 
-const nodeTypes = { part: PartNodeView };
-
 interface StageProps {
   diagram: Diagram;
   bindings: readonly PartBinding[];
@@ -197,6 +257,7 @@ export function SimulatorStage({
   const elements = useRef(new Map<string, WokwiElement>());
   const [layout, setLayout] = useState<Layout | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<PartNode>([]);
+  const [dragPositions, setDragPositions] = useState<Map<string, Point> | null>(null);
   const suppressClick = useRef(false);
   const latest = useRef({ diagram, onPin, onAnalog, onChange });
   latest.current = { diagram, onPin, onAnalog, onChange };
@@ -335,6 +396,7 @@ export function SimulatorStage({
             position: { x: part.left, y: part.top },
             width: placed.width,
             height: placed.height,
+            zIndex: 1,
             deletable: !isBoardType(part.type),
             data: { el, handles, control: placed.control },
           },
@@ -343,32 +405,107 @@ export function SimulatorStage({
     });
   }, [diagram, layout]);
 
+  // Only part positions and connections affect routing; keep a string key so unrelated diagram
+  // updates (pin levels, attrs, selection) reuse the routed paths.
+  const connectionsKey = useMemo(() => JSON.stringify(diagram.connections), [diagram.connections]);
+  const partPositions = useMemo(() => {
+    const positions = new Map<string, Point>();
+    for (const part of diagram.parts) {
+      const dragged = dragPositions?.get(part.id);
+      positions.set(part.id, dragged ?? { x: part.left, y: part.top });
+    }
+    return positions;
+  }, [diagram.parts, dragPositions]);
+  const positionsKey = useMemo(() => {
+    let key = "";
+    for (const [id, p] of partPositions) key += `${id}:${p.x.toFixed(2)},${p.y.toFixed(2)}|`;
+    return key;
+  }, [partPositions]);
+
   const edges = useMemo((): Edge[] => {
     if (!layout) return [];
-    return diagram.connections.flatMap((c, i): Edge[] => {
-      const [source = "", sourcePin = ""] = c.from.split(":");
-      const [target = "", targetPin = ""] = c.to.split(":");
+    const obstacles: WireRect[] = [];
+    const obstacleIndex = new Map<string, number>();
+    for (const part of diagram.parts) {
+      const placed = layout.parts.get(part.id);
+      const position = partPositions.get(part.id);
+      if (!placed || !position) continue;
+      obstacleIndex.set(part.id, obstacles.length);
+      obstacles.push({
+        x: position.x,
+        y: position.y,
+        width: placed.width,
+        height: placed.height,
+      });
+    }
+
+    const routed: Array<{
+      index: number;
+      connection: Diagram["connections"][number];
+      source: string;
+      sourcePin: string;
+      target: string;
+      targetPin: string;
+    }> = [];
+    const requests: WireRequest[] = [];
+    diagram.connections.forEach((connection, index) => {
+      const [source = "", sourcePin = ""] = connection.from.split(":");
+      const [target = "", targetPin = ""] = connection.to.split(":");
+      const sourcePart = layout.parts.get(source);
+      const targetPart = layout.parts.get(target);
+      const sourcePinInfo = sourcePart?.pins.get(sourcePin);
+      const targetPinInfo = targetPart?.pins.get(targetPin);
+      const sourceObstacle = obstacleIndex.get(source);
+      const targetObstacle = obstacleIndex.get(target);
+      const sourcePos = partPositions.get(source);
+      const targetPos = partPositions.get(target);
       if (
-        !layout.parts.get(source)?.pins.has(sourcePin) ||
-        !layout.parts.get(target)?.pins.has(targetPin)
+        !sourcePinInfo ||
+        !targetPinInfo ||
+        sourceObstacle === undefined ||
+        targetObstacle === undefined ||
+        !sourcePos ||
+        !targetPos
       )
-        return [];
-      return [
-        {
-          id: String(i),
-          source,
-          sourceHandle: sourcePin,
-          target,
-          targetHandle: targetPin,
-          zIndex: 1,
-          selectable: false,
-          focusable: false,
-          deletable: false,
-          style: { stroke: wireColor(c.color), strokeWidth: 2, opacity: 0.9 },
+        return;
+      routed.push({ index, connection, source, sourcePin, target, targetPin });
+      requests.push({
+        from: {
+          x: sourcePos.x + sourcePinInfo.x,
+          y: sourcePos.y + sourcePinInfo.y,
+          side: wireSide(sourcePinInfo.position),
         },
-      ];
+        to: {
+          x: targetPos.x + targetPinInfo.x,
+          y: targetPos.y + targetPinInfo.y,
+          side: wireSide(targetPinInfo.position),
+        },
+        fromObstacle: sourceObstacle,
+        toObstacle: targetObstacle,
+        route: connection.route,
+      });
     });
-  }, [diagram, layout]);
+
+    const routes = routeWires(requests, obstacles);
+    return routed.map(({ index, connection, source, sourcePin, target, targetPin }, r) => ({
+      id: String(index),
+      source,
+      sourceHandle: sourcePin,
+      target,
+      targetHandle: targetPin,
+      type: "wire",
+      zIndex: 0,
+      selectable: false,
+      focusable: false,
+      deletable: false,
+      data: {
+        path: wirePath(routes[r] ?? [], 4),
+        color: wireColor(connection.color),
+      },
+    }));
+    // connectionsKey/positionsKey stand in for the diagram/positions read above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- routing memo keyed by geometry
+  }, [layout, connectionsKey, positionsKey]);
 
   // Reflect pin activity onto output parts (and the board's on-board D13 LED).
   useEffect(() => {
@@ -414,9 +551,16 @@ export function SimulatorStage({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           nodeDragThreshold={DRAG_THRESHOLD}
+          zIndexMode="manual"
+          elevateNodesOnSelect={false}
+          elevateEdgesOnSelect={false}
           onNodeDragStart={() => (suppressClick.current = true)}
+          onNodeDrag={(_, __, dragged) =>
+            setDragPositions(new Map(dragged.map((n) => [n.id, n.position])))
+          }
           onNodeDragStop={(_, __, dragged) => {
             setTimeout(() => (suppressClick.current = false), 0);
             const moved = dragged.reduce(
@@ -424,6 +568,7 @@ export function SimulatorStage({
               latest.current.diagram,
             );
             latest.current.onChange(moved);
+            setDragPositions(null);
           }}
           onNodesDelete={(deleted) =>
             latest.current.onChange(
@@ -435,7 +580,6 @@ export function SimulatorStage({
           connectionMode={ConnectionMode.Loose}
           edgesFocusable={false}
           zoomOnDoubleClick={false}
-          elevateNodesOnSelect={false}
           minZoom={0.15}
           maxZoom={4}
           attributionPosition="bottom-left"
