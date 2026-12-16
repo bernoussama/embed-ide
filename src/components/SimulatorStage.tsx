@@ -13,6 +13,7 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import {
   isBoardType,
@@ -400,6 +401,24 @@ export function SimulatorStage({
     }
   }, [levels, duty, freq, bindings, diagram, layout]);
 
+  const flowRef = useRef<ReactFlowInstance<PartNode, Edge> | null>(null);
+  const prevPartIdsRef = useRef<Set<string> | null>(null);
+
+  // Re-fit the viewport when a new part is added so it doesn't clip off-screen.
+  useEffect(() => {
+    if (!layout) return;
+    const currentIds = new Set(diagram.parts.map((p) => p.id));
+    const prevIds = prevPartIdsRef.current;
+    prevPartIdsRef.current = currentIds;
+    if (!prevIds) return;
+    const hasNewPart = [...currentIds].some((id) => !prevIds.has(id));
+    if (!hasNewPart) return;
+    const frame = requestAnimationFrame(() => {
+      void flowRef.current?.fitView({ ...FIT_OPTIONS, duration: 200 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [diagram.parts, layout]);
+
   return (
     <div
       className="absolute inset-0"
@@ -411,6 +430,9 @@ export function SimulatorStage({
       <div ref={holderRef} className="pointer-events-none invisible absolute top-0 left-0" />
       {layout && (
         <ReactFlow
+          onInit={(instance) => {
+            flowRef.current = instance;
+          }}
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
