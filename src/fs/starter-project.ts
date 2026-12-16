@@ -4,6 +4,7 @@ import {
   STARTER_BLINK_ESP32,
   STARTER_FILES,
   STARTER_README,
+  STARTER_WORKSPACE_ID,
 } from "./starter-files.ts";
 import { normalizeWorkspacePath, type WorkspaceBackend, type WorkspaceEntry } from "./workspace.ts";
 
@@ -91,7 +92,7 @@ export class MemoryWorkspaceBackend implements WorkspaceBackend {
 export class StarterWorkspaceBackend extends MemoryWorkspaceBackend {
   constructor(initialFiles?: ReadonlyMap<string, string>) {
     super({
-      id: "starter:blink",
+      id: STARTER_WORKSPACE_ID,
       label: "Examples",
       files: initialFiles,
     });

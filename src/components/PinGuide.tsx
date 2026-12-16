@@ -4,31 +4,51 @@ import { CloseIcon, VolumeIcon, VolumeOffIcon } from "./icons.tsx";
 import { Pin } from "./Pin.tsx";
 
 const storageKey = "embed-ide:pin-dismissed";
+const touredKey = "embed-ide:pin-toured";
 type Phase = "board" | "verify" | "finished" | "idle" | "hidden";
+/** Pin's visibility: null = never answered, "idle" = shown as the companion, "true" = closed. */
+type Stored = "idle" | "true" | null;
 
-function initialPhase(): Phase {
+function readStorage(key: string): string | null {
   try {
-    const stored = localStorage.getItem(storageKey);
-    if (stored === "true") return "hidden";
-    if (stored === "idle") return "idle";
+    return localStorage.getItem(key);
   } catch {
-    // The tour still works in this session without local storage.
+    // Pin still works in this session without local storage.
+    return null;
   }
-  return "board";
 }
 
+function writeStorage(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Browser storage can be disabled.
+  }
+}
+
+/** Pin offers the tour on the start screen until the user finishes it or closes Pin. */
+export function shouldOfferTour(stored: Stored, toured: boolean): boolean {
+  return !toured && stored !== "true";
+}
+
+/** The tour only starts when the user accepts Pin's offer or replays it. */
 export function usePinGuide() {
-  const [phase, setPhase] = useState(initialPhase);
+  const [stored, setStored] = useState<Stored>(() => {
+    const value = readStorage(storageKey);
+    return value === "idle" || value === "true" ? value : null;
+  });
+  // Kept apart from visibility so closing and re-showing Pin don't forget a finished tour.
+  const [toured, setToured] = useState(() => readStorage(touredKey) === "true");
+  const [phase, setPhase] = useState<Phase>(() => (stored === "true" ? "hidden" : "idle"));
+  // Answered this page visit: the offer returns on the next visit, not on the next trip to the start screen.
+  const [answered, setAnswered] = useState(false);
 
   function move(next: Phase) {
     setPhase(next);
-    try {
-      if (next === "board") localStorage.removeItem(storageKey);
-      else if (next !== "verify")
-        localStorage.setItem(storageKey, next === "hidden" ? "true" : "idle");
-    } catch {
-      // Browser storage can be disabled.
-    }
+    if (next === "board" || next === "verify") return;
+    const value = next === "hidden" ? "true" : "idle";
+    setStored(value);
+    writeStorage(storageKey, value);
   }
 
   useEffect(() => {
@@ -39,19 +59,35 @@ export function usePinGuide() {
 
   return {
     phase,
+    offering: !answered && phase === "idle" && shouldOfferTour(stored, toured),
+    /** Hides the offer for this visit without changing Pin. */
+    answer: () => setAnswered(true),
     confirm: () => move("verify"),
-    skip: () => move("idle"),
-    close: () => move("hidden"),
-    complete: () => {
-      if (phase === "board" || phase === "verify") move("finished");
+    skip: () => {
+      setAnswered(true);
+      move("idle");
     },
-    replay: () => move("board"),
+    close: () => {
+      setAnswered(true);
+      move("hidden");
+    },
+    show: () => move("idle"),
+    complete: () => {
+      if (phase !== "board" && phase !== "verify") return;
+      setToured(true);
+      writeStorage(touredKey, "true");
+      move("finished");
+    },
+    replay: () => {
+      setAnswered(true);
+      move("board");
+    },
   };
 }
 
 interface GuideProps {
   guide: ReturnType<typeof usePinGuide>;
-  tools: "unsupported" | "starting" | "failed" | "ready";
+  tools: "starting" | "failed" | "ready";
   inspector: "hardware" | "simulator" | "closed";
   building: boolean;
   failed: boolean;
@@ -65,7 +101,6 @@ type Step = {
   target:
     | "boot"
     | "settings"
-    | "compatibility"
     | "inspector"
     | "board"
     | "verify"
@@ -89,12 +124,6 @@ export function tourStep({
   simulatorLoaded,
   simulatorError,
 }: Omit<GuideProps, "guide"> & { phase: Phase }): Step {
-  if (tools === "unsupported")
-    return {
-      target: "compatibility",
-      clip: "unsupported",
-      text: "I’m Pin. You can edit here. To compile and run a sketch, open the IDE in a browser listed above.",
-    };
   if (tools === "failed")
     return {
       target: "settings",
@@ -226,24 +255,15 @@ function useTourPosition(target: Step["target"], pointing: boolean) {
       const box = control.getBoundingClientRect();
       // The fingertip extends past the SVG. Point down at the Build Output action.
       const fromAbove = target === "run-build";
-      const fromBelow = target === "compatibility";
-      const y = fromBelow
-        ? box.bottom + guide.offsetHeight / 2 + 9
-        : fromAbove
-          ? box.top - 56
-          : box.top + box.height / 2 + 8;
-      const x = fromBelow
-        ? box.left + box.width / 2 + guide.offsetWidth / 2
-        : fromAbove
-          ? box.left + box.width / 2
-          : box.left - 22;
+      const y = fromAbove ? box.top - 56 : box.top + box.height / 2 + 8;
+      const x = fromAbove ? box.left + box.width / 2 : box.left - 22;
       const top = Math.max(
         6,
         Math.min(window.innerHeight - guide.offsetHeight - 6, y - guide.offsetHeight / 2),
       );
       const left = Math.max(6, x - guide.offsetWidth);
       guide.style.transform = `translate(${left}px, ${top}px)`;
-      guide.dataset.direction = fromBelow ? "up" : fromAbove ? "down" : "right";
+      guide.dataset.direction = fromAbove ? "down" : "right";
     };
     const previous = guide.style.transform;
     position();
@@ -454,6 +474,60 @@ export function PinCompanion({ onClose }: { onClose: () => void }) {
       >
         <CloseIcon size={14} />
       </IconButton>
+    </aside>
+  );
+}
+
+/**
+ * Pin's greeting on the start screen: plays the welcome clip and asks whether to
+ * take the tour. "Show me around" starts it; "No thanks" keeps Pin as a companion.
+ */
+export function PinOffer({
+  onAccept,
+  onDecline,
+  onClose,
+}: {
+  onAccept: () => void;
+  onDecline: () => void;
+  onClose: () => void;
+}) {
+  const voice = usePinVoice("starting");
+  const action = "px-2 text-xs text-chrome! hover:bg-black/10!";
+  return (
+    <aside aria-label="Pin" className="pin-tour fixed bottom-9 left-4 z-30 flex items-center gap-3">
+      <div className="relative w-72 rounded-card bg-fg-bright px-3 py-2 text-ui leading-snug text-chrome shadow-popover">
+        <span
+          aria-hidden="true"
+          className="absolute top-1/2 -right-1 size-2 rotate-45 bg-fg-bright"
+        />
+        <p role="status">
+          Welcome to embed-ide! I’m Pin. Your Linux VM is booting right here in the browser. Want a
+          quick tour?
+        </p>
+        <div className="mt-2 flex items-center gap-1">
+          <Button onClick={onAccept}>Show me around</Button>
+          <Button variant="ghost" className={action} onClick={onDecline}>
+            No thanks
+          </Button>
+        </div>
+        <div className="mt-1 flex items-center justify-between gap-1">
+          <Button
+            aria-label={voice.muted ? "Unmute Pin" : "Mute Pin"}
+            onClick={voice.toggle}
+            icon={voice.muted ? <VolumeOffIcon /> : <VolumeIcon />}
+            variant="ghost"
+            className="bg-black/10! px-2 text-xs text-chrome! hover:bg-black/20!"
+          >
+            {voice.muted ? "Unmute" : "Mute"}
+          </Button>
+          <Button variant="ghost" className={action} onClick={onClose}>
+            Close Pin
+          </Button>
+        </div>
+      </div>
+      <div className="w-26">
+        <Pin pointing={false} speaking={voice.speaking} />
+      </div>
     </aside>
   );
 }

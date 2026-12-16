@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GitHubStarButton } from "./GitHubStarButton.tsx";
 import {
+  CheckIcon,
   ChevronDownIcon,
   ChipIcon,
   CodeIcon,
   FilesIcon,
   MoreIcon,
   PlayIcon,
+  ShareIcon,
   TerminalIcon,
 } from "./icons.tsx";
 import { IconButton, cx, type Tone } from "../ui/primitives.tsx";
@@ -42,6 +44,8 @@ export interface MobileMenuItem {
 interface MobileWorkbenchProps {
   tab: MobileTab;
   onTabChange: (tab: MobileTab) => void;
+  /** Opens the start screen. */
+  onHome: () => void;
   fileName: string;
   menu: readonly MobileMenuItem[];
   /** Dot on the Output tab, e.g. the last build result. */
@@ -50,6 +54,8 @@ interface MobileWorkbenchProps {
   banner?: ReactNode;
   /** One pane per tab. Inactive panes stay mounted (hidden) so the editor and simulator keep state; null skips mounting. */
   panes: Record<MobileTab, ReactNode>;
+  onShare: () => void;
+  shareCopied: boolean;
 }
 
 const TABS: ReadonlyArray<readonly [MobileTab, string, ReactNode]> = [
@@ -71,16 +77,21 @@ const DOT_CLASS: Record<Tone, string> = {
 export function MobileWorkbench({
   tab,
   onTabChange,
+  onHome,
   fileName,
   menu,
   outputTone,
   banner,
   panes,
+  onShare,
+  shareCopied,
 }: MobileWorkbenchProps) {
   return (
     <>
       <header className="flex h-11 shrink-0 items-center gap-1.5 bg-chrome px-2.5">
-        <ChipIcon size={18} className="shrink-0 text-accent-fg" aria-label="embed-ide" />
+        <IconButton label="Start screen" onClick={onHome}>
+          <ChipIcon size={18} className="text-accent-fg" />
+        </IconButton>
         <button
           type="button"
           onClick={() => onTabChange("files")}
@@ -90,6 +101,9 @@ export function MobileWorkbench({
           <span className="truncate">{fileName}</span>
           <ChevronDownIcon size={14} className="shrink-0 text-fg-muted" />
         </button>
+        <IconButton label={shareCopied ? "Share link copied" : "Share project"} onClick={onShare}>
+          {shareCopied ? <CheckIcon size={16} /> : <ShareIcon size={16} />}
+        </IconButton>
         <GitHubStarButton />
         <OverflowMenu items={menu} />
       </header>
