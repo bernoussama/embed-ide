@@ -6,6 +6,7 @@ export interface ExampleLibrarySpec {
 
 /** Libraries installed automatically before building the built-in Examples sketches. */
 export const EXAMPLE_LIBRARIES: Readonly<Record<string, readonly ExampleLibrarySpec[]>> = {
+  "servo-sweep": [{ name: "Servo", version: "1.3.0" }],
   "neopixel-rainbow": [{ name: "Adafruit NeoPixel", version: "1.16.0" }],
   "lcd-hello": [{ name: "LiquidCrystal_I2C", version: "2.0.0" }],
   "oled-hello": [
