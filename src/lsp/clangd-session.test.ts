@@ -57,9 +57,7 @@ describe("clangd startup", () => {
   });
 
   it("reports an early clangd exit", async () => {
-    const vm = fakeVm(
-      baseProc({ ended: Promise.resolve({ type: "exit", code: 1 } as const) }),
-    );
+    const vm = fakeVm(baseProc({ ended: Promise.resolve({ type: "exit", code: 1 } as const) }));
     const statuses: Array<string | null> = [];
     const session = await acquireClangd(vm, {
       ...baseOptions,

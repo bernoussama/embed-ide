@@ -437,7 +437,10 @@ async function startClangd(vm: KernelHandle, options: ClangdStartOptions): Promi
         textDocument: {
           hover: { contentFormat: ["markdown", "plaintext"] },
           completion: {
-            completionItem: { snippetSupport: true, documentationFormat: ["plaintext", "markdown"] },
+            completionItem: {
+              snippetSupport: true,
+              documentationFormat: ["plaintext", "markdown"],
+            },
           },
           signatureHelp: {
             signatureInformation: { documentationFormat: ["plaintext", "markdown"] },
