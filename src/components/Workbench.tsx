@@ -17,6 +17,12 @@ import {
 import type { ImportedFsMutation } from "../fs/imported-folder-fs.ts";
 import { createNewProjectFiles } from "../fs/new-project.ts";
 import {
+  createBlankSketchFiles,
+  START_OPTIONS,
+  shouldShowStartScreen,
+  type StartOption,
+} from "../fs/start-options.ts";
+import {
   clearProjectBoardFqbn,
   ensureDirectoryPermission,
   loadProjectBoardFqbn,
@@ -26,7 +32,7 @@ import {
   saveRecentDirectory,
   type SavedWorkspaceRecord,
 } from "../fs/recent-handles.ts";
-import { PreviewStarterWorkspace } from "../fs/starter-files.ts";
+import { PreviewStarterWorkspace, STARTER_WORKSPACE_ID } from "../fs/starter-files.ts";
 import type { IssueReportInput } from "../feedback/issue-report.ts";
 import { normalizeBoardId, trackEvent, trackEventOnce } from "../telemetry/umami.ts";
 import {
@@ -102,7 +108,8 @@ import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { GitHubStarButton } from "./GitHubStarButton";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
-import { PinCompanion, PinGuide, usePinGuide } from "./PinGuide.tsx";
+import { Pin } from "./Pin.tsx";
+import { PinCompanion, PinGuide, PinOffer, usePinGuide } from "./PinGuide.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
 import {
   CheckIcon,
@@ -134,6 +141,7 @@ import {
 } from "./MobileWorkbench.tsx";
 import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
 import { ReportIssueDialog } from "./ReportIssueDialog.tsx";
+import { StartScreen, type RecentProject } from "./StartScreen.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
 import {
   Badge,
@@ -354,6 +362,9 @@ async function readInstalledLibdepNames(
   return out;
 }
 
+/** The example Pin's tour runs on: it says "Looks like you want to blink an LED". */
+const PIN_TOUR_OPTION_ID = "blink-avr";
+
 export function Workbench() {
   const runtimeRef = useRef<EmbeddedKernelRuntime | null>(null);
   const toolchainRef = useRef(new ArduinoCliAdapter());
@@ -364,6 +375,7 @@ export function Workbench() {
   const workspaceMountQueue = useRef<Promise<void>>(Promise.resolve());
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
   const persistGenRef = useRef(0);
   const tabsHydratedForWorkspaceRef = useRef<string | null>(null);
   const initialHintRef = useRef<WorkspaceSessionHint | null | undefined>(undefined);
@@ -397,6 +409,17 @@ export function Workbench() {
   workspaceRef.current = workspace;
   const prevWorkspaceRef = useRef<EditableWorkspace | null>(null);
 
+  // The VM keeps booting behind the start screen; opening any project leaves it.
+  const [showStart, setShowStart] = useState(() =>
+    shouldShowStartScreen(initialHintRef.current ?? null),
+  );
+  // Example path whose tour starts once its board resolves (set by Pin's offer).
+  const [pendingTour, setPendingTour] = useState<string | null>(null);
+  // Lets the start screen offer "back to the examples" only after someone has used them.
+  const [visitedWorkbench, setVisitedWorkbench] = useState(!showStart);
+  useEffect(() => {
+    if (!showStart) setVisitedWorkbench(true);
+  }, [showStart]);
   const [recentRecord, setRecentRecord] = useState<SavedWorkspaceRecord | null>(null);
   const [tree, setTree] = useState<WorkspaceEntry[]>([]);
   const documents = useMemo(
@@ -1257,6 +1280,7 @@ export function Workbench() {
           }
         } else if (hint?.kind === "imported") {
           saveWorkspaceSessionHint({ kind: "starter" });
+          setShowStart(true);
         }
 
         if (!bootWorkspace && detected.support.ok) {
@@ -1434,6 +1458,7 @@ export function Workbench() {
 
       saveWorkspaceSessionHint({ kind: "imported", id, label: rootName });
       setNeedsLocalReconnect(false);
+      setShowStart(false);
       setWorkspace(
         new ImportedFolderFs({
           id,
@@ -1453,7 +1478,7 @@ export function Workbench() {
         );
       }
       setStatusNotice(
-        `Opened folder "${rootName}" (${details.join(", ")}). Saved in browser across refreshes; use Download to export edits.`,
+        `Opened "${rootName}" (${details.join(", ")}). Saved in browser across refreshes; use Download to export edits.`,
       );
     } catch (err) {
       setStatusNotice(err instanceof Error ? err.message : String(err));
@@ -1504,6 +1529,7 @@ export function Workbench() {
         updatedAt: Date.now(),
       });
       setWorkspace(new LocalDirectoryFs(handle));
+      setShowStart(false);
       setStatusNotice(null);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
@@ -1563,7 +1589,50 @@ export function Workbench() {
         platformIOConfig: recentRecord.platformIOConfig,
       }),
     );
+    setShowStart(false);
     setStatusNotice(null);
+  };
+
+  const handleImportZip = async (zip: File) => {
+    try {
+      const { readZipFiles } = await import("../fs/zip.ts");
+      await handleImportFolderFiles(await readZipFiles(zip));
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  /** Opens generated files as a project saved in this browser, like an imported folder. */
+  const openGeneratedProject = (name: string, files: ReadonlyMap<string, string>) => {
+    const picked = [...files].map(([path, content]) => {
+      const file = new File([content], path.split("/").pop()!);
+      Object.defineProperty(file, "webkitRelativePath", { value: `${name}/${path}` });
+      return file;
+    });
+    void handleImportFolderFiles(picked);
+  };
+
+  /** Opens a start-screen option; true once the workbench is showing an example. */
+  const handleStartOption = async (option: StartOption): Promise<boolean> => {
+    if (option.kind === "template") {
+      openGeneratedProject(option.name, option.files());
+      return false;
+    }
+    setStatusNotice(null);
+    if (isExamplesWorkspace) {
+      await openFile(option.path);
+      if (!documents.tabs.some((tab) => tab.path === option.path)) return false;
+    } else {
+      // The examples workspace reopens its saved tabs once it loads.
+      saveOpenTabsSnapshot({
+        workspaceId: STARTER_WORKSPACE_ID,
+        paths: [option.path],
+        activePath: option.path,
+      });
+      await handleSwitchToStarter();
+    }
+    setShowStart(false);
+    return true;
   };
 
   const handleSwitchToStarter = async () => {
@@ -2371,7 +2440,49 @@ export function Workbench() {
     !cargoManifest &&
     boardResolution.fqbn.includes(":avr:") &&
     (isBoardResolving || !buildBlockedReason);
+  const startTour = () => {
+    setShowRightInspector(true);
+    setRightTab("hardware");
+    pin.replay();
+  };
+  /** Pin's "Show me around": opens the Blink example; the tour starts once its board resolves. */
+  const acceptPinTour = async () => {
+    pin.answer();
+    const blink = START_OPTIONS.find((option) => option.id === PIN_TOUR_OPTION_ID);
+    if (blink?.kind === "example" && (await handleStartOption(blink))) setPendingTour(blink.path);
+  };
+  useEffect(() => {
+    if (!pendingTour) return;
+    if (showStart) {
+      setPendingTour(null);
+      return;
+    }
+    if (activePath !== pendingTour || isBoardResolving) return;
+    setPendingTour(null);
+    if (canTour) startTour();
+    // startTour only sets state; the tour starts once, when the example's board is known.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingTour, showStart, activePath, isBoardResolving, canTour]);
   const isExamplesWorkspace = !workspace.isLocal && !workspace.id.startsWith("imported:");
+  const recentProjects: RecentProject[] = [];
+  if (!isExamplesWorkspace || visitedWorkbench)
+    recentProjects.push({
+      key: "current",
+      name: workspace.label,
+      detail: workspace.isLocal
+        ? "Open now · folder on disk"
+        : isExamplesWorkspace
+          ? "Open now · built-in examples"
+          : "Open now · saved in this browser",
+      onOpen: () => setShowStart(false),
+    });
+  if (recentRecord && !(workspace.isLocal && workspace.label === recentRecord.name))
+    recentProjects.push({
+      key: "recent-folder",
+      name: recentRecord.name,
+      detail: "Folder on disk",
+      onOpen: () => void handleReconnectRecent(),
+    });
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const isBusy = busyAction !== null || projectDialog !== null;
   // Shown in Build Output before the first build: why Verify is unavailable, or how to start.
@@ -2418,6 +2529,7 @@ export function Workbench() {
   // Global VS Code keyboard shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (showStart) return;
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === "Escape" && quickOpen) {
         e.preventDefault();
@@ -2446,13 +2558,19 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [buildBlockedReason, handleBuild, isBusy, isVmReady, quickOpen]);
+  }, [buildBlockedReason, handleBuild, isBusy, isVmReady, quickOpen, showStart]);
 
   // Ctrl/⌘+U uploads, as in Arduino IDE. Capture phase so it wins over Monaco's
   // Cursor Undo binding and the browser's view-source shortcut.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "u")
+      if (
+        showStart ||
+        !(e.metaKey || e.ctrlKey) ||
+        e.shiftKey ||
+        e.altKey ||
+        e.key.toLowerCase() !== "u"
+      )
         return;
       e.preventDefault();
       e.stopPropagation();
@@ -2462,7 +2580,15 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [buildBlockedReason, handleBuildAndFlash, isBusy, isVmReady, quickOpen, settingsOpen]);
+  }, [
+    buildBlockedReason,
+    handleBuildAndFlash,
+    isBusy,
+    isVmReady,
+    quickOpen,
+    settingsOpen,
+    showStart,
+  ]);
 
   const openReportDialog = () => {
     setSettingsOpen(false);
@@ -2695,10 +2821,43 @@ export function Workbench() {
   );
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-chrome text-ui text-fg">
-      {isNarrow ? (
+      {showStart ? (
+        <StartScreen
+          onPick={(option) => void handleStartOption(option)}
+          onBlank={() => openGeneratedProject("sketch", createBlankSketchFiles())}
+          onOpenFolder={() => void handleOpenLocalFolder()}
+          onOpenZip={() => zipInputRef.current?.click()}
+          recent={recentProjects}
+          notice={statusNotice}
+          status={
+            caps && !caps.support.ok ? (
+              <span>
+                This browser can&apos;t run the build tools ({caps.support.problems.join(", ")}).
+                Use Chrome/Edge 137+, Firefox 153+, or Safari 27+.
+              </span>
+            ) : vmProblem ? (
+              <span className="flex items-center gap-1.5 text-err">
+                <StatusDot tone="err" />
+                {vmProblem}
+              </span>
+            ) : vmDeferred ? null : runtimeState.status === "ready" ? (
+              <span className="flex items-center gap-1.5">
+                <StatusDot tone="ok" />
+                Build tools ready
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5">
+                <StatusDot tone="warn" pulse />
+                Starting build tools…
+              </span>
+            )
+          }
+        />
+      ) : isNarrow ? (
         <MobileWorkbench
           tab={mobileTab}
           onTabChange={setMobileTab}
+          onHome={() => setShowStart(true)}
           fileName={activeFileName}
           outputTone={
             busyAction === "build"
@@ -2816,10 +2975,15 @@ export function Workbench() {
           {/* 40px title bar */}
           <header className="grid h-10 shrink-0 grid-cols-[1fr_minmax(220px,440px)_1fr] items-center gap-2 bg-chrome px-2.5">
             <div className="flex min-w-0 items-center gap-1">
-              <span className="flex items-center gap-1.5 pr-2 text-ui font-semibold text-fg-bright">
+              <button
+                type="button"
+                onClick={() => setShowStart(true)}
+                title="Start screen"
+                className="mr-1 flex h-7 items-center gap-1.5 rounded-ctl px-1.5 text-ui font-semibold text-fg-bright hover:bg-hover"
+              >
                 <ChipIcon size={16} className="text-accent-fg" />
                 <span>embed-ide</span>
-              </span>
+              </button>
 
               <IconButton
                 label="New project"
@@ -2897,6 +3061,21 @@ export function Workbench() {
             {/* VM telemetry + layout toggles */}
             <div className="flex items-center justify-end gap-1">
               <GitHubStarButton />
+              <IconButton
+                label={
+                  canTour
+                    ? "Replay Pin’s tour"
+                    : pin.phase === "hidden"
+                      ? "Show Pin"
+                      : "Pin’s tour needs an Arduino AVR board"
+                }
+                disabled={!canTour && pin.phase !== "hidden"}
+                onClick={canTour ? startTour : pin.show}
+              >
+                <span className="w-4">
+                  <Pin pointing={false} />
+                </span>
+              </IconButton>
               <IconButton
                 data-pin="settings"
                 label="Build tools settings"
@@ -3238,23 +3417,25 @@ export function Workbench() {
         </>
       )}
 
-      {!isNarrow && pin.phase === "idle" && <PinCompanion onClose={pin.close} />}
+      {!isNarrow && showStart && pin.offering && (
+        <PinOffer onAccept={() => void acceptPinTour()} onDecline={pin.skip} onClose={pin.close} />
+      )}
+      {/* The companion also stands in when a tour step can't show here, so Pin never vanishes. */}
+      {!isNarrow &&
+        !(showStart && pin.offering) &&
+        (pin.phase === "idle" || (pin.phase !== "hidden" && (showStart || !canTour))) && (
+          <PinCompanion onClose={pin.close} />
+        )}
       {canTour &&
+        !showStart &&
         !projectDialog &&
         busyAction !== "flash" &&
         pin.phase !== "idle" &&
         pin.phase !== "hidden" && (
           <PinGuide
             guide={pin}
-            tools={
-              caps?.support.ok === false
-                ? "unsupported"
-                : vmProblem
-                  ? "failed"
-                  : isVmReady && !buildBlockedReason
-                    ? "ready"
-                    : "starting"
-            }
+            // Pin already greeted with the boot line on the start screen, so the tour skips it.
+            tools={caps?.support.ok === false ? "unsupported" : vmProblem ? "failed" : "ready"}
             inspector={showRightInspector ? rightTab : "closed"}
             building={busyAction === "build"}
             failed={lastBuildSummary?.target === uploadTarget && !lastBuildSummary.ok}
@@ -3358,6 +3539,17 @@ export function Workbench() {
         }}
       />
       <input
+        ref={zipInputRef}
+        type="file"
+        accept=".zip,application/zip"
+        className="hidden"
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          e.target.value = "";
+          if (picked) void handleImportZip(picked);
+        }}
+      />
+      <input
         ref={fileInputRef}
         type="file"
         multiple
@@ -3450,7 +3642,7 @@ export function Workbench() {
           !isNarrow && !canTour && pin.phase !== "idle"
             ? () => {
                 setSettingsOpen(false);
-                pin.skip();
+                pin.show();
               }
             : undefined
         }
@@ -3458,9 +3650,7 @@ export function Workbench() {
           canTour
             ? () => {
                 setSettingsOpen(false);
-                setShowRightInspector(true);
-                setRightTab("hardware");
-                pin.replay();
+                startTour();
               }
             : undefined
         }

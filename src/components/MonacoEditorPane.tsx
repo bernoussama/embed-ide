@@ -26,7 +26,7 @@ interface MonacoEditorPaneProps {
   getSourceAccess: () => CppSourceAccess;
   getKernel: () => KernelHandle | null;
   getTargetFamily: () => "avr" | "esp32" | null;
-  onStatus?: (message: string) => void;
+  onStatus?: (message: string | null) => void;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onChangeContent: (path: string, value: string) => void;
