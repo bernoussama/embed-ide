@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { identifyUsbBridge, type ConnectedBoardInfo } from "../hardware/device-port-manager.ts";
 import { isLinuxDesktop, LINUX_BOARD_ACCESS_URL } from "../hardware/linux-access.ts";
+import type { WaitStatusData } from "../kernel/boot-progress.ts";
 import type { BrowserCapabilities } from "../kernel/runtime.ts";
 import {
   BOARD_PRESETS,
@@ -23,6 +24,7 @@ import {
   StopIcon,
   UploadIcon,
 } from "./icons.tsx";
+import { WaitStatus } from "./WaitStatus.tsx";
 
 export interface HardwareInspectorPlatformIOProps {
   project: PlatformIOProject;
@@ -58,6 +60,8 @@ interface HardwareInspectorPaneProps {
   uploadState: "ok" | "failed" | null;
   /** Non-null when build tools aren't usable; a full user-facing sentence. */
   vmError: string | null;
+  /** Current boot step with real progress/elapsed while the VM starts. */
+  bootStatus?: WaitStatusData | null;
   onRetryBoot: () => void;
   onOpenSettings?: () => void;
   platformio?: HardwareInspectorPlatformIOProps | null;
@@ -163,6 +167,7 @@ export function HardwareInspectorPane({
   lastBuildSummary,
   uploadState,
   vmError,
+  bootStatus = null,
   onRetryBoot,
   onOpenSettings,
   platformio,
@@ -507,7 +512,12 @@ export function HardwareInspectorPane({
               {uploadLabel}
             </Button>
           </div>
-          {!isVmReady && <div className="text-xs text-fg-dim">Starting build tools…</div>}
+          {!isVmReady &&
+            (bootStatus ? (
+              <WaitStatus status={bootStatus} />
+            ) : (
+              <div className="text-xs text-fg-dim">Starting build tools…</div>
+            ))}
           {cargoManifest && (
             <div className="text-xs text-fg-dim">Save it onto the RPI-RP2 drive.</div>
           )}

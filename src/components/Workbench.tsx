@@ -49,6 +49,7 @@ import {
   type WorkspaceEntry,
 } from "../fs/workspace.ts";
 import type { ConnectedBoardInfo, DevicePortManager } from "../hardware/device-port-manager.ts";
+import { describeWaitStatus, type WaitStatusData } from "../kernel/boot-progress.ts";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
   formatMemoryMiB,
@@ -133,6 +134,7 @@ import {
 } from "./MobileWorkbench.tsx";
 import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
+import { useElapsedMs, WaitStatus } from "./WaitStatus.tsx";
 import {
   Badge,
   Button,
@@ -452,8 +454,13 @@ export function Workbench() {
   const [serialLogs, setSerialLogs] = useState("");
   const [shellLogs, setShellLogs] = useState("");
   const [busyAction, setBusyAction] = useState<"build" | "flash" | null>(null);
+  const [buildStartedAt, setBuildStartedAt] = useState<number | null>(null);
   const [stoppingBuild, setStoppingBuild] = useState(false);
   const buildAbortControllerRef = useRef<AbortController | null>(null);
+  const bootElapsedMs = useElapsedMs(
+    runtimeState.status === "booting" ? runtimeState.stageStartedAt : null,
+  );
+  const buildElapsedMs = useElapsedMs(busyAction === "build" ? buildStartedAt : null);
   const [firmwareToSave, setFirmwareToSave] = useState<{ filename: string; blob: Blob } | null>(
     null,
   );
@@ -1900,6 +1907,7 @@ export function Workbench() {
       setStoppingBuild(false);
       setUploadResult(null);
       setBusyAction("build");
+      setBuildStartedAt(Date.now());
       setShowBottomPanel(true);
       setBottomTab("build");
       setLastBuildWorkspace(workspace);
@@ -2087,6 +2095,7 @@ export function Workbench() {
         setStoppingBuild(false);
         if (!(ok && !signal.aborted && options?.keepBusyOnSuccess)) {
           setBusyAction(null);
+          setBuildStartedAt(null);
         }
       }
     },
@@ -2198,6 +2207,7 @@ export function Workbench() {
     if (!buildResult.ok || !buildResult.snapshot) return;
 
     setBusyAction("flash");
+    setBuildStartedAt(null);
     setShowBottomPanel(true);
     setBottomTab("build");
     try {
@@ -2238,6 +2248,7 @@ export function Workbench() {
       appendBuildLog(`\nUpload failed: ${err instanceof Error ? err.message : String(err)}\n`);
     } finally {
       setBusyAction(null);
+      setBuildStartedAt(null);
     }
   };
 
@@ -2324,13 +2335,24 @@ export function Workbench() {
   const isExamplesWorkspace = !workspace.isLocal && !workspace.id.startsWith("imported:");
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const isBusy = busyAction !== null || projectDialog !== null;
+  const bootWaitStatus: WaitStatusData | null =
+    runtimeState.status === "booting"
+      ? describeWaitStatus(runtimeState.stageLabel, bootElapsedMs, runtimeState.downloadProgress)
+      : null;
+  const buildWaitStatus: WaitStatusData | null =
+    busyAction === "build" && buildStartedAt !== null
+      ? describeWaitStatus("Building sketch…", buildElapsedMs)
+      : bootWaitStatus;
+
   // Shown in Build Output before the first build: why Verify is unavailable, or how to start.
   const buildPlaceholder = vmProblem
     ? vmProblem
     : vmDeferred
       ? "Tap Verify or Run to start the build tools."
       : runtimeState.status !== "ready"
-        ? "Starting build tools… Verify is available once they are ready."
+        ? bootWaitStatus
+          ? "Verify is available once they are ready."
+          : "Starting build tools… Verify is available once they are ready."
         : !isVmReady
           ? "Mounting project..."
           : (buildBlockedReason ?? "Click Verify to compile.");
@@ -2467,7 +2489,12 @@ export function Workbench() {
     busyAction === "build"
       ? { text: "Building…", className: "text-fg-muted" }
       : pendingMobileAction
-        ? { text: "Starting build tools…", className: "text-fg-muted" }
+        ? {
+            text: bootWaitStatus
+              ? `${bootWaitStatus.label} · ${bootWaitStatus.elapsed}`
+              : "Starting build tools…",
+            className: "text-fg-muted",
+          }
         : vmProblem
           ? { text: "Build tools didn't start", className: "text-err" }
           : lastBuildSummary
@@ -2578,6 +2605,7 @@ export function Workbench() {
       onClosePanel={isNarrow ? undefined : () => setShowBottomPanel(false)}
       buildLogs={buildLogs}
       buildPlaceholder={buildPlaceholder}
+      buildWaitStatus={buildWaitStatus}
       onClearBuildLogs={() => {
         setBuildLogs("");
         setLastBuildLog("");
@@ -3010,6 +3038,7 @@ export function Workbench() {
                     lastBuildSummary={lastBuildSummary}
                     uploadState={uploadState}
                     vmError={vmProblem}
+                    bootStatus={bootWaitStatus}
                     onRetryBoot={() => void rebootVm(machineSettings)}
                     onOpenSettings={() => setSettingsOpen(true)}
                     platformio={
@@ -3059,17 +3088,23 @@ export function Workbench() {
                   className={cx(statusChip, vmProblem && "text-err")}
                   title={vmProblem ?? runtimeState.stageLabel}
                 >
-                  <StatusDot
-                    tone={vmProblem ? "err" : vmTone}
-                    pulse={!vmProblem && vmTone === "warn"}
-                  />
-                  <span>
-                    {runtimeState.status === "error"
-                      ? "Build tools failed"
-                      : vmStopped
-                        ? "Build tools stopped"
-                        : "Starting build tools"}
-                  </span>
+                  {bootWaitStatus ? (
+                    <WaitStatus status={bootWaitStatus} compact />
+                  ) : (
+                    <>
+                      <StatusDot
+                        tone={vmProblem ? "err" : vmTone}
+                        pulse={!vmProblem && vmTone === "warn"}
+                      />
+                      <span>
+                        {runtimeState.status === "error"
+                          ? "Build tools failed"
+                          : vmStopped
+                            ? "Build tools stopped"
+                            : "Starting build tools"}
+                      </span>
+                    </>
+                  )}
                 </button>
               )}
 
