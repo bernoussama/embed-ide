@@ -114,7 +114,10 @@ function flushFrame(force = false): void {
     if (colors) frames.push({ partId: part.partId, colors });
   }
   if (frames.length > 0) {
-    post({ type: "neopixels", frames }, frames.map((frame) => frame.colors.buffer));
+    post(
+      { type: "neopixels", frames },
+      frames.map((frame) => frame.colors.buffer),
+    );
   }
   if (now - lastStats.at >= STATS_MS || force) {
     if (now > lastStats.at && running) {

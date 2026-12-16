@@ -280,8 +280,7 @@ export function resolveBindings(diagram: Diagram): PartBinding[] {
       }
       case "neopixel": {
         const pin = pinOf(partId, "DIN");
-        if (pin !== null)
-          bindings.push({ kind, partId, pin, pixels: neopixelPixels(part) });
+        if (pin !== null) bindings.push({ kind, partId, pin, pixels: neopixelPixels(part) });
         break;
       }
       case "pushbutton": {
