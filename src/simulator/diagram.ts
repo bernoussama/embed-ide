@@ -1,3 +1,4 @@
+import { parseI2CAddress } from "./i2c.ts";
 import { PART_SPECS, partSpec, type PartKind, type PartSpec } from "./parts.ts";
 import { ANALOG_PIN_BASE, parsePinLabel, pinLabel } from "./pins.ts";
 
@@ -43,7 +44,11 @@ export type PartBinding =
   /** Potentiometer wiper or light sensor AO driving analog `pin` (14-19). */
   | { kind: "potentiometer" | "photoresistor"; partId: string; pin: number }
   /** Passive buzzer sounding at the frequency `pin` toggles at. */
-  | { kind: "buzzer"; partId: string; pin: number };
+  | { kind: "buzzer"; partId: string; pin: number }
+  /** HD44780 16x2 LCD behind a PCF8574 I2C backpack. */
+  | { kind: "lcd1602"; partId: string; address: number }
+  /** SSD1306 128x64 I2C OLED. */
+  | { kind: "ssd1306"; partId: string; address: number };
 
 const BOARD_SIZE = { width: 274, height: 202 };
 
@@ -306,6 +311,23 @@ export function resolveBindings(diagram: Diagram): PartBinding[] {
         if (pin !== null) bindings.push({ kind, partId, pin });
         break;
       }
+      case "lcd1602": {
+        if (part.attrs.pins?.toLowerCase() === "i2c")
+          bindings.push({
+            kind,
+            partId,
+            address: parseI2CAddress(part.attrs.address, 0x27),
+          });
+        break;
+      }
+      case "ssd1306": {
+        bindings.push({
+          kind,
+          partId,
+          address: parseI2CAddress(part.attrs.address, 0x3c),
+        });
+        break;
+      }
       case undefined:
         break;
     }
@@ -399,14 +421,22 @@ export function addPart(
   while (ids.has(`${spec.idPrefix}${n}`)) n++;
   const partId = `${spec.idPrefix}${n}`;
 
-  const firstPin = pinLabel(pins[0]!);
-  const pos = placePart(diagram, board, spec, board.left + boardPinX(firstPin));
+  const targetX =
+    pins.length > 0
+      ? board.left + boardPinX(pinLabel(pins[0]!))
+      : board.left + BOARD_SIZE.width / 2;
+  const pos = placePart(diagram, board, spec, targetX);
   const part: DiagramPart = { id: partId, type: spec.type, ...pos, attrs: { ...spec.attrs } };
   const wires: DiagramConnection[] = [
     ...spec.signals.map((s, i) => ({
       from: `${partId}:${s.pin}`,
       to: `${board.id}:${pinLabel(pins[i]!)}`,
       color: s.color,
+    })),
+    ...(spec.fixed ?? []).map((wire) => ({
+      from: `${partId}:${wire.pin}`,
+      to: `${board.id}:${wire.boardPin}`,
+      color: wire.color,
     })),
     ...spec.gnd.map((pin) => ({
       from: `${partId}:${pin}`,

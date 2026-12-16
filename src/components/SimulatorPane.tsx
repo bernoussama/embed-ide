@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isBoardType, resolveBindings, type Diagram } from "../simulator/diagram.ts";
+import type { DisplayConfig } from "../simulator/display-state.ts";
 import { luxToVolts } from "../simulator/parts.ts";
 import { useBuzzerAudio } from "../simulator/use-buzzer-audio.ts";
 import type { SimulatorController } from "../simulator/use-simulator.ts";
@@ -59,7 +60,7 @@ export function SimulatorPane({
 }: SimulatorPaneProps) {
   const bindings = useMemo(() => resolveBindings(diagram), [diagram]);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { stats, setAnalog } = sim;
+  const { stats, setAnalog, setDisplays } = sim;
   const [muted, setMuted] = useState(false);
   const [partsOpen, setPartsOpen] = useState(false);
   const [lux, setLux] = useState<ReadonlyMap<string, number>>(new Map());
@@ -72,6 +73,19 @@ export function SimulatorPane({
       setAnalog(binding.pin, luxToVolts(lux.get(binding.partId) ?? Number(part?.attrs.lux ?? 500)));
     }
   }, [bindings, diagram, lux, setAnalog]);
+
+  const displayConfigs = useMemo(
+    () =>
+      bindings.flatMap((binding): DisplayConfig[] =>
+        binding.kind === "lcd1602" || binding.kind === "ssd1306"
+          ? [{ partId: binding.partId, kind: binding.kind, address: binding.address }]
+          : [],
+      ),
+    [bindings],
+  );
+  useEffect(() => {
+    setDisplays(displayConfigs);
+  }, [displayConfigs, setDisplays]);
 
   const buzzers = bindings.flatMap((b) => (b.kind === "buzzer" ? [sim.freq[b.pin] ?? 0] : []));
   useBuzzerAudio(buzzers, !muted && sim.loaded && stats.running);
@@ -181,6 +195,7 @@ export function SimulatorPane({
             levels={sim.levels}
             duty={sim.duty}
             freq={sim.freq}
+            displays={sim.displays}
             onPin={sim.setPin}
             onAnalog={sim.setAnalog}
             onChange={onDiagramChange}

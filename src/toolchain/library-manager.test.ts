@@ -31,6 +31,31 @@ describe("library manager", () => {
     ]);
   });
 
+  it("matches missing header names against library titles with spaces or suffixes", async () => {
+    const titled = compileArduinoLibraryIndex([
+      { name: "Adafruit SSD1306", version: "2.5.9", url: "https://example.test/a.zip" },
+      { name: "Adafruit SSD1306 EMULATOR", version: "0.1.0", url: "https://example.test/c.zip" },
+      { name: "Adafruit GFX Library", version: "2.0.1", url: "https://example.test/b.zip" },
+      { name: "BitBang_LiquidCrystal_I2C", version: "1.1.0", url: "https://example.test/d.zip" },
+      { name: "LiquidCrystal_I2C", version: "2.0.0", url: "https://example.test/e.zip" },
+    ]);
+    expect(
+      (await searchArduinoLibraries("Adafruit_SSD1306", { preloadedIndex: titled })).map(
+        (entry) => entry.name,
+      ),
+    ).toEqual(["Adafruit SSD1306", "Adafruit SSD1306 EMULATOR"]);
+    expect(
+      (await searchArduinoLibraries("Adafruit_GFX", { preloadedIndex: titled })).map(
+        (entry) => entry.name,
+      ),
+    ).toEqual(["Adafruit GFX Library"]);
+    expect(
+      (await searchArduinoLibraries("LiquidCrystal_I2C", { preloadedIndex: titled })).map(
+        (entry) => entry.name,
+      ),
+    ).toEqual(["LiquidCrystal_I2C", "BitBang_LiquidCrystal_I2C"]);
+  });
+
   it("marks PlatformIO packages absent from the resolver as unavailable", async () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request) => {
       if (String(url).includes("/search?"))

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { DisplayConfig, DisplayState } from "./display-state.ts";
 import { parseIntelHex } from "./intel-hex.ts";
 import { PIN_COUNT, PinLevel } from "./pins.ts";
 import type { FromWorker, SimStats, ToWorker } from "./protocol.ts";
@@ -13,6 +14,8 @@ export interface SimulatorState {
   duty: Float32Array;
   /** Per pin: toggle frequency in Hz (tone()); 0 when not oscillating. */
   freq: Float32Array;
+  /** Latest state per display part id. */
+  displays: ReadonlyMap<string, DisplayState>;
   stats: SimStats;
   error: string | null;
 }
@@ -26,6 +29,7 @@ const IDLE: SimulatorState = {
   levels: IDLE_LEVELS,
   duty: IDLE_ANALOG,
   freq: IDLE_ANALOG,
+  displays: new Map(),
   stats: IDLE_STATS,
   error: null,
 };
@@ -42,6 +46,8 @@ export interface SimulatorController extends SimulatorState {
   setPin: (pin: number, high: boolean) => void;
   setAnalog: (pin: number, volts: number) => void;
   sendSerial: (text: string) => void;
+  /** Replaces the I2C displays wired in the diagram. */
+  setDisplays: (configs: readonly DisplayConfig[]) => void;
 }
 
 /**
@@ -61,6 +67,8 @@ export function useSimulator(
 
   /** Latest part inputs (buttons, pots), replayed into each new worker so values set before a load aren't lost. */
   const inputsRef = useRef(new Map<string, ToWorker>());
+  /** Current I2C display configs, replayed into each new worker. */
+  const displayConfigsRef = useRef<DisplayConfig[]>([]);
 
   const send = useCallback((message: ToWorker, transfer: Transferable[] = []) => {
     workerRef.current?.postMessage(message, transfer);
@@ -84,6 +92,12 @@ export function useSimulator(
       const message = event.data;
       if (message.type === "pins") {
         setState((s) => ({ ...s, levels: message.levels, duty: message.duty, freq: message.freq }));
+      } else if (message.type === "displays") {
+        setState((s) => {
+          const displays = new Map(s.displays);
+          for (const state of message.states) displays.set(state.partId, state);
+          return { ...s, displays };
+        });
       } else if (message.type === "stats") setState((s) => ({ ...s, stats: message.stats }));
       else if (message.type === "serial-tx")
         serialCallbackRef.current(decoder.decode(message.bytes, { stream: true }));
@@ -93,6 +107,12 @@ export function useSimulator(
     worker.onerror = (event) =>
       setState((s) => ({ ...s, error: event.message || "Simulator worker crashed" }));
     for (const input of inputsRef.current.values()) worker.postMessage(input);
+    if (displayConfigsRef.current.length > 0) {
+      worker.postMessage({
+        type: "display-config",
+        configs: displayConfigsRef.current,
+      } satisfies ToWorker);
+    }
     workerRef.current = worker;
     return worker;
   }, []);
@@ -112,7 +132,13 @@ export function useSimulator(
         ensureWorker();
         send({ type: "load", flash }, [flash.buffer]);
         send({ type: "start" });
-        setState((s) => ({ ...s, loaded: true, programName, error: null }));
+        setState((s) => ({
+          ...s,
+          loaded: true,
+          programName,
+          displays: new Map(),
+          error: null,
+        }));
         programStartRef.current(programName);
       } catch (error) {
         setState((s) => ({ ...s, error: error instanceof Error ? error.message : String(error) }));
@@ -132,6 +158,14 @@ export function useSimulator(
     setAnalog: useCallback((pin, volts) => sendInput({ type: "analog", pin, volts }), [sendInput]),
     sendSerial: useCallback(
       (text) => send({ type: "serial-rx", bytes: new TextEncoder().encode(text) }),
+      [send],
+    ),
+    setDisplays: useCallback(
+      (configs) => {
+        const next = [...configs];
+        displayConfigsRef.current = next;
+        send({ type: "display-config", configs: next });
+      },
       [send],
     ),
   };

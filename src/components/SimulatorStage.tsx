@@ -21,6 +21,7 @@ import {
   type Diagram,
   type PartBinding,
 } from "../simulator/diagram.ts";
+import type { DisplayState } from "../simulator/display-state.ts";
 import { partSpec, type PartKind } from "../simulator/parts.ts";
 import { PinLevel } from "../simulator/pins.ts";
 
@@ -38,7 +39,43 @@ type WokwiElement = HTMLElement & {
   hasSignal?: boolean;
   led13?: boolean;
   ledPower?: boolean;
+  // wokwi-lcd1602
+  characters?: Uint8Array | number[];
+  cursor?: boolean;
+  blink?: boolean;
+  cursorX?: number;
+  cursorY?: number;
+  backlight?: boolean;
+  // wokwi-ssd1306
+  imageData?: ImageData;
+  redraw?: () => void;
 };
+
+const OLED_PIXEL = [232, 244, 255] as const;
+
+/** Draws an SSD1306 GDDRAM snapshot into the element's 128x64 canvas. */
+function applyOled(el: WokwiElement, state: Extract<DisplayState, { kind: "ssd1306" }>): void {
+  const image = el.imageData;
+  if (!image) return;
+  const pixels = image.data;
+  for (let page = 0; page < 8; page++) {
+    for (let col = 0; col < 128; col++) {
+      const byte = state.ram[page * 128 + col] ?? 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const y = page * 8 + bit;
+        const index = (y * 128 + col) * 4;
+        let lit = false;
+        if (state.displayOn) lit = state.entireOn || ((byte >> bit) & 1) !== 0;
+        if (state.invert && state.displayOn) lit = !lit;
+        pixels[index] = OLED_PIXEL[0];
+        pixels[index + 1] = OLED_PIXEL[1];
+        pixels[index + 2] = OLED_PIXEL[2];
+        pixels[index + 3] = lit ? 255 : 0;
+      }
+    }
+  }
+  el.redraw?.();
+}
 
 interface Rect {
   x: number;
@@ -168,6 +205,8 @@ interface StageProps {
   duty: Float32Array;
   /** Toggle frequency per pin in Hz (tone). */
   freq: Float32Array;
+  /** Latest state per display part id. */
+  displays: ReadonlyMap<string, DisplayState>;
   onPin: (pin: number, high: boolean) => void;
   onAnalog: (pin: number, volts: number) => void;
   /** A part was moved or deleted on the canvas. */
@@ -189,6 +228,7 @@ export function SimulatorStage({
   levels,
   duty,
   freq,
+  displays,
   onPin,
   onAnalog,
   onChange,
@@ -399,6 +439,28 @@ export function SimulatorStage({
       el.led13 = levels[13] === PinLevel.High;
     }
   }, [levels, duty, freq, bindings, diagram, layout]);
+
+  // Reflect I2C display state onto LCD characters/cursor and the OLED framebuffer.
+  useEffect(() => {
+    for (const [partId, state] of displays) {
+      const el = elements.current.get(partId);
+      if (!el) continue;
+      if (state.kind === "lcd1602") {
+        const characters = new Uint8Array(32);
+        for (let i = 0; i < 32; i++) {
+          characters[i] = state.displayOn ? (state.characters[i] ?? 0x20) : 0x20;
+        }
+        el.characters = characters;
+        el.cursor = state.displayOn && state.cursor;
+        el.blink = state.displayOn && state.blink;
+        el.cursorX = state.cursorX;
+        el.cursorY = state.cursorY;
+        el.backlight = state.backlight;
+      } else {
+        applyOled(el, state);
+      }
+    }
+  }, [displays, layout]);
 
   return (
     <div

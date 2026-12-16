@@ -2,6 +2,10 @@ import { MemoryFs } from "unkernel/web";
 import {
   STARTER_BLINK_AVR,
   STARTER_BLINK_ESP32,
+  STARTER_LCD_HELLO,
+  STARTER_LCD_HELLO_DIAGRAM,
+  STARTER_OLED_HELLO,
+  STARTER_OLED_HELLO_DIAGRAM,
   STARTER_README,
   STARTER_SIM_DEMO,
   STARTER_SIM_DEMO_DIAGRAM,
@@ -46,6 +50,14 @@ export class MemoryWorkspaceBackend implements WorkspaceBackend {
             "simulator-demo": {
               "simulator-demo.ino": STARTER_SIM_DEMO,
               "diagram.json": STARTER_SIM_DEMO_DIAGRAM,
+            },
+            "lcd-hello": {
+              "lcd-hello.ino": STARTER_LCD_HELLO,
+              "diagram.json": STARTER_LCD_HELLO_DIAGRAM,
+            },
+            "oled-hello": {
+              "oled-hello.ino": STARTER_OLED_HELLO,
+              "diagram.json": STARTER_OLED_HELLO_DIAGRAM,
             },
           });
   }
