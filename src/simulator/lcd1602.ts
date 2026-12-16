@@ -145,11 +145,7 @@ export class Lcd1602 implements I2CDevice {
       const displayOn = (command & 0x04) !== 0;
       const cursorOn = (command & 0x02) !== 0;
       const blinkOn = (command & 0x01) !== 0;
-      if (
-        displayOn !== this.displayOn ||
-        cursorOn !== this.cursorOn ||
-        blinkOn !== this.blinkOn
-      ) {
+      if (displayOn !== this.displayOn || cursorOn !== this.cursorOn || blinkOn !== this.blinkOn) {
         this.displayOn = displayOn;
         this.cursorOn = cursorOn;
         this.blinkOn = blinkOn;

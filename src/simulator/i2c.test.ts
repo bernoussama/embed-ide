@@ -31,22 +31,13 @@ describe("I2CBus", () => {
     bus.writeByte(0xaf);
     bus.stop();
     expect(received).toEqual([0xaf]);
-    expect(calls).toEqual([
-      ["start"],
-      ["connect", true],
-      ["write", true],
-      ["stop"],
-    ]);
+    expect(calls).toEqual([["start"], ["connect", true], ["write", true], ["stop"]]);
 
     calls.length = 0;
     bus.start();
     bus.connectToSlave(0x27, true);
     bus.writeByte(0x01);
-    expect(calls).toEqual([
-      ["start"],
-      ["connect", false],
-      ["write", false],
-    ]);
+    expect(calls).toEqual([["start"], ["connect", false], ["write", false]]);
   });
 
   it("reads from devices and falls back to 0xff when nothing answers", () => {
@@ -61,21 +52,13 @@ describe("I2CBus", () => {
     bus.start();
     bus.connectToSlave(0x20, false);
     bus.readByte();
-    expect(calls).toEqual([
-      ["start"],
-      ["connect", true],
-      ["read", 0x5a],
-    ]);
+    expect(calls).toEqual([["start"], ["connect", true], ["read", 0x5a]]);
 
     calls.length = 0;
     bus.start();
     bus.connectToSlave(0x21, false);
     bus.readByte();
-    expect(calls).toEqual([
-      ["start"],
-      ["connect", false],
-      ["read", 0xff],
-    ]);
+    expect(calls).toEqual([["start"], ["connect", false], ["read", 0xff]]);
   });
 
   it("parses hex or decimal diagram addresses with safe defaults", () => {

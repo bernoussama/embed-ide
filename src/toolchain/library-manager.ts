@@ -81,7 +81,8 @@ export async function searchArduinoLibraries(
     .flatMap((entries) => {
       const entry = entries[0];
       if (!entry) return [];
-      const searchable = `${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""}`.toLowerCase();
+      const searchable =
+        `${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""}`.toLowerCase();
       if (
         term &&
         !searchable.includes(term) &&

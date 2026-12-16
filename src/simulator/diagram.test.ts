@@ -185,9 +185,7 @@ it("binds I2C displays with their diagram addresses and wires added displays to 
   const added = addPart(DEFAULT_DIAGRAM, "ssd1306", []);
   expect(added.partId).toBe("oled1");
   expect(
-    added.diagram.connections
-      .filter((c) => c.from.startsWith("oled1:"))
-      .map((c) => [c.from, c.to]),
+    added.diagram.connections.filter((c) => c.from.startsWith("oled1:")).map((c) => [c.from, c.to]),
   ).toEqual([
     ["oled1:DATA", "uno:A4"],
     ["oled1:CLK", "uno:A5"],
