@@ -24,6 +24,7 @@ interface UnkernelSettingsModalProps {
   onOpenShell: () => void;
   onReplayTour?: () => void;
   onShowPin?: () => void;
+  onReportProblem?: () => void;
 }
 
 export function UnkernelSettingsModal({
@@ -37,6 +38,7 @@ export function UnkernelSettingsModal({
   onOpenShell,
   onReplayTour,
   onShowPin,
+  onReportProblem,
 }: UnkernelSettingsModalProps) {
   const hwConcurrency = typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
   const deviceMemory =
@@ -337,6 +339,7 @@ export function UnkernelSettingsModal({
                 Replay Pin tour
               </Button>
             )}
+            {onReportProblem && <Button onClick={onReportProblem}>Report a problem</Button>}
             <button
               type="button"
               onClick={() =>
