@@ -2,7 +2,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { router } from "./routes/router.tsx";
-import { initTelemetry } from "./telemetry/umami.ts";
+import { initTelemetry, trackEventOnce } from "./telemetry/umami.ts";
 import "./styles.css";
 
 const rootEl = document.getElementById("root");
@@ -17,6 +17,7 @@ createRoot(rootEl).render(
 );
 
 initTelemetry();
+trackEventOnce("app_opened");
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("/pwa-sw.js").catch((error: unknown) => {

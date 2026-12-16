@@ -73,7 +73,9 @@ export async function searchArduinoLibraries(
       const entry = entries[0];
       if (!entry) return [];
       if (term) {
-        const haystack = searchKey(`${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""}`);
+        const haystack = searchKey(
+          `${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""} ${entry.sentence ?? ""}`,
+        );
         if (!termKey || !haystack.includes(termKey)) return [];
       }
       const versions = versionsOf(entries);
@@ -82,6 +84,7 @@ export async function searchArduinoLibraries(
         {
           name: entry.name,
           owner: entry.maintainer ?? entry.author,
+          description: entry.sentence,
           versions,
           latestVersion: versions[0]!,
           availability: "available" as const,

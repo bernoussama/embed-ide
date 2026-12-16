@@ -276,12 +276,12 @@ export function Meter({
 }) {
   const fill = tone === "err" ? "bg-err" : tone === "warn" ? "bg-warn" : "bg-accent";
   return (
-    <div className="h-1 overflow-hidden rounded-full bg-white/7">
-      <div
-        className={cx("h-full rounded-full transition-[width] duration-300", fill)}
+    <span className="block h-1 overflow-hidden rounded-full bg-white/7">
+      <span
+        className={cx("block h-full rounded-full transition-[width] duration-300", fill)}
         style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
       />
-    </div>
+    </span>
   );
 }
 

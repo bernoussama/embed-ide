@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -8,6 +9,35 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, lazyPlugins } from "vite-plus";
 
 const require = createRequire(import.meta.url);
+
+function resolveAppVersion(): string {
+  try {
+    const pkg = JSON.parse(
+      readFileSync(path.resolve(import.meta.dirname, "package.json"), "utf8"),
+    ) as {
+      version?: unknown;
+    };
+    return typeof pkg.version === "string" ? pkg.version : "";
+  } catch {
+    return "";
+  }
+}
+
+function resolveAppCommit(): string {
+  const fromEnv = process.env.GITHUB_SHA?.trim();
+  if (fromEnv) return fromEnv.slice(0, 7);
+  try {
+    return execFileSync("git", ["rev-parse", "--short=7", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+const APP_VERSION = resolveAppVersion();
+const APP_COMMIT = resolveAppCommit();
 
 const ISOLATION_HEADERS: Record<string, string> = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -228,6 +258,10 @@ function embedIdeAssetsPlugin(): Plugin {
 }
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(APP_VERSION),
+    __APP_COMMIT__: JSON.stringify(APP_COMMIT),
+  },
   // Vendored agent skills and generated design mockups keep their own formatting.
   fmt: { ignorePatterns: [".agents/**", "docs/design/**"] },
   lint: {
