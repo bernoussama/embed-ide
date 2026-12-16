@@ -17,6 +17,13 @@ import {
 import type { ImportedFsMutation } from "../fs/imported-folder-fs.ts";
 import { createNewProjectFiles } from "../fs/new-project.ts";
 import {
+  createShareUrl,
+  decodeShareProject,
+  isShareableFilePath,
+  parseShareHash,
+  type SharedFile,
+} from "../fs/share-link.ts";
+import {
   clearProjectBoardFqbn,
   ensureDirectoryPermission,
   loadProjectBoardFqbn,
@@ -118,6 +125,7 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
+  ShareIcon,
   SidebarLeftIcon,
   SidebarRightIcon,
   UploadIcon,
@@ -187,6 +195,32 @@ export function inferSketchDirectory(
     }
   }
   return sketchDirs[0] ?? "/";
+}
+
+function describeSharedProject(files: readonly SharedFile[]): {
+  sketchPath: string | null;
+  sketchDir: string;
+  sketchName: string;
+  hasDiagram: boolean;
+} {
+  const sketchFile = files
+    .filter((file) => file.path.toLowerCase().endsWith(".ino"))
+    .sort((a, b) => {
+      const depthDiff = a.path.split("/").length - b.path.split("/").length;
+      return depthDiff !== 0 ? depthDiff : a.path.localeCompare(b.path);
+    })[0];
+  const hasDiagram = files.some(
+    (file) => (file.path.split("/").pop() ?? "").toLowerCase() === "diagram.json",
+  );
+  if (!sketchFile) {
+    return { sketchPath: null, sketchDir: "/", sketchName: "Shared project", hasDiagram };
+  }
+  const sketchPath = `/${sketchFile.path}`;
+  const slash = sketchPath.lastIndexOf("/");
+  const sketchDir = slash <= 0 ? "/" : sketchPath.slice(0, slash);
+  const fileName = sketchFile.path.split("/").pop() ?? sketchFile.path;
+  const sketchName = fileName.replace(/\.ino$/i, "") || "Shared project";
+  return { sketchPath, sketchDir, sketchName, hasDiagram };
 }
 
 function stripTerminalAnsi(text: string): string {
@@ -368,6 +402,7 @@ export function Workbench() {
   if (initialHintRef.current === undefined) {
     initialHintRef.current = loadWorkspaceSessionHint();
   }
+  const sharedBoardRef = useRef<{ workspaceId: string; fqbn: string } | null>(null);
 
   if (!runtimeRef.current) {
     runtimeRef.current = new EmbeddedKernelRuntime();
@@ -458,6 +493,13 @@ export function Workbench() {
     null,
   );
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [pendingShareOpen, setPendingShareOpen] = useState<{
+    workspaceId: string;
+    sketchPath: string | null;
+    hasDiagram: boolean;
+  } | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  const shareResetTimerRef = useRef<number | null>(null);
   const [projectDialog, setProjectDialog] = useState<"new" | "libraries" | null>(null);
   const [libraryQuery, setLibraryQuery] = useState("");
   const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
@@ -749,6 +791,33 @@ export function Workbench() {
   );
   const openFileRef = useRef(openFile);
   openFileRef.current = openFile;
+
+  // Finish opening a shared link once its new workspace tree is loaded.
+  useEffect(() => {
+    if (!pendingShareOpen || workspace.id !== pendingShareOpen.workspaceId) return;
+    if (workspace instanceof RestoringWorkspacePlaceholder) return;
+    if (pendingShareOpen.sketchPath && !allFilePaths.includes(pendingShareOpen.sketchPath)) {
+      return;
+    }
+    if (pendingShareOpen.sketchPath) {
+      void openFile(pendingShareOpen.sketchPath, workspace);
+    }
+    if (pendingShareOpen.hasDiagram) {
+      setShowRightInspector(true);
+      setRightTab("simulator");
+      setMobileTab("simulator");
+    }
+    setPendingShareOpen(null);
+  }, [pendingShareOpen, workspace, allFilePaths, openFile]);
+
+  useEffect(() => {
+    return () => {
+      if (shareResetTimerRef.current !== null) {
+        window.clearTimeout(shareResetTimerRef.current);
+      }
+    };
+  }, []);
+
   const getSourceAccess = useCallback(
     () => ({
       async readText(path: string) {
@@ -1023,8 +1092,11 @@ export function Workbench() {
     const targetKey = boardResolutionTargetKey;
     let cancelled = false;
     void (async () => {
-      const savedFqbn = await loadProjectBoardFqbn(boardPrefKey).catch(() => null);
+      const loadedFqbn = await loadProjectBoardFqbn(boardPrefKey).catch(() => null);
       if (cancelled) return;
+      const savedFqbn =
+        loadedFqbn ??
+        (sharedBoardRef.current?.workspaceId === workspace.id ? sharedBoardRef.current.fqbn : null);
 
       if (pioProject && activePioEnv) {
         if (savedFqbn && savedFqbn.trim().length > 0) {
@@ -1177,6 +1249,27 @@ export function Workbench() {
     let active = true;
     const rafId = requestAnimationFrame(() => {
       void (async () => {
+        const shareFragment = parseShareHash(window.location.hash);
+        let sharedProject: Awaited<ReturnType<typeof decodeShareProject>> | null = null;
+        if (shareFragment !== null) {
+          try {
+            sharedProject = await decodeShareProject(shareFragment);
+          } catch (error) {
+            if (!active) return;
+            setStatusNotice(
+              error instanceof Error ? error.message : "This share link is invalid or damaged.",
+            );
+          }
+          if (!active) return;
+          if (window.location.hash.startsWith("#share=")) {
+            window.history.replaceState(
+              null,
+              "",
+              `${window.location.pathname}${window.location.search}`,
+            );
+          }
+        }
+
         const hint = initialHintRef.current;
         const [portManager, detected, recent, persisted] = await Promise.all([
           ensurePortManager(),
@@ -1195,7 +1288,26 @@ export function Workbench() {
 
         let bootWorkspace: WorkspaceBackend | null = null;
         const currentWs = workspaceRef.current;
-        if (isWorkspaceBackend(currentWs)) {
+        if (sharedProject) {
+          const { MemoryWorkspaceBackend } = await import("../fs/starter-project.ts");
+          if (!active) return;
+          const { sketchPath, sketchDir, sketchName, hasDiagram } = describeSharedProject(
+            sharedProject.files,
+          );
+          const id = `shared:${crypto.randomUUID()}`;
+          const files = new Map(sharedProject.files.map((file) => [`/${file.path}`, file.content]));
+          sharedBoardRef.current = { workspaceId: id, fqbn: sharedProject.board };
+          await saveProjectBoardFqbn(`${id}:${sketchDir}`, sharedProject.board).catch(
+            () => undefined,
+          );
+          if (!active) return;
+          const sharedWorkspace = new MemoryWorkspaceBackend({ id, label: sketchName, files });
+          setWorkspace(sharedWorkspace);
+          setBoardResolution({ fqbn: sharedProject.board, source: "saved-preference" });
+          setPendingShareOpen({ workspaceId: id, sketchPath, hasDiagram });
+          setStatusNotice(`Opened shared project "${sketchName}".`);
+          bootWorkspace = sharedWorkspace;
+        } else if (isWorkspaceBackend(currentWs)) {
           bootWorkspace = currentWs;
         } else if (hint?.kind === "imported" && persisted) {
           // IndexedDB can commit just before the page closes and leave the hint behind.
@@ -1673,7 +1785,47 @@ export function Workbench() {
     return `Installed ${library.name}@${version}. Verify to compile.`;
   };
 
+  const handleShare = async () => {
+    if (shareCopied) return;
+    try {
+      const prefix = sketchDir === "/" ? "/" : `${sketchDir}/`;
+      const candidates = allFilePaths.filter(
+        (path) => path.startsWith(prefix) && isShareableFilePath(path),
+      );
+      if (candidates.length === 0) {
+        setStatusNotice("This project has no shareable sketch files.");
+        return;
+      }
+      const files: SharedFile[] = [];
+      for (const path of candidates) {
+        const tab = documents.tabs.find((candidate) => candidate.path === path);
+        const content = tab ? tab.content : await workspace.readFileText(path);
+        files.push({ path: path.slice(prefix.length), content });
+      }
+      const url = await createShareUrl(`${window.location.origin}${window.location.pathname}`, {
+        board: boardResolution.fqbn,
+        files,
+      });
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard access is unavailable in this browser.");
+      }
+      await navigator.clipboard.writeText(url);
+      setShareCopied(true);
+      setStatusNotice("Share link copied to clipboard.");
+      if (shareResetTimerRef.current !== null) {
+        window.clearTimeout(shareResetTimerRef.current);
+      }
+      shareResetTimerRef.current = window.setTimeout(() => {
+        setShareCopied(false);
+        shareResetTimerRef.current = null;
+      }, 2500);
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const handleChangeBoard = async (fqbn: string) => {
+    if (sharedBoardRef.current?.workspaceId === workspace.id) sharedBoardRef.current = null;
     setBoardResolution({ fqbn, source: "saved-preference" });
     setResolvedBoardKey(boardResolutionTargetKey);
     await saveProjectBoardFqbn(boardPrefKey, fqbn);
@@ -1831,7 +1983,10 @@ export function Workbench() {
       }
 
       const freshPrefKey = `${workspace.id}:${currentSketchDir}`;
-      const savedFqbn = await loadProjectBoardFqbn(freshPrefKey).catch(() => null);
+      const loadedFqbn = await loadProjectBoardFqbn(freshPrefKey).catch(() => null);
+      const savedFqbn =
+        loadedFqbn ??
+        (sharedBoardRef.current?.workspaceId === workspace.id ? sharedBoardRef.current.fqbn : null);
       const yamlCandidates =
         currentSketchDir === "/"
           ? ["/sketch.yaml"]
@@ -2636,6 +2791,8 @@ export function Workbench() {
           tab={mobileTab}
           onTabChange={setMobileTab}
           fileName={activeFileName}
+          onShare={() => void handleShare()}
+          shareCopied={shareCopied}
           outputTone={
             busyAction === "build"
               ? "warn"
@@ -2785,6 +2942,16 @@ export function Workbench() {
                 title="Import one or more files from your computer into the workspace"
               >
                 <span className="hidden sm:inline">Open File</span>
+              </Button>
+
+              <Button
+                variant="ghost"
+                icon={shareCopied ? <CheckIcon size={13} /> : <ShareIcon size={13} />}
+                onClick={() => void handleShare()}
+                disabled={workspace instanceof RestoringWorkspacePlaceholder}
+                title="Copy a link to this project (stored in the URL fragment, never sent to a server)"
+              >
+                {shareCopied ? "Copied" : "Share"}
               </Button>
 
               {workspace.isLocal && typeof window.showOpenFilePicker === "function" && (
