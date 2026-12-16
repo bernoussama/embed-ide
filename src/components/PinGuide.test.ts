@@ -15,7 +15,6 @@ const start = {
 
 describe("Pin’s simulator tour", () => {
   it("explains unavailable tools without directing users to a disabled action", () => {
-    expect(tourStep({ ...start, tools: "unsupported" }).target).toBe("compatibility");
     expect(tourStep({ ...start, tools: "failed" }).target).toBe("settings");
   });
 

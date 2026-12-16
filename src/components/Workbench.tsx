@@ -49,6 +49,11 @@ import {
   type WorkspaceEntry,
 } from "../fs/workspace.ts";
 import type { ConnectedBoardInfo, DevicePortManager } from "../hardware/device-port-manager.ts";
+import {
+  browserNoticeKind,
+  detectClientCapabilities,
+  flashBlockedReason,
+} from "../browser/capabilities.ts";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
   formatMemoryMiB,
@@ -99,6 +104,7 @@ import { readBuiltHex } from "../simulator/build-hex.ts";
 import { useSimulator } from "../simulator/use-simulator.ts";
 import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
+import { BrowserNotice, UnsupportedBrowserPage } from "./BrowserNotice.tsx";
 import { GitHubStarButton } from "./GitHubStarButton";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
 import { PinCompanion, PinGuide, usePinGuide } from "./PinGuide.tsx";
@@ -124,6 +130,7 @@ import {
   WarningIcon,
 } from "./icons.tsx";
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
+import { SimulatorExamplesPage } from "./SimulatorExamplesPage.tsx";
 import { SimulatorPane } from "./SimulatorPane.tsx";
 import {
   MobileWorkbench,
@@ -136,7 +143,6 @@ import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
 import {
   Badge,
   Button,
-  Callout,
   cx,
   HeaderTabs,
   IconButton,
@@ -374,6 +380,10 @@ export function Workbench() {
   }
 
   const [caps, setCaps] = useState<BrowserCapabilities | null>(null);
+  const [clientCaps] = useState(detectClientCapabilities);
+  const [showSimulatorExamples, setShowSimulatorExamples] = useState(false);
+  const flashReason = flashBlockedReason(clientCaps);
+  const canFlashHardware = Boolean(caps?.canFlashHardware) && !flashReason;
   const [runtimeState, setRuntimeState] = useState<KernelRuntimeState>(runtimeRef.current.state);
   const [mountedWorkspace, setMountedWorkspace] = useState<WorkspaceBackend | null>(null);
   const [machineSettings, setMachineSettings] = useState<Partial<MachineSettings> | null>(() =>
@@ -1707,6 +1717,10 @@ export function Workbench() {
   };
 
   const handleConnectBoard = async () => {
+    if (flashReason) {
+      setStatusNotice(flashReason);
+      return;
+    }
     const pm = await ensurePortManager();
     if (boardInfo) {
       await pm.disconnectPort();
@@ -1722,6 +1736,10 @@ export function Workbench() {
   };
 
   const handleConnectUsb = async () => {
+    if (flashReason) {
+      setStatusNotice(flashReason);
+      return;
+    }
     const pm = await ensurePortManager();
     if (boardInfo) {
       await pm.disconnectPort();
@@ -2165,6 +2183,10 @@ export function Workbench() {
       await executeBuild({ saveUf2: true });
       return;
     }
+    if (flashReason) {
+      setStatusNotice(flashReason);
+      return;
+    }
     if (buildBlockedReason) {
       setShowBottomPanel(true);
       setBottomTab("build");
@@ -2414,6 +2436,14 @@ export function Workbench() {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [buildBlockedReason, handleBuildAndFlash, isBusy, isVmReady, quickOpen, settingsOpen]);
 
+  const unsupportedBrowser = !clientCaps.jspi || (caps !== null && !caps.support.ok);
+  if (unsupportedBrowser && !showSimulatorExamples) {
+    return <UnsupportedBrowserPage onTrySimulator={() => setShowSimulatorExamples(true)} />;
+  }
+  if (unsupportedBrowser) {
+    return <SimulatorExamplesPage onBack={() => setShowSimulatorExamples(false)} />;
+  }
+
   const activeFileName = activePath ? (activePath.split("/").pop() ?? activePath) : "No file";
 
   const vmTone =
@@ -2421,32 +2451,8 @@ export function Workbench() {
   const statusChip =
     "inline-flex h-5 items-center gap-1.5 rounded-ctl px-1.5 whitespace-nowrap hover:bg-white/8 hover:text-fg-bright";
 
-  const capsBanner = caps &&
-    (!caps.support.ok ||
-      (!isNarrow && !cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
-      <div
-        data-pin="compatibility"
-        className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg"
-      >
-        {!caps.support.ok ? (
-          <span>
-            Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
-            Chrome/Edge 137+, Firefox 153+, or Safari 27+.
-          </span>
-        ) : caps.canUseWebUsb && caps.serialBlockedReason ? (
-          <span>
-            Edit, compile &amp; Direct USB (WebUSB) active. Web Serial disabled (
-            {caps.serialBlockedReason}). Use Direct USB for CH340/CP210x/FTDI/PL2303 boards.
-          </span>
-        ) : (
-          <span>
-            Edit &amp; compile active. USB flashing disabled (
-            {caps.serialBlockedReason ?? caps.usbBlockedReason ?? "unsupported browser"}). Use
-            desktop Chromium over HTTPS or localhost for USB flashing.
-          </span>
-        )}
-      </div>
-    );
+  const noticeKind = browserNoticeKind(clientCaps);
+  const browserNotice = noticeKind ? <BrowserNotice kind={noticeKind} /> : null;
   const statusBanner = statusNotice && (
     <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-border-strong bg-raised px-3 py-1.5 text-xs text-fg">
       <span>{statusNotice}</span>
@@ -2539,9 +2545,7 @@ export function Workbench() {
       }
       onCursorChange={setCursorPos}
       canBuild={isVmReady && !buildBlockedReason}
-      canFlash={
-        isVmReady && Boolean(cargoManifest || caps?.canFlashHardware) && !buildBlockedReason
-      }
+      canFlash={isVmReady && Boolean(cargoManifest || canFlashHardware) && !buildBlockedReason}
       busyAction={busyAction}
       isStoppingBuild={stoppingBuild}
       onBuild={() => void handleBuild()}
@@ -2549,6 +2553,7 @@ export function Workbench() {
       onBuildAndFlash={() => void handleBuildAndFlash()}
       showRunActions={!isNarrow && !(showRightInspector && rightTab === "hardware")}
       uploadLabel={cargoManifest ? "Save UF2…" : "Upload"}
+      uploadDisabledReason={flashReason}
       onDownloadFile={
         !workspace.isLocal ? (tab) => downloadTextFile(tab.name, tab.content) : undefined
       }
@@ -2656,11 +2661,11 @@ export function Workbench() {
               ? [{ label: "New project" }]
               : [{ label: "New project", onSelect: () => setProjectDialog("new") }]),
             { label: "Import files…", onSelect: () => fileInputRef.current?.click() },
-            { label: "Upload to board", detail: "Needs Chrome or Edge on a desktop" },
+            { label: "Upload to board", detail: "Needs desktop Chrome or Edge" },
           ]}
           banner={
             <>
-              {capsBanner}
+              {browserNotice}
               {statusBanner}
             </>
           }
@@ -2732,19 +2737,7 @@ export function Workbench() {
                   )}
                 </Panel>
               ) : null,
-            output: (
-              <>
-                {bottomDrawer}
-                <div className="mt-1.5 shrink-0">
-                  <Callout>
-                    <strong className="font-semibold text-fg-bright">
-                      Flashing a board needs a desktop.
-                    </strong>{" "}
-                    Open this project in Chrome or Edge on a computer to upload over USB.
-                  </Callout>
-                </div>
-              </>
-            ),
+            output: bottomDrawer,
           }}
         />
       ) : (
@@ -2891,7 +2884,7 @@ export function Workbench() {
             </div>
           )}
 
-          {capsBanner}
+          {browserNotice}
 
           {statusBanner}
 
@@ -3029,6 +3022,7 @@ export function Workbench() {
                         : null
                     }
                     buildBlockedReason={buildBlockedReason}
+                    flashBlockedReason={flashReason}
                   />
                 </div>
                 {/* Stays mounted while the Hardware tab shows so the stage keeps its state. */}
@@ -3146,7 +3140,7 @@ export function Workbench() {
 
               <button
                 type="button"
-                disabled={!caps?.canFlashHardware || busyAction !== null || isConnectingBoard}
+                disabled={!canFlashHardware || busyAction !== null || isConnectingBoard}
                 onClick={() =>
                   void (!boardInfo && !caps?.canUseWebSerial && caps?.canUseWebUsb
                     ? handleConnectUsb()
@@ -3158,7 +3152,7 @@ export function Workbench() {
                   "disabled:opacity-40",
                   boardInfo && "bg-accent text-fg-bright hover:bg-accent-hover",
                 )}
-                title="Connect or disconnect board (Web Serial / Direct USB)"
+                title={flashReason ?? "Connect or disconnect board (Web Serial / Direct USB)"}
               >
                 {boardInfo ? (
                   <>
@@ -3182,15 +3176,7 @@ export function Workbench() {
         pin.phase !== "hidden" && (
           <PinGuide
             guide={pin}
-            tools={
-              caps?.support.ok === false
-                ? "unsupported"
-                : vmProblem
-                  ? "failed"
-                  : isVmReady && !buildBlockedReason
-                    ? "ready"
-                    : "starting"
-            }
+            tools={vmProblem ? "failed" : isVmReady && !buildBlockedReason ? "ready" : "starting"}
             inspector={showRightInspector ? rightTab : "closed"}
             building={busyAction === "build"}
             failed={lastBuildSummary?.target === uploadTarget && !lastBuildSummary.ok}

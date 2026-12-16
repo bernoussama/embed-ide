@@ -22,6 +22,11 @@ const SimulatorStage = lazy(() =>
   import("./SimulatorStage.tsx").then((m) => ({ default: m.SimulatorStage })),
 );
 
+export interface SimulatorExampleOption {
+  id: string;
+  label: string;
+}
+
 interface SimulatorPaneProps {
   sim: SimulatorController;
   diagram: Diagram;
@@ -37,6 +42,11 @@ interface SimulatorPaneProps {
   /** The last build produced a simulatable (AVR) hex; otherwise Run builds first. */
   hasBuild: boolean;
   onRunBuild: () => void;
+  runTitle?: string;
+  /** Bundled simulator examples to show as buttons, e.g. when JSPI is unavailable. */
+  examples?: readonly SimulatorExampleOption[];
+  activeExampleId?: string;
+  onSelectExample?: (id: string) => void;
   /** Replaces the "Simulator" header title, e.g. with the right sidebar tabs. */
   headerTitle?: ReactNode;
   /** Closes the sidebar; the loaded program keeps running. Omit to hide the close button. */
@@ -54,6 +64,10 @@ export function SimulatorPane({
   canRun,
   hasBuild,
   onRunBuild,
+  runTitle,
+  examples,
+  activeExampleId,
+  onSelectExample,
   headerTitle,
   onClose,
 }: SimulatorPaneProps) {
@@ -115,7 +129,7 @@ export function SimulatorPane({
             disabled={!canRun}
             data-pin="run"
             onClick={onRunBuild}
-            title={hasBuild ? "Run the last build" : "Build the sketch, then run it"}
+            title={runTitle ?? (hasBuild ? "Run the last build" : "Build the sketch, then run it")}
           >
             Run
           </Button>
@@ -172,6 +186,21 @@ export function SimulatorPane({
           }}
         />
       </div>
+
+      {examples && examples.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-3 py-1.5">
+          <span className="text-label uppercase text-fg-muted">Examples</span>
+          {examples.map((example) => (
+            <Button
+              key={example.id}
+              variant={example.id === activeExampleId ? "secondary" : "ghost"}
+              onClick={() => onSelectExample?.(example.id)}
+            >
+              {example.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div data-pin="stage" className="relative min-h-0 flex-1">
         <Suspense fallback={null}>
