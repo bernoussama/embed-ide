@@ -73,21 +73,17 @@ describe("HcSr04", () => {
     },
   );
 
-  it(
-    "ignores a TRIG pulse shorter than 10 us",
-    { timeout: 10_000 },
-    () => {
-      // Two out instructions (2 cycles) is far below the 160-cycle minimum.
-      const runner = new AvrRunner(triggerProgram(1));
-      new HcSr04(runner, 9, 10, 100);
-      let sawEcho = false;
-      runner.addPinListener((changed) => {
-        if (changed.includes(9) && !runner.pinHigh(9) && echoHigh(runner)) sawEcho = true;
-      });
-      runner.runCycles(0.01 * CLOCK_HZ);
-      expect(sawEcho).toBe(false);
-    },
-  );
+  it("ignores a TRIG pulse shorter than 10 us", { timeout: 10_000 }, () => {
+    // Two out instructions (2 cycles) is far below the 160-cycle minimum.
+    const runner = new AvrRunner(triggerProgram(1));
+    new HcSr04(runner, 9, 10, 100);
+    let sawEcho = false;
+    runner.addPinListener((changed) => {
+      if (changed.includes(9) && !runner.pinHigh(9) && echoHigh(runner)) sawEcho = true;
+    });
+    runner.runCycles(0.01 * CLOCK_HZ);
+    expect(sawEcho).toBe(false);
+  });
 
   it("updates the distance used by later measurements", () => {
     const runner = new AvrRunner(triggerProgram(60));

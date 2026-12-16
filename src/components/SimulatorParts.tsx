@@ -164,7 +164,9 @@ function PartRow({
           <TrashIcon size={13} />
         </IconButton>
       </div>
-      {multiPin && <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pb-1">{pinPickers}</div>}
+      {multiPin && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pb-1">{pinPickers}</div>
+      )}
       {spec?.kind === "photoresistor" && (
         <div className="flex items-center gap-2 pb-1.5">
           <input

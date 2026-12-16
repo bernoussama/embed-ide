@@ -229,10 +229,7 @@ export const SEGMENT_PINS = ["A", "B", "C", "D", "E", "F", "G", "DP"] as const;
  * Bitmask of lit segments from per-segment drive levels (0-1, or null when unwired).
  * A common-cathode segment lights on HIGH; a common-anode segment lights on LOW.
  */
-export function sevenSegmentMask(
-  levels: readonly (number | null)[],
-  commonAnode: boolean,
-): number {
+export function sevenSegmentMask(levels: readonly (number | null)[], commonAnode: boolean): number {
   let mask = 0;
   for (let i = 0; i < SEGMENT_PINS.length; i++) {
     const level = levels[i];

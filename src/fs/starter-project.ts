@@ -7,8 +7,6 @@ import {
   STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM,
   STARTER_SERVO_SWEEP,
   STARTER_SERVO_SWEEP_DIAGRAM,
-  STARTER_SERVO_LIBRARY_CPP,
-  STARTER_SERVO_LIBRARY_H,
   STARTER_SIM_DEMO,
   STARTER_SIM_DEMO_DIAGRAM,
   STARTER_ULTRASONIC_DISTANCE,
@@ -66,12 +64,6 @@ export class MemoryWorkspaceBackend implements WorkspaceBackend {
             "ultrasonic-distance": {
               "ultrasonic-distance.ino": STARTER_ULTRASONIC_DISTANCE,
               "diagram.json": STARTER_ULTRASONIC_DISTANCE_DIAGRAM,
-            },
-            libraries: {
-              Servo: {
-                "Servo.h": STARTER_SERVO_LIBRARY_H,
-                "Servo.cpp": STARTER_SERVO_LIBRARY_CPP,
-              },
             },
           });
   }

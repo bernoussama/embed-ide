@@ -220,137 +220,10 @@ export const STARTER_SIM_DEMO_DIAGRAM = `{
 }
 `;
 
-/**
- * Minimal Servo-compatible library (single servo on Timer1), so examples using
- * #include <Servo.h> compile with the shipped AVR toolchain image.
- */
-export const STARTER_SERVO_LIBRARY_H = `// Servo.h - minimal single-servo Timer1 implementation (MIT).
-#ifndef Servo_h
-#define Servo_h
-
-#include <Arduino.h>
-
-class Servo {
- public:
-  uint8_t attach(int pin);
-  uint8_t attach(int pin, int minUs, int maxUs);
-  void detach();
-  void write(int angle);
-  void writeMicroseconds(int us);
-  int read();
-  int readMicroseconds();
-  bool attached();
-};
-
-#endif
-`;
-
-export const STARTER_SERVO_LIBRARY_CPP = `// Servo.cpp - minimal single-servo Timer1 PWM implementation (MIT).
-// Timer1 runs in CTC mode at 2 MHz (0.5 us ticks); OCR1A alternates between
-// the high pulse width and the rest of the 20 ms frame.
-#include "Servo.h"
-#include <avr/interrupt.h>
-
-namespace {
-const uint16_t FRAME_TICKS = 40000;  // 20 ms at 2 MHz
-uint8_t servoPin = 255;
-int servoMinUs = 544;
-int servoMaxUs = 2400;
-int lastAngle = 0;
-int lastUs = 1500;
-volatile uint16_t pulseTicks = 3000;  // 1500 us
-volatile bool pulseHigh = false;
-volatile bool active = false;
-}
-
-ISR(TIMER1_COMPA_vect) {
-  if (!active) {
-    TIMSK1 &= ~_BV(OCIE1A);
-    return;
-  }
-  uint8_t mask = digitalPinToBitMask(servoPin);
-  volatile uint8_t* out = portOutputRegister(digitalPinToPort(servoPin));
-  if (pulseHigh) {
-    *out &= ~mask;
-    pulseHigh = false;
-    OCR1A = FRAME_TICKS - pulseTicks;
-  } else {
-    *out |= mask;
-    pulseHigh = true;
-    OCR1A = pulseTicks;
-  }
-}
-
-uint8_t Servo::attach(int pin) {
-  return attach(pin, 544, 2400);
-}
-
-uint8_t Servo::attach(int pin, int minUs, int maxUs) {
-  if (pin < 2 || pin > 19) return 0;
-  detach();
-  servoPin = (uint8_t)pin;
-  servoMinUs = minUs;
-  servoMaxUs = maxUs;
-  lastAngle = 0;
-  lastUs = 1500;
-  pulseTicks = 3000;
-  pinMode(pin, OUTPUT);
-  uint8_t mask = digitalPinToBitMask(pin);
-  volatile uint8_t* out = portOutputRegister(digitalPinToPort(pin));
-  uint8_t oldSREG = SREG;
-  cli();
-  *out |= mask;
-  pulseHigh = true;
-  active = true;
-  TCCR1A = 0;
-  TCCR1B = _BV(WGM12) | _BV(CS11);
-  TCNT1 = 0;
-  OCR1A = pulseTicks;
-  TIFR1 = _BV(OCF1A);
-  TIMSK1 |= _BV(OCIE1A);
-  SREG = oldSREG;
-  return 1;
-}
-
-void Servo::detach() {
-  if (!active && servoPin == 255) return;
-  TIMSK1 &= ~_BV(OCIE1A);
-  uint8_t oldSREG = SREG;
-  cli();
-  active = false;
-  pulseHigh = false;
-  SREG = oldSREG;
-  if (servoPin != 255) digitalWrite(servoPin, LOW);
-  servoPin = 255;
-}
-
-void Servo::write(int angle) {
-  if (angle < 0) angle = 0;
-  if (angle > 180) angle = 180;
-  lastAngle = angle;
-  long us = servoMinUs + ((long)(servoMaxUs - servoMinUs) * angle) / 180;
-  writeMicroseconds((int)us);
-}
-
-void Servo::writeMicroseconds(int us) {
-  if (us < servoMinUs) us = servoMinUs;
-  if (us > servoMaxUs) us = servoMaxUs;
-  lastUs = us;
-  uint16_t ticks = (uint16_t)(us * 2);
-  uint8_t oldSREG = SREG;
-  cli();
-  pulseTicks = ticks;
-  SREG = oldSREG;
-}
-
-int Servo::read() { return lastAngle; }
-int Servo::readMicroseconds() { return lastUs; }
-bool Servo::attached() { return active; }
-`;
-
-/** Servo sweep example: Servo.h on Timer1 out of D9. */
+/** Servo sweep example: Servo.h drives a servo on D9. */
 export const STARTER_SERVO_SWEEP = `/*
-  Servo sweep: Servo.h drives a servo on D9 (PWM, Timer1).
+  Servo sweep: drives a servo on D9.
+  Uses the Servo library. embed-ide installs it automatically for this example.
   Open the Simulator tab and press Run: the horn sweeps 0-180 degrees.
 */
 #include <Servo.h>
@@ -531,10 +404,9 @@ Built-in sketches ready to compile and flash over Web Serial:
 - \`blink-avr/blink-avr.ino\` — Arduino Uno / Nano (\`arduino:avr:uno\`)
 - \`blink-esp32/blink-esp32.ino\` — ESP32 Dev Module / S3 / C3 (\`esp32:esp32:esp32\`)
 - \`simulator-demo/simulator-demo.ino\` — Arduino Uno with LEDs, an RGB LED, a button, a switch, a knob, a light sensor and a buzzer. Open it and press **Run** in the Simulator tab; no board needed.
-- \`servo-sweep/servo-sweep.ino\` — Servo sweep on D9 (Servo.h).
+- \`servo-sweep/servo-sweep.ino\` — Servo sweep on D9 (Servo library).
 - \`seven-segment-counter/seven-segment-counter.ino\` — 7-segment display counting 0-9 on D2-D9.
 - \`ultrasonic-distance/ultrasonic-distance.ino\` — HC-SR04 distance sensor on D9/D10, printed in the Serial Monitor.
-- \`libraries/Servo\` — minimal Servo library (single servo on Timer1) used by the Servo example.
 
 Click **Open Folder** in the top bar anytime to mount a local project directory from your machine.
 `;
@@ -555,8 +427,6 @@ export class PreviewStarterWorkspace implements EditableWorkspace {
     ["/seven-segment-counter/diagram.json", STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM],
     ["/ultrasonic-distance/ultrasonic-distance.ino", STARTER_ULTRASONIC_DISTANCE],
     ["/ultrasonic-distance/diagram.json", STARTER_ULTRASONIC_DISTANCE_DIAGRAM],
-    ["/libraries/Servo/Servo.h", STARTER_SERVO_LIBRARY_H],
-    ["/libraries/Servo/Servo.cpp", STARTER_SERVO_LIBRARY_CPP],
   ]);
   readonly #dirs = new Set<string>([
     "/",
@@ -566,8 +436,6 @@ export class PreviewStarterWorkspace implements EditableWorkspace {
     "/servo-sweep",
     "/seven-segment-counter",
     "/ultrasonic-distance",
-    "/libraries",
-    "/libraries/Servo",
   ]);
 
   async listTree(): Promise<WorkspaceEntry[]> {

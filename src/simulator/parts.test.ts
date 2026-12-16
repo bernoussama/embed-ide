@@ -53,7 +53,12 @@ describe("parts catalog", () => {
     expect(sevenSegmentMask(digit2, false)).toBe(0b0101_1011);
     expect(sevenSegmentValues(0b0101_1011)).toEqual(digit2);
     // Common anode inverts the drive; unwired pins stay off.
-    expect(sevenSegmentMask(digit2.map((v) => 1 - v), true)).toBe(0b0101_1011);
+    expect(
+      sevenSegmentMask(
+        digit2.map((v) => 1 - v),
+        true,
+      ),
+    ).toBe(0b0101_1011);
     expect(sevenSegmentMask([0, null, null, null, null, null, null, null], true)).toBe(0b0000_0001);
     expect(sevenSegmentMask([1, null, null, null, null, null, null, null], true)).toBe(0);
   });

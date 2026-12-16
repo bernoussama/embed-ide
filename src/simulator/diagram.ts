@@ -50,7 +50,16 @@ export type PartBinding =
   | {
       kind: "seven-segment";
       partId: string;
-      segments: [number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null];
+      segments: [
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+      ];
       commonAnode: boolean;
     }
   /** HC-SR04 ultrasonic sensor: `trig` starts a measurement, `echo` stays high for its pulse. */
