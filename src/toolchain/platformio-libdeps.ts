@@ -53,6 +53,7 @@ export interface ArduinoIndexEntry {
   version: string;
   author?: string;
   maintainer?: string;
+  sentence?: string;
   repository?: string;
   url: string;
   checksum?: string;
@@ -398,6 +399,7 @@ export function compileArduinoLibraryIndex(
       version: entry.version,
       ...(entry.author ? { author: entry.author } : {}),
       ...(entry.maintainer ? { maintainer: entry.maintainer } : {}),
+      ...(entry.sentence ? { sentence: entry.sentence } : {}),
       ...(entry.repository ? { repository: entry.repository } : {}),
       url: entry.url,
       ...(entry.checksum ? { checksum: entry.checksum } : {}),

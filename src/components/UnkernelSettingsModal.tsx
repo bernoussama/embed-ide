@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import { formatDownloadProgress } from "../kernel/boot-progress.ts";
 import {
   CPU_STEPS,
   formatMemoryMiB,
@@ -105,7 +106,9 @@ export function UnkernelSettingsModal({
       ? `Running · Debian, ${runtimeState.cpus} CPUs, ${formatMemoryMiB(runtimeState.memoryMiB)}`
       : runtimeState.status === "error"
         ? `Failed: ${runtimeState.errorMessage ?? runtimeState.stageLabel}`
-        : runtimeState.stageLabel;
+        : runtimeState.downloadProgress
+          ? `${runtimeState.stageLabel} · ${formatDownloadProgress(runtimeState.downloadProgress)}`
+          : runtimeState.stageLabel;
 
   return (
     <div

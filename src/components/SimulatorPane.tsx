@@ -186,7 +186,7 @@ export function SimulatorPane({
             onChange={onDiagramChange}
           />
         </Suspense>
-        <div className="pointer-events-none absolute inset-x-2 top-2 flex max-h-[calc(100%-1rem)] flex-col items-start gap-1 *:pointer-events-auto">
+        <div className="pointer-events-none absolute inset-2 flex flex-col items-start gap-1 *:pointer-events-auto">
           <Button
             variant="secondary"
             aria-expanded={partsOpen}
@@ -196,7 +196,7 @@ export function SimulatorPane({
             Parts ({diagram.parts.filter((p) => !isBoardType(p.type)).length})
           </Button>
           {partsOpen && (
-            <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-card border border-border-strong bg-card shadow-popover">
+            <div className="flex max-h-[40%] min-h-0 w-full flex-col overflow-hidden rounded-card border border-border-strong bg-card shadow-popover">
               <SimulatorParts
                 diagram={diagram}
                 onChange={onDiagramChange}

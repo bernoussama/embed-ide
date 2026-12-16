@@ -94,7 +94,7 @@ interface MonacoCanvasProps {
   getSourceAccess: () => CppSourceAccess;
   getKernel: () => KernelHandle | null;
   getTargetFamily: () => "avr" | "esp32" | null;
-  onStatus?: (message: string) => void;
+  onStatus?: (message: string | null) => void;
   onChangeContent: (path: string, value: string) => void;
   onSaveFile: (path: string) => void;
   onCursorChange?: (pos: { line: number; column: number }) => void;
