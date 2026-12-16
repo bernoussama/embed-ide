@@ -196,7 +196,7 @@ export function SimulatorPane({
             Parts ({diagram.parts.filter((p) => !isBoardType(p.type)).length})
           </Button>
           {partsOpen && (
-            <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-card border border-border-strong bg-card shadow-popover">
+            <div className="flex max-h-24 min-h-0 w-full flex-col overflow-hidden rounded-card border border-border-strong bg-card shadow-popover">
               <SimulatorParts
                 diagram={diagram}
                 onChange={onDiagramChange}
