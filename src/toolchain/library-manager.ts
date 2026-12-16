@@ -56,23 +56,28 @@ async function indexFor(options: LibrarySearchOptions): Promise<CompiledArduinoI
   return index;
 }
 
+/** Lowercase alphanumerics only, so "Adafruit_NeoPixel" matches "Adafruit NeoPixel". */
+function searchKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 export async function searchArduinoLibraries(
   query: string,
   options: LibrarySearchOptions = {},
 ): Promise<LibrarySearchResult[]> {
   const index = await indexFor(options);
-  const term = query.trim().toLowerCase();
+  const term = query.trim();
+  const termKey = searchKey(term);
   return [...index.byName.values()]
     .flatMap((entries) => {
       const entry = entries[0];
-      if (
-        !entry ||
-        (term &&
-          !`${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""}`
-            .toLowerCase()
-            .includes(term))
-      )
-        return [];
+      if (!entry) return [];
+      if (term) {
+        const haystack = searchKey(
+          `${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""}`,
+        );
+        if (!termKey || !haystack.includes(termKey)) return [];
+      }
       const versions = versionsOf(entries);
       if (!versions.length) return [];
       return [

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseIntelHex } from "./intel-hex.ts";
 import { PIN_COUNT, PinLevel } from "./pins.ts";
-import type { FromWorker, SimStats, ToWorker } from "./protocol.ts";
+import type { FromWorker, NeopixelPartConfig, SimStats, ToWorker } from "./protocol.ts";
 
 export interface SimulatorState {
   /** A program is loaded in the worker (running or paused). */
@@ -13,6 +13,8 @@ export interface SimulatorState {
   duty: Float32Array;
   /** Per pin: toggle frequency in Hz (tone()); 0 when not oscillating. */
   freq: Float32Array;
+  /** Latest latched NeoPixel colors per part id (RGB triples, 0-255). */
+  neopixels: ReadonlyMap<string, Uint8Array>;
   stats: SimStats;
   error: string | null;
 }
@@ -20,12 +22,14 @@ export interface SimulatorState {
 const IDLE_STATS: SimStats = { running: false, simSeconds: 0, speedPct: 0 };
 const IDLE_LEVELS = new Uint8Array(PIN_COUNT).fill(PinLevel.Input);
 const IDLE_ANALOG = new Float32Array(PIN_COUNT);
+const IDLE_NEOPIXELS: ReadonlyMap<string, Uint8Array> = new Map();
 const IDLE: SimulatorState = {
   loaded: false,
   programName: null,
   levels: IDLE_LEVELS,
   duty: IDLE_ANALOG,
   freq: IDLE_ANALOG,
+  neopixels: IDLE_NEOPIXELS,
   stats: IDLE_STATS,
   error: null,
 };
@@ -41,6 +45,7 @@ export interface SimulatorController extends SimulatorState {
   unload: () => void;
   setPin: (pin: number, high: boolean) => void;
   setAnalog: (pin: number, volts: number) => void;
+  setNeopixels: (parts: NeopixelPartConfig[]) => void;
   sendSerial: (text: string) => void;
 }
 
@@ -61,6 +66,8 @@ export function useSimulator(
 
   /** Latest part inputs (buttons, pots), replayed into each new worker so values set before a load aren't lost. */
   const inputsRef = useRef(new Map<string, ToWorker>());
+  /** Latest NeoPixel wiring, replayed into each new worker for the same reason. */
+  const neopixelsRef = useRef<Extract<ToWorker, { type: "neopixels-config" }> | null>(null);
 
   const send = useCallback((message: ToWorker, transfer: Transferable[] = []) => {
     workerRef.current?.postMessage(message, transfer);
@@ -85,7 +92,13 @@ export function useSimulator(
       if (message.type === "pins") {
         setState((s) => ({ ...s, levels: message.levels, duty: message.duty, freq: message.freq }));
       } else if (message.type === "stats") setState((s) => ({ ...s, stats: message.stats }));
-      else if (message.type === "serial-tx")
+      else if (message.type === "neopixels") {
+        setState((s) => {
+          const neopixels = new Map(s.neopixels);
+          for (const frame of message.frames) neopixels.set(frame.partId, frame.colors);
+          return { ...s, neopixels };
+        });
+      } else if (message.type === "serial-tx")
         serialCallbackRef.current(decoder.decode(message.bytes, { stream: true }));
       else
         setState((s) => ({ ...s, error: message.message, stats: { ...s.stats, running: false } }));
@@ -93,6 +106,7 @@ export function useSimulator(
     worker.onerror = (event) =>
       setState((s) => ({ ...s, error: event.message || "Simulator worker crashed" }));
     for (const input of inputsRef.current.values()) worker.postMessage(input);
+    if (neopixelsRef.current) worker.postMessage(neopixelsRef.current);
     workerRef.current = worker;
     return worker;
   }, []);
@@ -112,7 +126,13 @@ export function useSimulator(
         ensureWorker();
         send({ type: "load", flash }, [flash.buffer]);
         send({ type: "start" });
-        setState((s) => ({ ...s, loaded: true, programName, error: null }));
+        setState((s) => ({
+          ...s,
+          loaded: true,
+          programName,
+          neopixels: IDLE_NEOPIXELS,
+          error: null,
+        }));
         programStartRef.current(programName);
       } catch (error) {
         setState((s) => ({ ...s, error: error instanceof Error ? error.message : String(error) }));
@@ -126,10 +146,21 @@ export function useSimulator(
     runHex,
     start: useCallback(() => send({ type: "start" }), [send]),
     pause: useCallback(() => send({ type: "pause" }), [send]),
-    reset: useCallback(() => send({ type: "reset" }), [send]),
+    reset: useCallback(() => {
+      setState((s) => ({ ...s, neopixels: IDLE_NEOPIXELS }));
+      send({ type: "reset" });
+    }, [send]),
     unload,
     setPin: useCallback((pin, high) => sendInput({ type: "pin", pin, high }), [sendInput]),
     setAnalog: useCallback((pin, volts) => sendInput({ type: "analog", pin, volts }), [sendInput]),
+    setNeopixels: useCallback(
+      (parts: NeopixelPartConfig[]) => {
+        const message = { type: "neopixels-config" as const, parts };
+        neopixelsRef.current = message;
+        send(message);
+      },
+      [send],
+    ),
     sendSerial: useCallback(
       (text) => send({ type: "serial-rx", bytes: new TextEncoder().encode(text) }),
       [send],

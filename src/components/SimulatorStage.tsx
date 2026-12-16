@@ -38,6 +38,7 @@ type WokwiElement = HTMLElement & {
   hasSignal?: boolean;
   led13?: boolean;
   ledPower?: boolean;
+  setPixel?: (pixel: number, color: { r: number; g: number; b: number }) => void;
 };
 
 interface Rect {
@@ -168,6 +169,8 @@ interface StageProps {
   duty: Float32Array;
   /** Toggle frequency per pin in Hz (tone). */
   freq: Float32Array;
+  /** Latest latched NeoPixel colors per part id (RGB triples, 0-255). */
+  neopixels: ReadonlyMap<string, Uint8Array>;
   onPin: (pin: number, high: boolean) => void;
   onAnalog: (pin: number, volts: number) => void;
   /** A part was moved or deleted on the canvas. */
@@ -189,6 +192,7 @@ export function SimulatorStage({
   levels,
   duty,
   freq,
+  neopixels,
   onPin,
   onAnalog,
   onChange,
@@ -227,14 +231,18 @@ export function SimulatorStage({
           unsupported.push(part.type);
           continue;
         }
+        const spec = partSpec(part.type);
         const el = document.createElement(part.type) as WokwiElement;
         for (const [key, value] of Object.entries(part.attrs)) el.setAttribute(key, value);
+        // The wokwi-led-ring element defaults to 16 pixels; keep it in sync with the binding default (8).
+        if (spec?.kind === "neopixel" && part.attrs.pixels === undefined)
+          el.setAttribute("pixels", spec.attrs.pixels ?? "");
         el.dataset.partId = part.id;
         const kept = inputValues.current.get(part.id);
         if (kept !== undefined) el.value = kept;
         el.style.display = "block";
         el.style.width = "max-content";
-        const kind = partSpec(part.type)?.kind;
+        const kind = spec?.kind;
         if (kind && CONTROL_SELECTOR[kind]) el.classList.add("nodrag", "nopan");
         created.set(part.id, el);
       }
@@ -385,6 +393,16 @@ export function SimulatorStage({
         el.ledRed = level(r);
         el.ledGreen = level(g);
         el.ledBlue = level(b);
+      } else if (binding.kind === "neopixel") {
+        const colors = neopixels.get(binding.partId);
+        for (let i = 0; i < binding.pixels; i++) {
+          const offset = i * 3;
+          el.setPixel?.(i, {
+            r: (colors?.[offset] ?? 0) / 255,
+            g: (colors?.[offset + 1] ?? 0) / 255,
+            b: (colors?.[offset + 2] ?? 0) / 255,
+          });
+        }
       } else if (binding.kind === "buzzer") {
         el.hasSignal = (freq[binding.pin] ?? 0) > 0;
       } else if (binding.kind === "photoresistor") {
@@ -398,7 +416,7 @@ export function SimulatorStage({
       el.ledPower = true;
       el.led13 = levels[13] === PinLevel.High;
     }
-  }, [levels, duty, freq, bindings, diagram, layout]);
+  }, [levels, duty, freq, neopixels, bindings, diagram, layout]);
 
   return (
     <div

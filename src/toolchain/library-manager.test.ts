@@ -22,6 +22,12 @@ const index = compileArduinoLibraryIndex([
     repository: "https://github.com/acme/Example",
   },
   { name: "Helper", version: "1.0.0", url: "https://example.test/helper.zip" },
+  {
+    name: "Adafruit NeoPixel",
+    version: "1.12.0",
+    url: "https://example.test/neopixel.zip",
+    repository: "https://github.com/adafruit/Adafruit_NeoPixel",
+  },
 ]);
 
 describe("library manager", () => {
@@ -29,6 +35,12 @@ describe("library manager", () => {
     expect(await searchArduinoLibraries("example", { preloadedIndex: index })).toMatchObject([
       { name: "Example", versions: ["2.0.0", "1.0.0"], availability: "available" },
     ]);
+  });
+
+  it("matches headers with underscores against spaced library names", async () => {
+    expect(
+      await searchArduinoLibraries("Adafruit_NeoPixel", { preloadedIndex: index }),
+    ).toMatchObject([{ name: "Adafruit NeoPixel", latestVersion: "1.12.0" }]);
   });
 
   it("marks PlatformIO packages absent from the resolver as unavailable", async () => {

@@ -2,6 +2,8 @@ import { MemoryFs } from "unkernel/web";
 import {
   STARTER_BLINK_AVR,
   STARTER_BLINK_ESP32,
+  STARTER_NEOPIXEL_RAINBOW,
+  STARTER_NEOPIXEL_RAINBOW_DIAGRAM,
   STARTER_README,
   STARTER_SIM_DEMO,
   STARTER_SIM_DEMO_DIAGRAM,
@@ -46,6 +48,10 @@ export class MemoryWorkspaceBackend implements WorkspaceBackend {
             "simulator-demo": {
               "simulator-demo.ino": STARTER_SIM_DEMO,
               "diagram.json": STARTER_SIM_DEMO_DIAGRAM,
+            },
+            "neopixel-rainbow": {
+              "neopixel-rainbow.ino": STARTER_NEOPIXEL_RAINBOW,
+              "diagram.json": STARTER_NEOPIXEL_RAINBOW_DIAGRAM,
             },
           });
   }

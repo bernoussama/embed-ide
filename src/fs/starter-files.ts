@@ -55,6 +55,7 @@ export const STARTER_SIM_DEMO = `/*
     - type r, g, b, w or x in Serial Monitor -> RGB LED red, green, blue, white, off
 
   A status line is printed every half second.
+  The NeoPixel ring (D7) is not driven by this sketch; see neopixel-rainbow.
 */
 
 const int BUTTON_PIN = 2;     // pushbutton to GND
@@ -193,7 +194,8 @@ export const STARTER_SIM_DEMO_DIAGRAM = `{
     {"type":"wokwi-slide-switch","id":"sw1","top":-90,"left":225,"attrs":{}},
     {"type":"wokwi-pushbutton","id":"btn1","top":-95,"left":285,"attrs":{"color":"blue","label":"D2"}},
     {"type":"wokwi-photoresistor-sensor","id":"ldr1","top":250,"left":-10,"attrs":{"lux":"500"}},
-    {"type":"wokwi-potentiometer","id":"pot1","top":245,"left":240,"attrs":{"value":"512"}}
+    {"type":"wokwi-potentiometer","id":"pot1","top":245,"left":240,"attrs":{"value":"512"}},
+    {"type":"wokwi-led-ring","id":"ring1","top":-270,"left":90,"attrs":{"pixels":"8"}}
   ],
   "connections": [
     ["night:A","uno:13","green",[]],
@@ -215,7 +217,62 @@ export const STARTER_SIM_DEMO_DIAGRAM = `{
     ["ldr1:GND","uno:GND.2","black",[]],
     ["pot1:SIG","uno:A1","blue",[]],
     ["pot1:VCC","uno:5V","red",[]],
-    ["pot1:GND","uno:GND.3","black",[]]
+    ["pot1:GND","uno:GND.3","black",[]],
+    ["ring1:DIN","uno:7","green",[]],
+    ["ring1:GND","uno:GND.1","black",[]],
+    ["ring1:VCC","uno:5V","red",[]]
+  ]
+}
+`;
+
+export const STARTER_NEOPIXEL_RAINBOW = `/*
+  NeoPixel rainbow: an 8-pixel WS2812B ring on D6.
+  Open the Simulator tab (right sidebar) and press Run.
+
+  This sketch uses the Adafruit NeoPixel library. Press Verify first: if the
+  library is not installed, the build reports "Adafruit_NeoPixel.h: No such
+  file or directory". Click "Find library", install "Adafruit NeoPixel", then
+  Verify and Run again.
+*/
+#include <Adafruit_NeoPixel.h>
+
+const int PIXEL_PIN = 6;
+const int PIXEL_COUNT = 8;
+
+Adafruit_NeoPixel ring(PIXEL_COUNT, PIXEL_PIN, NEO_GRB + NEO_KHZ800);
+
+void setup() {
+  Serial.begin(115200);
+  ring.begin();
+  ring.setBrightness(96);
+  ring.show();
+  Serial.println("NeoPixel rainbow ready");
+}
+
+void loop() {
+  uint32_t offset = millis() * 4;
+  for (int i = 0; i < PIXEL_COUNT; i++) {
+    uint16_t hue = (uint16_t)(offset + (uint32_t)i * 65536UL / PIXEL_COUNT);
+    ring.setPixelColor(i, ring.ColorHSV(hue, 255, 255));
+  }
+  ring.show();
+  delay(20);
+}
+`;
+
+/** Wokwi diagram.json for STARTER_NEOPIXEL_RAINBOW: an 8-pixel ring on D6. */
+export const STARTER_NEOPIXEL_RAINBOW_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-led-ring","id":"ring1","top":-160,"left":80,"attrs":{"pixels":"8","label":"D6"}}
+  ],
+  "connections": [
+    ["ring1:DIN","uno:6","green",[]],
+    ["ring1:GND","uno:GND.1","black",[]],
+    ["ring1:VCC","uno:5V","red",[]]
   ]
 }
 `;
@@ -227,6 +284,7 @@ Built-in sketches ready to compile and flash over Web Serial:
 - \`blink-avr/blink-avr.ino\` — Arduino Uno / Nano (\`arduino:avr:uno\`)
 - \`blink-esp32/blink-esp32.ino\` — ESP32 Dev Module / S3 / C3 (\`esp32:esp32:esp32\`)
 - \`simulator-demo/simulator-demo.ino\` — Arduino Uno with LEDs, an RGB LED, a button, a switch, a knob, a light sensor and a buzzer. Open it and press **Run** in the Simulator tab; no board needed.
+- \`neopixel-rainbow/neopixel-rainbow.ino\` — Arduino Uno driving an 8-pixel NeoPixel ring on D6. Install the Adafruit NeoPixel library when prompted, then press **Run**.
 
 Click **Open Folder** in the top bar anytime to mount a local project directory from your machine.
 `;
@@ -241,8 +299,16 @@ export class PreviewStarterWorkspace implements EditableWorkspace {
     ["/blink-esp32/blink-esp32.ino", STARTER_BLINK_ESP32],
     ["/simulator-demo/simulator-demo.ino", STARTER_SIM_DEMO],
     ["/simulator-demo/diagram.json", STARTER_SIM_DEMO_DIAGRAM],
+    ["/neopixel-rainbow/neopixel-rainbow.ino", STARTER_NEOPIXEL_RAINBOW],
+    ["/neopixel-rainbow/diagram.json", STARTER_NEOPIXEL_RAINBOW_DIAGRAM],
   ]);
-  readonly #dirs = new Set<string>(["/", "/blink-avr", "/blink-esp32", "/simulator-demo"]);
+  readonly #dirs = new Set<string>([
+    "/",
+    "/blink-avr",
+    "/blink-esp32",
+    "/simulator-demo",
+    "/neopixel-rainbow",
+  ]);
 
   async listTree(): Promise<WorkspaceEntry[]> {
     const walk = (dirPath: string): WorkspaceEntry[] => {
