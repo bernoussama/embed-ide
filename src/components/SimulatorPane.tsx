@@ -113,6 +113,7 @@ export function SimulatorPane({
             variant="primary"
             icon={<PlayIcon size={11} />}
             disabled={!canRun}
+            data-pin="run"
             onClick={onRunBuild}
             title={hasBuild ? "Run the last build" : "Build the sketch, then run it"}
           >
@@ -126,6 +127,7 @@ export function SimulatorPane({
           <Button
             variant="ghost"
             disabled={!canRun || !hasBuild}
+            data-pin="reload"
             onClick={onRunBuild}
             title="Load the last build again"
           >
@@ -171,7 +173,7 @@ export function SimulatorPane({
         />
       </div>
 
-      <div className="relative min-h-0 flex-1">
+      <div data-pin="stage" className="relative min-h-0 flex-1">
         <Suspense fallback={null}>
           <SimulatorStage
             diagram={diagram}

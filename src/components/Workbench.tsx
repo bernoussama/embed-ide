@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { DocumentConflict, DocumentSession } from "../editor/document-session.ts";
+import {
+  useSyncExternalStore,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { KernelHandle, Pty } from "unkernel/web";
 import {
   downloadTextFile,
@@ -92,6 +101,7 @@ import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
 import { GitHubStarButton } from "./GitHubStarButton";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
+import { PinCompanion, PinGuide, usePinGuide } from "./PinGuide.tsx";
 import { HardwareInspectorPane } from "./HardwareInspectorPane.tsx";
 import {
   CheckIcon,
@@ -385,7 +395,12 @@ export function Workbench() {
 
   const [recentRecord, setRecentRecord] = useState<SavedWorkspaceRecord | null>(null);
   const [tree, setTree] = useState<WorkspaceEntry[]>([]);
-  const [tabs, setTabs] = useState<EditorTab[]>([]);
+  const documents = useMemo(
+    () => new DocumentSession(workspace, () => workspaceRef.current === workspace),
+    [workspace],
+  );
+  const tabs = useSyncExternalStore(documents.subscribe, documents.snapshot);
+  const previousDocuments = useRef(documents);
   // One-time note that edits to the in-memory examples are lost on reload.
   const [examplesNote, setExamplesNote] = useState<"off" | "on" | "dismissed">("off");
   const [activePath, setActivePath] = useState<string | null>(null);
@@ -426,11 +441,13 @@ export function Workbench() {
   );
   // Result of the last upload (Rust: UF2 offered for saving), tagged with the target it went to. Reset by the next build.
   const [uploadResult, setUploadResult] = useState<{ ok: boolean; target: string } | null>(null);
+  const pin = usePinGuide();
   const uploadTargetRef = useRef("");
   const rebootInFlightRef = useRef(false);
   const [lastBuildSummary, setLastBuildSummary] = useState<{
     ok: boolean;
     durationMs: number;
+    target: string;
   } | null>(null);
   const [serialLogs, setSerialLogs] = useState("");
   const [shellLogs, setShellLogs] = useState("");
@@ -460,9 +477,6 @@ export function Workbench() {
   const configRevisionRef = useRef(0);
   configRevisionRef.current = configRevision;
   const appliedMonitorSpeedKeyRef = useRef<string | null>(null);
-
-  const tabsRef = useRef<EditorTab[]>(tabs);
-  tabsRef.current = tabs;
 
   const sketchDir = useMemo(() => inferSketchDirectory(activePath, tree), [activePath, tree]);
   const activePioEnv = useMemo(() => {
@@ -556,14 +570,30 @@ export function Workbench() {
     !(workspace instanceof RestoringWorkspacePlaceholder) &&
     resolvedBoardKey !== boardResolutionTargetKey;
   const allFilePaths = useMemo(() => flattenFiles(tree), [tree]);
-  /** Build directory of the last successful AVR build, which the simulator can load. */
-  const [simulatableBuild, setSimulatableBuild] = useState<{
-    buildPath: string;
-    id: number;
+  const cargoManifest = pioProject ? null : findCargoManifest(activePath, allFilePaths);
+  const currentVm = runtimeRef.current?.vm;
+  const targetPath = cargoManifest ?? pioProject?.projectDir ?? sketchDir;
+  const identity = useMemo(
+    () => ({
+      workspace,
+      vm: currentVm,
+      path: targetPath,
+      env: activePioEnv?.name,
+      fqbn: boardResolution.fqbn,
+    }),
+    [workspace, currentVm, targetPath, activePioEnv?.name, boardResolution.fqbn],
+  );
+  const simulationIdentityRef = useRef(identity);
+  simulationIdentityRef.current = identity;
+  const [lastBuild, setLastBuildArtifact] = useState<{
+    identity: typeof identity;
+    hex: string;
   } | null>(null);
+  const simulatableBuild = lastBuild?.identity === identity ? lastBuild : null;
   const simulator = useSimulator(
     (text) => setSerialLogs((prev) => `${prev}${text}`),
     (name) => {
+      if (!isNarrow) pin.complete();
       setSerialLogs(
         (prev) => `${prev}${prev && !prev.endsWith("\n") ? "\n" : ""}--- Simulator: ${name} ---\n`,
       );
@@ -571,6 +601,10 @@ export function Workbench() {
       setBottomTab("serial");
     },
   );
+  useEffect(() => {
+    setLastBuildArtifact(null);
+    simulator.unload();
+  }, [identity, simulator.unload]);
   const rightTabs = (
     <HeaderTabs
       tabs={
@@ -590,15 +624,14 @@ export function Workbench() {
     />
   );
   const simulatorDiagram = useWorkspaceDiagram(
-    workspace,
+    documents,
     allFilePaths,
     sketchDir,
     simulator.loaded ||
       (isNarrow ? mobileTab === "simulator" : showRightInspector && rightTab === "simulator"),
-    simulatableBuild?.id,
+    simulatableBuild,
     (path) => void refreshTreeAndOpenTabs(workspace, [path]),
   );
-  const cargoManifest = pioProject ? null : findCargoManifest(activePath, allFilePaths);
   // Identifies what an upload goes to, so a result is only shown for the same target.
   const uploadTarget = [
     workspace.id,
@@ -668,37 +701,13 @@ export function Workbench() {
   const refreshTreeAndOpenTabs = useCallback(
     async (ws: EditableWorkspace, changedPaths?: string[]) => {
       const nextTree = await ws.listTree();
+      if (workspaceRef.current !== ws || ws !== workspace) return;
       setTree(nextTree);
-
-      const currentTabs = tabsRef.current;
-      if (currentTabs.length === 0) return;
-
-      const updated = await Promise.all(
-        currentTabs.map(async (tab) => {
-          if (changedPaths && !changedPaths.includes("/") && !changedPaths.includes(tab.path)) {
-            return tab;
-          }
-          try {
-            const diskText = await ws.readFileText(tab.path);
-            if (diskText === tab.savedContent) return tab;
-            const isDirty = tab.content !== tab.savedContent;
-            if (!isDirty) {
-              return {
-                ...tab,
-                content: diskText,
-                savedContent: diskText,
-                externalConflict: false,
-              };
-            }
-            return { ...tab, externalConflict: true };
-          } catch {
-            return tab;
-          }
-        }),
-      );
-      setTabs(updated);
+      await documents.refresh(changedPaths).catch((error) => {
+        if (workspaceRef.current === ws) setStatusNotice(String(error));
+      });
     },
-    [],
+    [documents, workspace],
   );
 
   const readGuestText = async (filePath: string): Promise<string | null> => {
@@ -715,7 +724,7 @@ export function Workbench() {
   const openFile = useCallback(
     async (filePath: string, wsOverride?: EditableWorkspace) => {
       const ws = wsOverride ?? workspace;
-      const existing = tabsRef.current.find((t) => t.path === filePath);
+      const existing = documents.tabs.find((t) => t.path === filePath);
       if (existing) {
         setActivePath(filePath);
         return;
@@ -723,29 +732,20 @@ export function Workbench() {
       try {
         let content: string;
         try {
-          content = await ws.readFileText(filePath);
+          content = await documents.read(filePath);
         } catch (err) {
           const guest = await readGuestText(filePath);
           if (guest == null) throw err;
           content = guest;
         }
-        const name = filePath.split("/").pop() ?? filePath;
-        setTabs((prev) => [
-          ...prev,
-          {
-            path: filePath,
-            name,
-            content,
-            savedContent: content,
-            externalConflict: false,
-          },
-        ]);
+        if (workspaceRef.current !== ws) return;
+        documents.open(filePath, content);
         setActivePath(filePath);
       } catch (err) {
         setStatusNotice(err instanceof Error ? err.message : String(err));
       }
     },
-    [workspace],
+    [workspace, documents],
   );
   const openFileRef = useRef(openFile);
   openFileRef.current = openFile;
@@ -780,15 +780,10 @@ export function Workbench() {
 
   const closeTab = useCallback(
     (filePath: string) => {
-      setTabs((prev) => {
-        const remaining = prev.filter((t) => t.path !== filePath);
-        if (activePath === filePath) {
-          setActivePath(remaining[remaining.length - 1]?.path ?? null);
-        }
-        return remaining;
-      });
+      documents.close(filePath);
+      if (activePath === filePath) setActivePath(documents.tabs.at(-1)?.path ?? null);
     },
-    [activePath],
+    [activePath, documents],
   );
 
   const ensurePortManager = useCallback(async (): Promise<DevicePortManager> => {
@@ -798,6 +793,7 @@ export function Workbench() {
         const { DevicePortManager: PortManagerCtor } =
           await import("../hardware/device-port-manager.ts");
         const pm = new PortManagerCtor({
+          onMonitorError: setStatusNotice,
           onLog: (msg) => setBuildLogs((prev) => `${prev}${msg}\n`),
         });
         portManagerRef.current = pm;
@@ -830,7 +826,13 @@ export function Workbench() {
       isWorkspaceBackend(workspace) &&
       workspace.id === prevWs.id;
 
+    const previous = previousDocuments.current;
+    previousDocuments.current = documents;
     if (isPreviewUpgrade) {
+      for (const tab of previous.tabs) {
+        documents.open(tab.path, tab.savedContent);
+        documents.edit(tab.path, tab.content);
+      }
       tabsHydratedForWorkspaceRef.current = workspace.id;
     } else {
       tabsHydratedForWorkspaceRef.current = null;
@@ -839,7 +841,7 @@ export function Workbench() {
     void (async () => {
       if (!isPreviewUpgrade) {
         setTree([]);
-        setTabs([]);
+
         setActivePath(null);
       }
 
@@ -880,7 +882,7 @@ export function Workbench() {
         }
 
         if (restoredTabs.length > 0) {
-          setTabs(restoredTabs);
+          for (const tab of restoredTabs) documents.open(tab.path, tab.content);
           const preferredActive =
             savedTabs?.activePath && restoredTabs.some((t) => t.path === savedTabs.activePath)
               ? savedTabs.activePath
@@ -1148,17 +1150,21 @@ export function Workbench() {
     }
   }, [mountWorkspace, workspace]);
 
-  const makeMutationHandler = useCallback((gen: number) => {
+  const makeMutationHandler = useCallback((id: string) => {
     return (mutation: ImportedFsMutation) => {
-      if (persistGenRef.current !== gen) return;
+      if (workspaceRef.current.id !== id) return;
       if (mutation.type === "put-file") {
-        void putPersistedWorkspaceFile(mutation.path, mutation.data, mutation.mtimeMs).catch(
-          () => undefined,
+        void putPersistedWorkspaceFile(id, mutation.path, mutation.data, mutation.mtimeMs).catch(
+          (err) => setStatusNotice(`Browser cache failed: ${String(err)}`),
         );
       } else if (mutation.type === "put-dir") {
-        void putPersistedWorkspaceDir(mutation.path).catch(() => undefined);
+        void putPersistedWorkspaceDir(id, mutation.path).catch((err) =>
+          setStatusNotice(`Browser cache failed: ${String(err)}`),
+        );
       } else {
-        void deletePersistedWorkspacePaths(mutation.paths).catch(() => undefined);
+        void deletePersistedWorkspacePaths(id, mutation.paths).catch((err) =>
+          setStatusNotice(`Browser cache failed: ${String(err)}`),
+        );
       }
     };
   }, []);
@@ -1177,7 +1183,10 @@ export function Workbench() {
           detectBrowserCapabilities(),
           loadRecentDirectory().catch(() => null),
           hint?.kind === "imported"
-            ? loadPersistedImportedWorkspace().catch(() => null)
+            ? loadPersistedImportedWorkspace().catch((err) => {
+                setStatusNotice(`Browser cache restore failed: ${String(err)}`);
+                return null;
+              })
             : Promise.resolve(null),
         ]);
         if (!active) return;
@@ -1188,13 +1197,15 @@ export function Workbench() {
         const currentWs = workspaceRef.current;
         if (isWorkspaceBackend(currentWs)) {
           bootWorkspace = currentWs;
-        } else if (
-          hint?.kind === "imported" &&
-          persisted &&
-          (persisted.files.size > 0 || persisted.dirs.length > 0)
-        ) {
+        } else if (hint?.kind === "imported" && persisted) {
+          // IndexedDB can commit just before the page closes and leave the hint behind.
+          if (persisted.id !== hint.id)
+            saveWorkspaceSessionHint({
+              kind: "imported",
+              id: persisted.id,
+              label: persisted.label,
+            });
           persistGenRef.current += 1;
-          const gen = persistGenRef.current;
           const { ImportedFolderFs } = await import("../fs/imported-folder-fs.ts");
           if (!active) return;
           if (!isWorkspaceBackend(workspaceRef.current)) {
@@ -1203,7 +1214,7 @@ export function Workbench() {
               label: persisted.label,
               files: persisted.files,
               dirs: persisted.dirs,
-              onMutation: makeMutationHandler(gen),
+              onMutation: makeMutationHandler(persisted.id),
             });
             setWorkspace(restored);
             bootWorkspace = restored;
@@ -1381,7 +1392,8 @@ export function Workbench() {
       const { ImportedFolderFs } = await import("../fs/imported-folder-fs.ts");
       persistGenRef.current += 1;
       const gen = persistGenRef.current;
-      const id = `imported:${Date.now()}`;
+      const id = `imported:${crypto.randomUUID()}`;
+      setStatusNotice(`Saving "${rootName}" in this browser…`);
 
       const persistImport = () =>
         savePersistedImportedWorkspace(
@@ -1389,10 +1401,10 @@ export function Workbench() {
           () => persistGenRef.current !== gen,
         );
 
+      const result = await persistImport();
+      if (persistGenRef.current !== gen || !result.published) return;
       if (workspace.isLocal) {
         // The running shell can hold the old mount open. Boot on the imported copy.
-        await persistImport();
-        if (persistGenRef.current !== gen) return;
         saveWorkspaceSessionHint({ kind: "imported", id, label: rootName });
         window.location.reload();
         return;
@@ -1405,13 +1417,14 @@ export function Workbench() {
           id,
           label: rootName,
           files,
-          onMutation: makeMutationHandler(gen),
+          onMutation: makeMutationHandler(id),
         }),
       );
-      void persistImport().catch(() => undefined);
 
       const details: string[] = [`${files.size} files`];
       if (skippedCount > 0) details.push(`${skippedCount} ignored`);
+      if (result.omittedLargeCount > 0)
+        details.push(`${result.omittedLargeCount} omitted from browser cache`);
       if (truncatedCount > 0) {
         details.push(
           `${truncatedCount} omitted beyond ${MAX_IMPORTED_FILES.toLocaleString()} limit`,
@@ -1430,7 +1443,7 @@ export function Workbench() {
       const imported = await readImportedSingleFiles(files, sketchDir);
       if (imported.size === 0) return;
       for (const [filePath, text] of imported.entries()) {
-        await workspace.writeFileText(filePath, text);
+        await documents.replace(filePath, text);
       }
       const paths = [...imported.keys()];
       await refreshTreeAndOpenTabs(workspace, paths);
@@ -1458,7 +1471,9 @@ export function Workbench() {
       persistGenRef.current += 1;
       saveWorkspaceSessionHint({ kind: "local", name: handle.name });
       setNeedsLocalReconnect(false);
-      void clearPersistedImportedWorkspace().catch(() => undefined);
+      void clearPersistedImportedWorkspace().catch((err) =>
+        setStatusNotice(`Browser cache clear failed: ${String(err)}`),
+      );
       await saveRecentDirectory(handle);
       setRecentRecord({
         id: "last-workspace",
@@ -1518,7 +1533,9 @@ export function Workbench() {
     persistGenRef.current += 1;
     saveWorkspaceSessionHint({ kind: "local", name: recentRecord.name });
     setNeedsLocalReconnect(false);
-    void clearPersistedImportedWorkspace().catch(() => undefined);
+    void clearPersistedImportedWorkspace().catch((err) =>
+      setStatusNotice(`Browser cache clear failed: ${String(err)}`),
+    );
     setWorkspace(
       new LocalDirectoryFs(recentRecord.handle, {
         platformIOConfig: recentRecord.platformIOConfig,
@@ -1531,55 +1548,41 @@ export function Workbench() {
     persistGenRef.current += 1;
     saveWorkspaceSessionHint({ kind: "starter" });
     setNeedsLocalReconnect(false);
-    void clearPersistedImportedWorkspace().catch(() => undefined);
+    void clearPersistedImportedWorkspace().catch((err) =>
+      setStatusNotice(`Browser cache clear failed: ${String(err)}`),
+    );
     const { StarterWorkspaceBackend } = await import("../fs/starter-project.ts");
     setWorkspace(new StarterWorkspaceBackend());
   };
 
-  const handleSaveFile = async (filePath: string) => {
-    const tab = tabsRef.current.find((t) => t.path === filePath);
-    if (!tab) return;
-    await workspace.writeFileText(filePath, tab.content);
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.path === filePath ? { ...t, savedContent: t.content, externalConflict: false } : t,
-      ),
-    );
-    const baseName = filePath.split("/").pop()?.toLowerCase();
-    if (baseName === "platformio.ini" || baseName === "sketch.yaml") {
-      configRevisionRef.current += 1;
-      setConfigRevision(configRevisionRef.current);
-    }
+  const reportDocumentError = (error: unknown) => {
+    if (workspaceRef.current === workspace)
+      setStatusNotice(error instanceof Error ? error.message : String(error));
   };
 
-  const handleSaveAllDirty = useCallback(async (): Promise<number> => {
-    let touchedConfig = false;
-    for (const tab of tabsRef.current) {
-      if (tab.content !== tab.savedContent) {
-        await workspace.writeFileText(tab.path, tab.content);
-        const baseName = tab.path.split("/").pop()?.toLowerCase();
-        if (baseName === "platformio.ini" || baseName === "sketch.yaml") {
-          touchedConfig = true;
+  const saveDocuments = useCallback(
+    async (path?: string): Promise<number> => {
+      try {
+        const saved = await documents.save(path);
+        if (saved.some((file) => /(^|\/)(platformio\.ini|sketch\.yaml)$/i.test(file))) {
+          configRevisionRef.current += 1;
+          setConfigRevision(configRevisionRef.current);
         }
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.path === tab.path ? { ...t, savedContent: t.content, externalConflict: false } : t,
-          ),
-        );
+        return configRevisionRef.current;
+      } catch (error) {
+        if (error instanceof DocumentConflict && workspaceRef.current === workspace)
+          setActivePath(error.path);
+        throw error;
       }
-    }
-    if (touchedConfig) {
-      configRevisionRef.current += 1;
-      setConfigRevision(configRevisionRef.current);
-    }
-    return configRevisionRef.current;
-  }, [workspace]);
+    },
+    [documents, workspace],
+  );
 
   const handleCreateProject = async (options: Parameters<typeof createNewProjectFiles>[0]) => {
     const files = createNewProjectFiles(options);
     if (!window.showDirectoryPicker)
       throw new Error("This browser does not support creating project folders.");
-    if (tabsRef.current.some((tab) => tab.externalConflict && tab.content !== tab.savedContent)) {
+    if (documents.tabs.some((tab) => tab.externalConflict && tab.content !== tab.savedContent)) {
       throw new Error("Resolve the conflicting editor changes before creating a project.");
     }
     const [parent, { LocalDirectoryFs }] = await Promise.all([
@@ -1595,7 +1598,7 @@ export function Workbench() {
       }
     }
 
-    await handleSaveAllDirty();
+    await saveDocuments();
     const handle = await parent.getDirectoryHandle(name, { create: true });
     const project = new LocalDirectoryFs(handle);
     for (const [path, content] of files) await project.createFile(path, content);
@@ -1626,25 +1629,13 @@ export function Workbench() {
       if (!activePioEnv || !library.owner)
         throw new Error("Select a PlatformIO environment and registry library.");
       const path = pioProject.configPath;
-      const saved = await workspace.readFileText(path);
-      const tab = tabsRef.current.find((entry) => entry.path === path);
-      const dirty = tab && tab.content !== tab.savedContent;
-      if (dirty && saved !== tab.savedContent) {
-        throw new Error("Resolve the conflicting platformio.ini changes before adding a library.");
-      }
-      const updated = upsertPlatformIOLibrary(dirty ? tab.content : saved, {
-        environment: activePioEnv.name,
-        owner: library.owner,
-        name: library.name,
-        version,
-      });
-      if (updated !== saved) await workspace.writeFileText(path, updated);
-      setTabs((prev) =>
-        prev.map((entry) =>
-          entry.path === path
-            ? { ...entry, content: updated, savedContent: updated, externalConflict: false }
-            : entry,
-        ),
+      const updated = await documents.update(path, (content) =>
+        upsertPlatformIOLibrary(content, {
+          environment: activePioEnv.name,
+          owner: library.owner!,
+          name: library.name,
+          version,
+        }),
       );
       setPioProject(parsePlatformIOIni(updated, path));
       configRevisionRef.current += 1;
@@ -1659,7 +1650,7 @@ export function Workbench() {
       throw new Error("Wait for the project to mount before installing libraries.");
     const yamlPath = sketchDir === "/" ? "/sketch.yaml" : `${sketchDir}/sketch.yaml`;
     const sketchConfig =
-      tabsRef.current.find((tab) => tab.path === yamlPath)?.content ??
+      documents.tabs.find((tab) => tab.path === yamlPath)?.content ??
       (await workspace.readFileText(yamlPath).catch(() => null));
     if (/^default_profile[ \t]*:[ \t]*[^\s#]/m.test(sketchConfig ?? "")) {
       throw new Error(
@@ -1680,23 +1671,6 @@ export function Workbench() {
     await refreshTreeAndOpenTabs(workspace);
     trackEvent("lib", { kind: "arduino" });
     return `Installed ${library.name}@${version}. Verify to compile.`;
-  };
-
-  const handleResolveConflict = async (filePath: string, action: "reload" | "keep") => {
-    if (action === "keep") {
-      setTabs((prev) =>
-        prev.map((t) => (t.path === filePath ? { ...t, externalConflict: false } : t)),
-      );
-      return;
-    }
-    const diskText = await workspace.readFileText(filePath);
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.path === filePath
-          ? { ...t, content: diskText, savedContent: diskText, externalConflict: false }
-          : t,
-      ),
-    );
   };
 
   const handleChangeBoard = async (fqbn: string) => {
@@ -1726,7 +1700,7 @@ export function Workbench() {
   const handleSaveSketchYaml = async () => {
     const yamlPath = sketchDir === "/" ? "/sketch.yaml" : `${sketchDir}/sketch.yaml`;
     const content = formatSketchYaml(boardResolution.fqbn);
-    await workspace.writeFileText(yamlPath, content);
+    await documents.replace(yamlPath, content);
     await refreshTreeAndOpenTabs(workspace, [yamlPath]);
     setBoardResolution({ fqbn: boardResolution.fqbn, source: "sketch.yaml" });
     setStatusNotice(`Saved ${yamlPath} (${boardResolution.fqbn})`);
@@ -1914,9 +1888,11 @@ export function Workbench() {
     async (options?: {
       keepBusyOnSuccess?: boolean;
       saveUf2?: boolean;
-    }): Promise<{ ok: boolean; snapshot: BuildSnapshot | null; simulatableBuildPath?: string }> => {
+    }): Promise<{ ok: boolean; snapshot: BuildSnapshot | null; simulationHex?: string }> => {
       const vm = runtimeRef.current?.vm;
       if (!vm) return { ok: false, snapshot: null };
+      if (identity !== simulationIdentityRef.current || identity.vm !== vm)
+        return { ok: false, snapshot: null };
 
       const controller = new AbortController();
       buildAbortControllerRef.current = controller;
@@ -1933,7 +1909,7 @@ export function Workbench() {
       let ok = false;
       let snapshot: BuildSnapshot | null = null;
       try {
-        const nextRevision = await handleSaveAllDirty();
+        const nextRevision = await saveDocuments();
         if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
         if (cargoManifest) {
           setLastBuildRemap(undefined);
@@ -1951,7 +1927,7 @@ export function Workbench() {
           if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
           ok = exitCode === 0;
           const durationMs = performance.now() - start;
-          setLastBuildSummary({ ok, durationMs });
+          setLastBuildSummary({ ok, durationMs, target: uploadTarget });
           trackEvent("build", { toolchain: "rust", board: RP2040_ZERO_BOARD.fqbn, ok });
           if (artifact) {
             const firmware = await vm.exec("cat", [artifact.path], {
@@ -1982,7 +1958,7 @@ export function Workbench() {
         if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
         if (snapshot.blockedReason) {
           appendBuildLog(`\n[embed-ide] Cannot build: ${snapshot.blockedReason}\n`);
-          setLastBuildSummary({ ok: false, durationMs: 0 });
+          setLastBuildSummary({ ok: false, durationMs: 0, target: uploadTarget });
           return { ok: false, snapshot };
         }
 
@@ -1992,7 +1968,7 @@ export function Workbench() {
         ): CompilerProblemRemapOptions | undefined => {
           if (!snap.pioProject) return undefined;
           return {
-            stageDir: stageDirForPlatformIO(workspace.id, snap.fqbn, opts.envName),
+            stageDir: stageDirForPlatformIO(workspace.id, snap.fqbn, opts.envName, snap.sketchPath),
             projectDir: snap.pioProject.projectDir,
             srcDir: snap.pioProject.platformio.srcDir,
             includeDir: snap.pioProject.platformio.includeDir,
@@ -2056,6 +2032,14 @@ export function Workbench() {
         });
         if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
 
+        if (
+          runtimeRef.current?.vm !== vm ||
+          workspaceRef.current !== workspace ||
+          simulationIdentityRef.current !== identity
+        ) {
+          return { ok: false, snapshot };
+        }
+
         const baseRemap = snapshot.pioCompileOptions
           ? buildBaseRemap(snapshot, snapshot.pioCompileOptions)
           : undefined;
@@ -2068,15 +2052,10 @@ export function Workbench() {
         }
 
         ok = outcome.exitCode === 0;
-        const simulatableBuildPath =
-          ok && snapshot.fqbn.includes(":avr:") ? outcome.buildPath : undefined;
-        if (simulatableBuildPath) {
-          setSimulatableBuild((prev) => ({
-            buildPath: simulatableBuildPath,
-            id: (prev?.id ?? 0) + 1,
-          }));
-        }
+        const simulationHex = outcome.simulationHex;
+        if (simulationHex) setLastBuildArtifact({ identity, hex: simulationHex });
         setLastBuildSummary({
+          target: uploadTarget,
           ok,
           durationMs: outcome.durationMs,
         });
@@ -2088,7 +2067,7 @@ export function Workbench() {
         appendBuildLog(
           `\n[embed-ide] Build ${ok ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
         );
-        return { ok, snapshot, simulatableBuildPath };
+        return { ok, snapshot, simulationHex };
       } catch (error) {
         if (isBuildAbortError(error) || signal.aborted) {
           ok = false;
@@ -2099,7 +2078,7 @@ export function Workbench() {
         appendBuildLog(
           `\n[embed-ide] Cannot build: ${error instanceof Error ? error.message : String(error)}\n`,
         );
-        setLastBuildSummary({ ok: false, durationMs: 0 });
+        setLastBuildSummary({ ok: false, durationMs: 0, target: uploadTarget });
         return { ok: false, snapshot };
       } finally {
         if (buildAbortControllerRef.current === controller) {
@@ -2114,10 +2093,12 @@ export function Workbench() {
     [
       appendBuildLog,
       cargoManifest,
-      handleSaveAllDirty,
+      saveDocuments,
       resolveFreshBuildSnapshot,
+      uploadTarget,
       runtimeState.cpus,
       workspace,
+      identity,
     ],
   );
 
@@ -2126,12 +2107,12 @@ export function Workbench() {
       setShowBottomPanel(true);
       setBottomTab("build");
       appendBuildLog(`\n[embed-ide] Cannot build: ${buildBlockedReason}\n`);
-      setLastBuildSummary({ ok: false, durationMs: 0 });
+      setLastBuildSummary({ ok: false, durationMs: 0, target: uploadTarget });
       return false;
     }
     const result = await executeBuild();
     return result.ok;
-  }, [appendBuildLog, buildBlockedReason, executeBuild]);
+  }, [appendBuildLog, buildBlockedReason, executeBuild, uploadTarget]);
 
   /**
    * Runs the last AVR build in the simulator, building first when there is none.
@@ -2140,24 +2121,26 @@ export function Workbench() {
   const handleRunInSimulator = useCallback(async (): Promise<boolean> => {
     const vm = runtimeRef.current?.vm;
     if (!vm) return false;
+    if (identity !== simulationIdentityRef.current || identity.vm !== vm) return false;
     setShowRightInspector(true);
     setRightTab("simulator");
-    let buildPath = simulatableBuild?.buildPath;
-    if (!buildPath) {
+    let hexPath = simulatableBuild?.hex;
+    if (!hexPath) {
       if (buildBlockedReason) {
         await handleBuild(); // logs why the build is blocked
         return false;
       }
       const result = await executeBuild();
       if (!result.ok) return false;
-      buildPath = result.simulatableBuildPath;
-      if (!buildPath) {
+      hexPath = result.simulationHex;
+      if (!hexPath) {
         setStatusNotice("The simulator runs AVR boards only (Arduino Uno, Nano).");
         return false;
       }
     }
     try {
-      const hex = await readBuiltHex(vm, buildPath);
+      const hex = await readBuiltHex(vm, hexPath);
+      if (runtimeRef.current?.vm !== vm || simulationIdentityRef.current !== identity) return false;
       simulator.runHex(hex.text, hex.name);
       trackEvent("sim", { board: normalizeBoardId(boardResolution.fqbn) });
       return true;
@@ -2167,6 +2150,7 @@ export function Workbench() {
     }
   }, [
     simulatableBuild,
+    identity,
     simulator.runHex,
     boardResolution.fqbn,
     buildBlockedReason,
@@ -2332,6 +2316,11 @@ export function Workbench() {
       : vmStopped
         ? `Build tools stopped: ${runtimeState.stageLabel}`
         : null;
+  const canTour =
+    !isNarrow &&
+    !cargoManifest &&
+    boardResolution.fqbn.includes(":avr:") &&
+    (isBoardResolving || !buildBlockedReason);
   const isExamplesWorkspace = !workspace.isLocal && !workspace.id.startsWith("imported:");
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const isBusy = busyAction !== null || projectDialog !== null;
@@ -2435,7 +2424,10 @@ export function Workbench() {
   const capsBanner = caps &&
     (!caps.support.ok ||
       (!isNarrow && !cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
-      <div className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
+      <div
+        data-pin="compatibility"
+        className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg"
+      >
         {!caps.support.ok ? (
           <span>
             Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
@@ -2539,10 +2531,12 @@ export function Workbench() {
       onCloseTab={closeTab}
       onChangeContent={(filePath, value) => {
         if (isExamplesWorkspace && examplesNote === "off") setExamplesNote("on");
-        setTabs((prev) => prev.map((t) => (t.path === filePath ? { ...t, content: value } : t)));
+        documents.edit(filePath, value);
       }}
-      onSaveFile={(filePath) => void handleSaveFile(filePath)}
-      onResolveConflict={(filePath, action) => void handleResolveConflict(filePath, action)}
+      onSaveFile={(filePath) => void saveDocuments(filePath).catch(reportDocumentError)}
+      onResolveConflict={(filePath, action) =>
+        void documents.resolve(filePath, action).catch(reportDocumentError)
+      }
       onCursorChange={setCursorPos}
       canBuild={isVmReady && !buildBlockedReason}
       canFlash={
@@ -2839,7 +2833,11 @@ export function Workbench() {
             {/* VM telemetry + layout toggles */}
             <div className="flex items-center justify-end gap-1">
               <GitHubStarButton />
-              <IconButton label="Build tools settings" onClick={() => setSettingsOpen(true)}>
+              <IconButton
+                data-pin="settings"
+                label="Build tools settings"
+                onClick={() => setSettingsOpen(true)}
+              >
                 <SettingsIcon size={15} />
               </IconButton>
               <IconButton
@@ -2857,6 +2855,7 @@ export function Workbench() {
                 <PanelBottomIcon size={15} />
               </IconButton>
               <IconButton
+                data-pin="inspector"
                 label="Toggle Hardware Inspector (Ctrl/⌘+Alt+B)"
                 active={showRightInspector}
                 onClick={() => setShowRightInspector((v) => !v)}
@@ -2991,7 +2990,7 @@ export function Workbench() {
                     cargoManifest={cargoManifest}
                     boardResolution={boardResolution}
                     onChangeBoard={(fqbn) => void handleChangeBoard(fqbn)}
-                    onSaveSketchYaml={() => void handleSaveSketchYaml()}
+                    onSaveSketchYaml={() => void handleSaveSketchYaml().catch(reportDocumentError)}
                     caps={caps}
                     boardInfo={boardInfo}
                     onConnectBoard={() => void handleConnectBoard()}
@@ -3175,6 +3174,33 @@ export function Workbench() {
         </>
       )}
 
+      {!isNarrow && pin.phase === "idle" && <PinCompanion onClose={pin.close} />}
+      {canTour &&
+        !projectDialog &&
+        busyAction !== "flash" &&
+        pin.phase !== "idle" &&
+        pin.phase !== "hidden" && (
+          <PinGuide
+            guide={pin}
+            tools={
+              caps?.support.ok === false
+                ? "unsupported"
+                : vmProblem
+                  ? "failed"
+                  : isVmReady && !buildBlockedReason
+                    ? "ready"
+                    : "starting"
+            }
+            inspector={showRightInspector ? rightTab : "closed"}
+            building={busyAction === "build"}
+            failed={lastBuildSummary?.target === uploadTarget && !lastBuildSummary.ok}
+            hasBuild={Boolean(simulatableBuild)}
+            buildOutputVisible={showBottomPanel && bottomTab === "build"}
+            simulatorLoaded={simulator.loaded}
+            simulatorError={Boolean(simulator.error)}
+          />
+        )}
+
       {/* Quick Open Overlay (Ctrl/⌘+P) */}
       {quickOpen && (
         <div
@@ -3356,6 +3382,24 @@ export function Workbench() {
         runtimeState={runtimeState}
         caps={caps}
         busy={isBusy || rebootingVm}
+        onShowPin={
+          !isNarrow && !canTour && pin.phase !== "idle"
+            ? () => {
+                setSettingsOpen(false);
+                pin.skip();
+              }
+            : undefined
+        }
+        onReplayTour={
+          canTour
+            ? () => {
+                setSettingsOpen(false);
+                setShowRightInspector(true);
+                setRightTab("hardware");
+                pin.replay();
+              }
+            : undefined
+        }
         onOpenShell={() => {
           setSettingsOpen(false);
           setShowBottomPanel(true);

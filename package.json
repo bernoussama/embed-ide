@@ -14,6 +14,7 @@
     "build:toolchain": "vpx scripts/build-toolchain-image.ts",
     "build:toolchain:rust": "vpx scripts/build-rp2040-rust-toolchain.ts",
     "deploy": "vp build && cf deploy --prebuilt",
+    "deploy:staging": "vp build --mode staging && cf deploy --mode staging --prebuilt",
     "deploy:images": "vpx scripts/upload-r2-images.ts"
   },
   "dependencies": {
@@ -24,7 +25,7 @@
     "monaco-editor": "^0.58.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "unkernel": "0.3.0-261130-3ef745b"
+    "unkernel": "0.3.0-261211-8c60aa6"
   },
   "devDependencies": {
     "@cloudflare/config": "^1.0.0-rc.5",
@@ -35,6 +36,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "cf": "1.0.0-rc.6",
+    "fake-indexeddb": "^6.2.9",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "catalog:",

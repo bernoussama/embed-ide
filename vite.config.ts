@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -193,6 +193,16 @@ function embedIdeAssetsPlugin(): Plugin {
             source: readFileSync(path.join(publicDir, fileName)),
           });
         }
+        const pinDir = path.join(publicDir, "pin");
+        if (existsSync(pinDir)) {
+          for (const fileName of readdirSync(pinDir).filter((f) => f.endsWith(".mp3"))) {
+            this.emitFile({
+              type: "asset",
+              fileName: `pin/${fileName}`,
+              source: readFileSync(path.join(pinDir, fileName)),
+            });
+          }
+        }
         // Upstream unkernel notices (GPL-2.0 text, MIT text, third-party list), copied from node_modules so they match the shipped kernel.
         const unkernelDir = path.dirname(require.resolve("unkernel/package.json"));
         for (const fileName of ["LICENSE", "LICENSE-MIT", "THIRD-PARTY.md"]) {
@@ -245,6 +255,7 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["unkernel"],
     include: [
+      "avr8js",
       "monaco-editor/editor/editor.api.js",
       "monaco-editor/features/codicon/register.js",
       "monaco-editor/features/find/register.js",

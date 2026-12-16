@@ -1,3 +1,4 @@
+import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle } from "unkernel/web";
 import { bindBuildAbort } from "../kernel/build-abort.ts";
 import type { PlatformIOLocalLibDep } from "./platformio.ts";
@@ -188,6 +189,7 @@ export interface CommandOutcome {
   exitCode: number;
   durationMs: number;
   buildPath: string;
+  simulationHex?: string;
   stagedFileMap?: Record<string, string>;
   hasRealSketchIno?: boolean;
 }
@@ -340,11 +342,7 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
   const projectPrefix =
     !remap?.projectDir || remap.projectDir === "/"
       ? ""
-      : normalizePosixPath(
-          remap.projectDir.startsWith("/workspace")
-            ? remap.projectDir.replace(/^\/workspace(?=\/|$)/, "") || "/"
-            : remap.projectDir,
-        ).replace(/\/+$/, "");
+      : normalizePosixPath(remap.projectDir).replace(/\/+$/, "");
   const effectiveProjectPrefix = projectPrefix === "/" ? "" : projectPrefix;
   const srcRel = (remap?.srcDir ?? "src").replace(/^\/+|\/+$/g, "") || "src";
   const libRel = (remap?.libDir ?? "lib").replace(/^\/+|\/+$/g, "") || "lib";
@@ -408,7 +406,10 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
             if (extraDir) {
               const resolvedExtra = resolveWorkspaceGuestPath(guestProjectRoot, extraDir);
               if (resolvedExtra) {
-                file = rest ? `${resolvedExtra}/${rest}` : resolvedExtra;
+                const workspaceExtra = resolvedExtra.replace(/^\/workspace(?=\/|$)/, "") || "/";
+                file = rest
+                  ? `${workspaceExtra === "/" ? "" : workspaceExtra}/${rest}`
+                  : workspaceExtra;
                 remapped = true;
               }
             }
@@ -422,6 +423,7 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
     const fallbackSrcMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/sketch\/src(?:\/(.*))?$/.exec(file);
     if (fallbackSrcMatch) {
       file = toProjectPath(srcRel, fallbackSrcMatch[1] ?? "");
+      remapped = true;
     } else {
       const fallbackInoMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/sketch\/([^/]+\.ino)$/.exec(file);
       if (
@@ -429,18 +431,20 @@ export function remapCompilerPath(rawFile: string, remap?: CompilerProblemRemapO
         (fallbackInoMatch[1] !== "sketch.ino" || remap?.hasRealSketchIno === true)
       ) {
         file = toProjectPath(srcRel, fallbackInoMatch[1]);
+        remapped = true;
       } else {
         const fallbackLibMatch = /^\/tmp\/embed-ide-pio\/[^/]+\/libs\/(?:lib|0)(?:\/(.*))?$/.exec(
           file,
         );
         if (fallbackLibMatch) {
           file = toProjectPath(libRel, fallbackLibMatch[1] ?? "");
+          remapped = true;
         }
       }
     }
   }
 
-  file = file.replace(/^\/workspace(?=\/|$)/, "") || "/";
+  if (!remapped) file = file.replace(/^\/workspace(?=\/|$)/, "") || "/";
   if (!file.startsWith("/") && !/^[A-Za-z]:/.test(file)) {
     file = `/${file}`;
   }
@@ -567,21 +571,65 @@ const TOOLCHAIN_DATA_SHIM = [
   "fi",
 ].join("\n");
 
+/**
+ * AVR builds get a data dir with only the arduino and builtin packages, so
+ * arduino-cli doesn't load the ESP32 platform (about 5 s on every run).
+ */
+const AVR_DATA_SHIM = [
+  "mkdir -p /tmp/arduino-data-avr/packages",
+  "for f in /opt/toolchains/arduino15/*; do",
+  '  [ -e "$f" ] && [ "$(basename "$f")" != packages ] || continue',
+  '  ln -sfn "$f" "/tmp/arduino-data-avr/$(basename "$f")"',
+  "done",
+  "for p in arduino builtin; do",
+  '  ln -sfn "/opt/toolchains/arduino15/packages/$p" "/tmp/arduino-data-avr/packages/$p"',
+  "done",
+  "ln -sfn /tmp/arduino-data/library_index.json /tmp/arduino-data-avr/library_index.json",
+  "export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr",
+].join("\n");
+
+/** Environment and data dir for arduino-cli runs that target `fqbn`. */
+function toolchainSetup(fqbn: string): string {
+  const setup = `${TOOLCHAIN_ENV}\n${TOOLCHAIN_DATA_SHIM}`;
+  return fqbn.startsWith("arduino:avr:") ? `${setup}\n${AVR_DATA_SHIM}` : setup;
+}
+
 function resolveGuestSketchPath(sketchPath: string): string {
-  return sketchPath.startsWith("/workspace")
-    ? sketchPath
-    : sketchPath === "/"
-      ? "/workspace"
-      : `/workspace/${sketchPath.replace(/^\/+/, "")}`;
+  return toGuestPath(workspacePath(sketchPath));
 }
 
-export function buildPathForProject(projectKey: string, fqbn: string, envName?: string): string {
+function sketchKey(
+  projectKey: string,
+  fqbn: string,
+  envName?: string,
+  sketchPath?: string,
+): string {
+  if (sketchPath === undefined) return "";
+  const bytes = new TextEncoder().encode(
+    JSON.stringify([projectKey, fqbn, envName ?? null, resolveGuestSketchPath(sketchPath)]),
+  );
+  let hash = 2166136261;
+  for (const byte of bytes) hash = Math.imul(hash ^ byte, 16777619);
+  return `-${(hash >>> 0).toString(16)}`;
+}
+
+export function buildPathForProject(
+  projectKey: string,
+  fqbn: string,
+  envName?: string,
+  sketchPath?: string,
+): string {
   const base = `/var/cache/embed-ide/${sanitizeKey(projectKey)}-${sanitizeKey(fqbn)}`;
-  return envName ? `${base}-${sanitizeKey(envName)}` : base;
+  return `${envName ? `${base}-${sanitizeKey(envName)}` : base}${sketchKey(projectKey, fqbn, envName, sketchPath)}`;
 }
 
-export function stageDirForPlatformIO(projectKey: string, fqbn: string, envName: string): string {
-  return `/tmp/embed-ide-pio/${sanitizeKey(projectKey)}-${sanitizeKey(fqbn)}-${sanitizeKey(envName)}`;
+export function stageDirForPlatformIO(
+  projectKey: string,
+  fqbn: string,
+  envName: string,
+  sketchPath?: string,
+): string {
+  return `/tmp/embed-ide-pio/${sanitizeKey(projectKey)}-${sanitizeKey(fqbn)}-${sanitizeKey(envName)}${sketchKey(projectKey, fqbn, envName, sketchPath)}`;
 }
 
 export function formatArduinoPropertyArg(token: string): string {
@@ -747,13 +795,25 @@ function categorizePlatformIOBuildFlags(
   return { cFlags, cppFlags, sFlags, ldFlags, ldLibs };
 }
 
+/**
+ * Copies the image's precompiled core into a fresh build path. The cache's
+ * depfiles name the path it was built in, and arduino-cli recompiles any
+ * object whose depfile names another path, so they are rewritten to this one.
+ */
 function buildCoreSeedSnippet(fqbn: string, buildPath: string): string {
   const cacheSlug = sanitizeKey(fqbn);
+  const core = shellQuote(`${buildPath}/core`);
   return `mkdir -p ${shellQuote(buildPath)}
 if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ]; then
   printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
-  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ${shellQuote(`${buildPath}/core`)}
-  find ${shellQuote(`${buildPath}/core`)} -exec touch {} +
+  mkdir -p ${core}
+  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core/.`)} ${core}
+  find ${core} -exec touch {} +
+  FIRST_DEP=$(find ${core} -name '*.d' -size +0 | head -n 1)
+  OLD_ROOT=$( [ -z "$FIRST_DEP" ] || head -n 1 "$FIRST_DEP" | cut -d: -f1 | sed 's#/core/.*##')
+  if [ -n "$OLD_ROOT" ] && [ "$OLD_ROOT" != ${shellQuote(buildPath)} ]; then
+    find ${core} -name '*.d' -exec sed -i "s#$OLD_ROOT/#"${shellQuote(`${buildPath}/`)}"#g" {} +
+  fi
 fi`;
 }
 
@@ -795,7 +855,7 @@ function buildPlatformIOCompileScript(
     localLibEntries.push({ name: baseName, dir: resolved });
   }
 
-  const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, pio.envName);
+  const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, pio.envName, req.sketchPath);
 
   const categorized = categorizePlatformIOBuildFlags(pio.buildFlags ?? [], guestProjectDir);
   const cUserFlags = categorized.cFlags.map(formatArduinoPropertyArg).join(" ");
@@ -852,8 +912,7 @@ fi`
 
   return `
 set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
+${toolchainSetup(req.fqbn)}
 ${buildCoreSeedSnippet(req.fqbn, buildPath)}
 PIO_SRC_DIR=${shellQuote(guestSrcDir)}
 PIO_INCLUDE_DIR=${shellQuote(guestIncludeDir)}
@@ -1290,8 +1349,7 @@ export function buildCompileScript(req: CompileRequest, buildPath: string): stri
 
   return `
 set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
+${toolchainSetup(req.fqbn)}
 ${buildCoreSeedSnippet(req.fqbn, buildPath)}
 ${arduinoSketchPaths(guestSketch, buildPath)}
 if [ "$SKETCH" != "$ORIGINAL_SKETCH" ]; then
@@ -1332,7 +1390,7 @@ fi
 export function buildUploadScript(req: UploadRequest, buildPath: string): string {
   const port = req.port ?? "/dev/ttyACM0";
   if (req.platformio) {
-    const stageSketch = `${stageDirForPlatformIO(req.projectKey, req.fqbn, req.platformio.envName)}/sketch`;
+    const stageSketch = `${stageDirForPlatformIO(req.projectKey, req.fqbn, req.platformio.envName, req.sketchPath)}/sketch`;
     const speedFlag =
       req.platformio.uploadSpeed &&
       Number.isFinite(req.platformio.uploadSpeed) &&
@@ -1341,8 +1399,7 @@ export function buildUploadScript(req: UploadRequest, buildPath: string): string
         : "";
     return `
 set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
+${toolchainSetup(req.fqbn)}
 mkdir -p ${shellQuote(stageSketch)}
 [ -e ${shellQuote(`${stageSketch}/sketch.ino`)} ] || : > ${shellQuote(`${stageSketch}/sketch.ino`)}
 /opt/toolchains/bin/arduino-cli upload --fqbn ${shellQuote(req.fqbn)} -p ${shellQuote(port)} --input-dir ${shellQuote(buildPath)}${speedFlag} ${shellQuote(stageSketch)}
@@ -1352,8 +1409,7 @@ mkdir -p ${shellQuote(stageSketch)}
 
   return `
 set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
+${toolchainSetup(req.fqbn)}
 ${arduinoSketchPaths(guestSketch, buildPath)}
 /opt/toolchains/bin/arduino-cli upload --fqbn ${shellQuote(req.fqbn)} -p ${shellQuote(port)} --input-dir ${shellQuote(buildPath)} "$SKETCH"
 `;
@@ -1390,14 +1446,19 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
     return BOARD_PRESETS;
   }
 
-  buildPathFor(projectKey: string, fqbn: string, envName?: string): string {
-    return buildPathForProject(projectKey, fqbn, envName);
+  buildPathFor(projectKey: string, fqbn: string, envName?: string, sketchPath?: string): string {
+    return buildPathForProject(projectKey, fqbn, envName, sketchPath);
   }
 
   async compile(vm: KernelHandle, req: CompileRequest): Promise<CommandOutcome> {
     req.signal?.throwIfAborted();
     const start = performance.now();
-    const buildPath = this.buildPathFor(req.projectKey, req.fqbn, req.platformio?.envName);
+    const buildPath = this.buildPathFor(
+      req.projectKey,
+      req.fqbn,
+      req.platformio?.envName,
+      req.sketchPath,
+    );
     const script = buildCompileScript(req, buildPath);
 
     const exitCode = await runStreamingBash(vm, script, req.onLog, req.signal);
@@ -1405,7 +1466,12 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
     let hasRealSketchIno: boolean | undefined;
 
     if (req.platformio) {
-      const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, req.platformio.envName);
+      const stageRoot = stageDirForPlatformIO(
+        req.projectKey,
+        req.fqbn,
+        req.platformio.envName,
+        req.sketchPath,
+      );
       try {
         const remapRes = await vm.exec("cat", [`${stageRoot}/remap.tsv`], { signal: req.signal });
         req.signal?.throwIfAborted();
@@ -1430,6 +1496,13 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
       exitCode,
       durationMs: Math.round(performance.now() - start),
       buildPath,
+      simulationHex:
+        exitCode === 0 && req.fqbn.includes(":avr:")
+          ? buildPath +
+            "/" +
+            (req.platformio ? "sketch" : resolveGuestSketchPath(req.sketchPath).split("/").at(-1)) +
+            ".ino.hex"
+          : undefined,
       ...(stagedFileMap ? { stagedFileMap } : {}),
       ...(hasRealSketchIno !== undefined ? { hasRealSketchIno } : {}),
     };
@@ -1438,7 +1511,12 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
   async upload(vm: KernelHandle, req: UploadRequest): Promise<CommandOutcome> {
     req.signal?.throwIfAborted();
     const start = performance.now();
-    const buildPath = this.buildPathFor(req.projectKey, req.fqbn, req.platformio?.envName);
+    const buildPath = this.buildPathFor(
+      req.projectKey,
+      req.fqbn,
+      req.platformio?.envName,
+      req.sketchPath,
+    );
     const script = buildUploadScript(req, buildPath);
 
     const exitCode = await runStreamingBash(vm, script, req.onLog, req.signal);

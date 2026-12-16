@@ -18,6 +18,7 @@ import {
 } from "./device-port-manager.ts";
 
 function createMockKernelForSerial(options?: {
+  diagnostic?: string;
   usbAttach?: (backend: UsbBackend) => Promise<number>;
   usbDetach?: (slot: number) => Promise<void>;
   onExec?: (
@@ -69,6 +70,7 @@ function createMockKernelForSerial(options?: {
       });
       const stderr = new ReadableStream<Uint8Array>({
         start(ctrl) {
+          if (options?.diagnostic) ctrl.enqueue(new TextEncoder().encode(options.diagnostic));
           ctrl.close();
         },
       });
@@ -161,6 +163,21 @@ function makeFakeWebSerialPort(): WebSerialPort {
 }
 
 describe("DevicePortManager", () => {
+  it("keeps monitor errors out of board output", async () => {
+    const { vm } = createMockKernelForSerial({ diagnostic: "cat: disconnected" });
+    const report = vi.fn();
+    const manager = new DevicePortManager({ onMonitorError: report });
+    manager.bindKernel(vm);
+    manager.attachCustomBackend(new FakeSerialBackend({ info: { label: "board" } }), {
+      usbVendorId: 0x303a,
+      usbProductId: 0x1001,
+    });
+    await manager.startMonitor();
+    await vi.waitFor(() => expect(report).toHaveBeenCalledWith("cat: disconnected"));
+    expect(manager.getRecentLines()).toEqual(["boot tick"]);
+    await manager.stopMonitor();
+  });
+
   it("suspends an active serial monitor before upload and resumes afterwards even on error", async () => {
     const { vm, events } = createMockKernelForSerial();
     const fakeBackend = new FakeSerialBackend({

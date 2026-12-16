@@ -184,6 +184,7 @@ export function HeaderTabs<T extends string>({
           key={id}
           type="button"
           role="tab"
+          data-tab={id}
           aria-selected={value === id}
           onClick={() => onChange(id)}
           className={cx(

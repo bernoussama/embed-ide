@@ -1,3 +1,4 @@
+import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 export const CLANGD_ROOT = "/var/cache/embed-ide/clangd";
 export const CLANGD_BIN = `${CLANGD_ROOT}/usr/bin/clangd-19`;
 export const CLANGD_LIB_DIR = `${CLANGD_ROOT}/usr/lib/aarch64-linux-gnu`;
@@ -20,11 +21,7 @@ export function lspLanguageId(path: string): string {
 }
 
 export function workspacePathToUri(path: string): string {
-  const guest =
-    path.startsWith("/workspace/") || path === "/workspace"
-      ? path
-      : `/workspace${path.startsWith("/") ? path : `/${path}`}`;
-  return `file://${guest}`;
+  return `file://${toGuestPath(workspacePath(path))}`;
 }
 
 export function uriToPath(uri: string): string | null {

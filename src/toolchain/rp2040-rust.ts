@@ -1,3 +1,4 @@
+import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle } from "unkernel/web";
 import { bindBuildAbort } from "../kernel/build-abort.ts";
 import { shellQuote } from "../lsp/paths.ts";
@@ -122,7 +123,7 @@ export async function buildRp2040Rust(
   const { manifest, cpus, onLog, signal } = options;
   const { targetDir } = await ensureToolchain(vm, signal);
 
-  const cwd = `/workspace${manifest.slice(0, manifest.lastIndexOf("/"))}`;
+  const cwd = toGuestPath(workspacePath(manifest.slice(0, manifest.lastIndexOf("/"))));
   const env = {
     CARGO_HOME,
     CARGO_TARGET_DIR: targetDir,

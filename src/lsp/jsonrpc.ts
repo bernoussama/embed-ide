@@ -50,9 +50,7 @@ export class LspFrameParser {
   }
 
   #drain(): void {
-    let guard = 0;
-    while (guard < 1000) {
-      guard += 1;
+    while (this.#buffer.byteLength > 0) {
       const headerEnd = findHeaderEnd(this.#buffer);
       if (headerEnd < 0) return;
       const header = decoder.decode(this.#buffer.subarray(0, headerEnd));

@@ -126,7 +126,14 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(compileScript).toContain("ARDUINO_METRICS_ENABLED=false");
     expect(compileScript).toContain("NO_COLOR=1");
     expect(compileScript).toContain("/tmp/arduino-data/library_index.json");
+    expect(compileScript).toContain("export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr");
     expect(compileScript).toContain("arduino-cli compile -j 4 --fqbn 'arduino:avr:uno' --no-color");
+
+    const esp32Script = buildCompileScript(
+      { projectKey: "starter", sketchPath: "/blink-esp32", fqbn: "esp32:esp32:esp32", cpus: 4 },
+      buildPathForProject("starter", "esp32:esp32:esp32"),
+    );
+    expect(esp32Script).not.toContain("arduino-data-avr");
   });
 
   it("strips ANSI escape sequences from compiler logs", () => {
@@ -153,6 +160,19 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(uploadScript).toContain("/tmp/arduino-data/library_index.json");
     expect(uploadScript).toContain("arduino-cli upload --fqbn 'arduino:avr:uno' -p '/dev/ttyACM0'");
   });
+
+  it.each(["/workspace-demo", "/workspace/blink"])(
+    "uses the mounted sketch for both steps in %s",
+    (sketchPath) => {
+      const target = { projectKey: "project", fqbn: "arduino:avr:uno", sketchPath };
+      for (const script of [
+        buildCompileScript(target, "/build"),
+        buildUploadScript({ ...target, port: "/dev/ttyACM0" }, "/build"),
+      ]) {
+        expect(script).toContain("ORIGINAL_SKETCH='/workspace" + sketchPath + "'");
+      }
+    },
+  );
 
   it("parses AVR and ESP32 memory usage summaries from arduino-cli output", () => {
     const avrLog = [
@@ -216,10 +236,15 @@ describe("ArduinoCliAdapter board resolution", () => {
   });
 
   it("generates isolated PlatformIO compile and upload scripts without mutating /workspace", () => {
+    expect(buildPathForProject("proj", "arduino:avr:uno", undefined, "/a")).not.toBe(
+      buildPathForProject("proj", "arduino:avr:uno", undefined, "/b"),
+    );
+    expect(stageDirForPlatformIO("proj", "arduino:avr:uno", "uno", "/a")).not.toBe(
+      stageDirForPlatformIO("proj", "arduino:avr:uno", "uno", "/b"),
+    );
     const buildPath = buildPathForProject("proj:1", "esp32:esp32:esp32", "esp32_dev");
     expect(buildPath).toBe("/var/cache/embed-ide/proj_1-esp32_esp32_esp32-esp32_dev");
-    const stageDir = stageDirForPlatformIO("proj:1", "esp32:esp32:esp32", "esp32_dev");
-    expect(stageDir).toBe("/tmp/embed-ide-pio/proj_1-esp32_esp32_esp32-esp32_dev");
+    const stageDir = stageDirForPlatformIO("proj:1", "esp32:esp32:esp32", "esp32_dev", "/");
 
     const compileScript = buildCompileScript(
       {
