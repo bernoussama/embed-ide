@@ -26,7 +26,7 @@ interface MonacoEditorPaneProps {
   getSourceAccess: () => CppSourceAccess;
   getKernel: () => KernelHandle | null;
   getTargetFamily: () => "avr" | "esp32" | null;
-  onStatus?: (message: string) => void;
+  onStatus?: (message: string | null) => void;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onChangeContent: (path: string, value: string) => void;
@@ -43,6 +43,7 @@ interface MonacoEditorPaneProps {
   onDownloadFile?: (tab: EditorTab) => void;
   showRunActions: boolean;
   uploadLabel?: string;
+  uploadDisabledReason?: string | null;
 }
 
 // Local floppy-disk glyph; icons.tsx has no save icon.
@@ -162,6 +163,7 @@ export function MonacoEditorPane({
   onDownloadFile,
   showRunActions,
   uploadLabel = "Upload",
+  uploadDisabledReason,
 }: MonacoEditorPaneProps) {
   const [tabMenu, setTabMenu] = useState<{ path: string; x: number; y: number } | null>(null);
   const closeTabMenu = useCallback(() => setTabMenu(null), []);
@@ -267,9 +269,11 @@ export function MonacoEditorPane({
               label={
                 busyAction === "flash"
                   ? "Uploading…"
-                  : uploadLabel === "Upload"
-                    ? "Upload (Ctrl/⌘+U)"
-                    : uploadLabel
+                  : !canFlash && uploadDisabledReason
+                    ? uploadDisabledReason
+                    : uploadLabel === "Upload"
+                      ? "Upload (Ctrl/⌘+U)"
+                      : uploadLabel
               }
               disabled={!canFlash || busyAction !== null}
               onClick={onBuildAndFlash}

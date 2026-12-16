@@ -231,8 +231,11 @@ Built-in sketches ready to compile and flash over Web Serial:
 Click **Open Folder** in the top bar anytime to mount a local project directory from your machine.
 `;
 
+/** Workspace id of the built-in examples, in preview and once the VM mounts them. */
+export const STARTER_WORKSPACE_ID = "starter:blink";
+
 export class PreviewStarterWorkspace implements EditableWorkspace {
-  readonly id = "starter:blink";
+  readonly id = STARTER_WORKSPACE_ID;
   readonly label = "Examples";
   readonly isLocal = false;
   readonly #files = new Map<string, string>([

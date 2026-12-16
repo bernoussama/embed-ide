@@ -44,6 +44,8 @@ export interface MobileMenuItem {
 interface MobileWorkbenchProps {
   tab: MobileTab;
   onTabChange: (tab: MobileTab) => void;
+  /** Opens the start screen. */
+  onHome: () => void;
   fileName: string;
   menu: readonly MobileMenuItem[];
   /** Dot on the Output tab, e.g. the last build result. */
@@ -75,6 +77,7 @@ const DOT_CLASS: Record<Tone, string> = {
 export function MobileWorkbench({
   tab,
   onTabChange,
+  onHome,
   fileName,
   menu,
   outputTone,
@@ -86,7 +89,9 @@ export function MobileWorkbench({
   return (
     <>
       <header className="flex h-11 shrink-0 items-center gap-1.5 bg-chrome px-2.5">
-        <ChipIcon size={18} className="shrink-0 text-accent-fg" aria-label="embed-ide" />
+        <IconButton label="Start screen" onClick={onHome}>
+          <ChipIcon size={18} className="text-accent-fg" />
+        </IconButton>
         <button
           type="button"
           onClick={() => onTabChange("files")}

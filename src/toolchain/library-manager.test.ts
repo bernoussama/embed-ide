@@ -11,6 +11,7 @@ const index = compileArduinoLibraryIndex([
   {
     name: "Example",
     version: "1.0.0",
+    sentence: "Debounces mechanical pushbuttons on Arduino pins.",
     url: "https://example.test/1.zip",
     repository: "https://github.com/acme/Example",
     dependencies: [{ name: "Helper" }],
@@ -25,9 +26,17 @@ const index = compileArduinoLibraryIndex([
 ]);
 
 describe("library manager", () => {
-  it("lists Arduino versions in resolver order", async () => {
+  it("lists Arduino versions in resolver order with descriptions", async () => {
     expect(await searchArduinoLibraries("example", { preloadedIndex: index })).toMatchObject([
-      { name: "Example", versions: ["2.0.0", "1.0.0"], availability: "available" },
+      {
+        name: "Example",
+        description: "Debounces mechanical pushbuttons on Arduino pins.",
+        versions: ["2.0.0", "1.0.0"],
+        availability: "available",
+      },
+    ]);
+    expect(await searchArduinoLibraries("debounces", { preloadedIndex: index })).toMatchObject([
+      { name: "Example" },
     ]);
   });
 

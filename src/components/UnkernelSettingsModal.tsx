@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import { formatDownloadProgress } from "../kernel/boot-progress.ts";
 import {
   CPU_STEPS,
   formatMemoryMiB,
@@ -24,6 +25,7 @@ interface UnkernelSettingsModalProps {
   onOpenShell: () => void;
   onReplayTour?: () => void;
   onShowPin?: () => void;
+  onReportProblem?: () => void;
 }
 
 export function UnkernelSettingsModal({
@@ -37,6 +39,7 @@ export function UnkernelSettingsModal({
   onOpenShell,
   onReplayTour,
   onShowPin,
+  onReportProblem,
 }: UnkernelSettingsModalProps) {
   const hwConcurrency = typeof navigator !== "undefined" ? navigator.hardwareConcurrency : 4;
   const deviceMemory =
@@ -105,7 +108,9 @@ export function UnkernelSettingsModal({
       ? `Running · Debian, ${runtimeState.cpus} CPUs, ${formatMemoryMiB(runtimeState.memoryMiB)}`
       : runtimeState.status === "error"
         ? `Failed: ${runtimeState.errorMessage ?? runtimeState.stageLabel}`
-        : runtimeState.stageLabel;
+        : runtimeState.downloadProgress
+          ? `${runtimeState.stageLabel} · ${formatDownloadProgress(runtimeState.downloadProgress)}`
+          : runtimeState.stageLabel;
 
   return (
     <div
@@ -337,6 +342,7 @@ export function UnkernelSettingsModal({
                 Replay Pin tour
               </Button>
             )}
+            {onReportProblem && <Button onClick={onReportProblem}>Report a problem</Button>}
             <button
               type="button"
               onClick={() =>
