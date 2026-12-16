@@ -7,7 +7,7 @@ export interface ExampleLibrarySpec {
 /** Libraries installed automatically before building the built-in Examples sketches. */
 export const EXAMPLE_LIBRARIES: Readonly<Record<string, readonly ExampleLibrarySpec[]>> = {
   "neopixel-rainbow": [{ name: "Adafruit NeoPixel", version: "1.16.0" }],
-  "lcd-hello": [{ name: "LiquidCrystal I2C", version: "1.1.2" }],
+  "lcd-hello": [{ name: "LiquidCrystal_I2C", version: "2.0.0" }],
   "oled-hello": [
     { name: "Adafruit SSD1306", version: "2.5.18" },
     { name: "Adafruit GFX Library", version: "2.0.1" },
