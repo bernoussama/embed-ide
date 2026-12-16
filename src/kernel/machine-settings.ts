@@ -41,7 +41,7 @@ export function suggestMemoryMiB(deviceMemoryGb?: number): number {
   }
   if (deviceMemoryGb <= 1) return 128;
   if (deviceMemoryGb <= 2) return 256;
-  return 512;
+  return 1024;
 }
 
 export function formatMemoryMiB(mib: number): string {

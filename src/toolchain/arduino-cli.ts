@@ -563,6 +563,29 @@ const TOOLCHAIN_DATA_SHIM = [
   "fi",
 ].join("\n");
 
+/**
+ * AVR builds get a data dir with only the arduino and builtin packages, so
+ * arduino-cli doesn't load the ESP32 platform (about 5 s on every run).
+ */
+const AVR_DATA_SHIM = [
+  "mkdir -p /tmp/arduino-data-avr/packages",
+  "for f in /opt/toolchains/arduino15/*; do",
+  '  [ -e "$f" ] && [ "$(basename "$f")" != packages ] || continue',
+  '  ln -sfn "$f" "/tmp/arduino-data-avr/$(basename "$f")"',
+  "done",
+  "for p in arduino builtin; do",
+  '  ln -sfn "/opt/toolchains/arduino15/packages/$p" "/tmp/arduino-data-avr/packages/$p"',
+  "done",
+  "ln -sfn /tmp/arduino-data/library_index.json /tmp/arduino-data-avr/library_index.json",
+  "export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr",
+].join("\n");
+
+/** Environment and data dir for arduino-cli runs that target `fqbn`. */
+function toolchainSetup(fqbn: string): string {
+  const setup = `${TOOLCHAIN_ENV}\n${TOOLCHAIN_DATA_SHIM}`;
+  return fqbn.startsWith("arduino:avr:") ? `${setup}\n${AVR_DATA_SHIM}` : setup;
+}
+
 function resolveGuestSketchPath(sketchPath: string): string {
   return toGuestPath(workspacePath(sketchPath));
 }
@@ -764,13 +787,25 @@ function categorizePlatformIOBuildFlags(
   return { cFlags, cppFlags, sFlags, ldFlags, ldLibs };
 }
 
+/**
+ * Copies the image's precompiled core into a fresh build path. The cache's
+ * depfiles name the path it was built in, and arduino-cli recompiles any
+ * object whose depfile names another path, so they are rewritten to this one.
+ */
 function buildCoreSeedSnippet(fqbn: string, buildPath: string): string {
   const cacheSlug = sanitizeKey(fqbn);
+  const core = shellQuote(`${buildPath}/core`);
   return `mkdir -p ${shellQuote(buildPath)}
 if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ]; then
   printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
-  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ${shellQuote(`${buildPath}/core`)}
-  find ${shellQuote(`${buildPath}/core`)} -exec touch {} +
+  mkdir -p ${core}
+  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core/.`)} ${core}
+  find ${core} -exec touch {} +
+  FIRST_DEP=$(find ${core} -name '*.d' -size +0 | head -n 1)
+  OLD_ROOT=$( [ -z "$FIRST_DEP" ] || head -n 1 "$FIRST_DEP" | cut -d: -f1 | sed 's#/core/.*##')
+  if [ -n "$OLD_ROOT" ] && [ "$OLD_ROOT" != ${shellQuote(buildPath)} ]; then
+    find ${core} -name '*.d' -exec sed -i "s#$OLD_ROOT/#"${shellQuote(`${buildPath}/`)}"#g" {} +
+  fi
 fi`;
 }
 
@@ -869,8 +904,7 @@ fi`
 
   return `
 set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
+${toolchainSetup(req.fqbn)}
 ${buildCoreSeedSnippet(req.fqbn, buildPath)}
 PIO_SRC_DIR=${shellQuote(guestSrcDir)}
 PIO_INCLUDE_DIR=${shellQuote(guestIncludeDir)}
@@ -1307,8 +1341,7 @@ export function buildCompileScript(req: CompileRequest, buildPath: string): stri
 
   return `
 set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
+${toolchainSetup(req.fqbn)}
 ${buildCoreSeedSnippet(req.fqbn, buildPath)}
 ${arduinoSketchPaths(guestSketch, buildPath)}
 if [ "$SKETCH" != "$ORIGINAL_SKETCH" ]; then
@@ -1358,8 +1391,7 @@ export function buildUploadScript(req: UploadRequest, buildPath: string): string
         : "";
     return `
 set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
+${toolchainSetup(req.fqbn)}
 mkdir -p ${shellQuote(stageSketch)}
 [ -e ${shellQuote(`${stageSketch}/sketch.ino`)} ] || : > ${shellQuote(`${stageSketch}/sketch.ino`)}
 /opt/toolchains/bin/arduino-cli upload --fqbn ${shellQuote(req.fqbn)} -p ${shellQuote(port)} --input-dir ${shellQuote(buildPath)}${speedFlag} ${shellQuote(stageSketch)}
@@ -1369,8 +1401,7 @@ mkdir -p ${shellQuote(stageSketch)}
 
   return `
 set -eu
-${TOOLCHAIN_ENV}
-${TOOLCHAIN_DATA_SHIM}
+${toolchainSetup(req.fqbn)}
 ${arduinoSketchPaths(guestSketch, buildPath)}
 /opt/toolchains/bin/arduino-cli upload --fqbn ${shellQuote(req.fqbn)} -p ${shellQuote(port)} --input-dir ${shellQuote(buildPath)} "$SKETCH"
 `;
