@@ -1,5 +1,5 @@
 import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
-import type { KernelHandle } from "unkernel/web";
+import type { KernelHandle, Subprocess } from "unkernel/web";
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
 import { resolveImageAssetUrl } from "../kernel/runtime.ts";
 import {
@@ -75,14 +75,17 @@ export interface ClangdTextEdit {
   newText: string;
 }
 
-interface ClangdStartOptions {
+export interface ClangdStartOptions {
   project: CppProjectContext;
   access: Pick<CppSourceAccess, "listDir">;
   targetFamily: "avr" | "esp32" | null;
   assetUrl: string;
   fetchImpl?: typeof fetch;
-  onStatus?: (message: string) => void;
+  /** Progress message, or null when the server is ready and the banner should clear. */
+  onStatus?: (message: string | null) => void;
   onDiagnostics?: (path: string, diagnostics: readonly ClangdDiagnostic[]) => void;
+  /** Overrides the startup timeout (used by tests). */
+  initTimeoutMs?: number;
 }
 
 interface LspPosition {
@@ -363,9 +366,12 @@ class LspConnection {
   }
 }
 
+const CLANGD_START_TIMEOUT_MS = 30_000;
+
 let activeVm: KernelHandle | null = null;
 let pendingSession: Promise<ClangdSession | null> | null = null;
 let readySession: ClangdSession | null = null;
+let failedVm: KernelHandle | null = null;
 
 export function peekClangd(vm: KernelHandle | null): ClangdSession | null {
   return vm && vm === activeVm ? readySession : null;
@@ -376,9 +382,11 @@ export function acquireClangd(
   options: ClangdStartOptions,
 ): Promise<ClangdSession | null> {
   if (readySession && activeVm === vm) return Promise.resolve(readySession);
+  if (failedVm === vm) return Promise.resolve(null);
   if (pendingSession && activeVm === vm) return pendingSession;
   activeVm = vm;
   readySession = null;
+  failedVm = null;
   openDocuments.clear();
   pendingSession = startClangd(vm, options)
     .then((session) => {
@@ -388,7 +396,9 @@ export function acquireClangd(
     .catch((error: unknown) => {
       pendingSession = null;
       readySession = null;
-      options.onStatus?.(error instanceof Error ? error.message : String(error));
+      failedVm = vm;
+      const detail = error instanceof Error ? error.message : String(error);
+      options.onStatus?.(`Language server unavailable: ${detail}. Editing still works.`);
       return null;
     });
   return pendingSession;
@@ -397,65 +407,125 @@ export function acquireClangd(
 async function startClangd(vm: KernelHandle, options: ClangdStartOptions): Promise<ClangdSession> {
   await ensureInstalled(vm, options.fetchImpl ?? fetch, options.assetUrl, options.onStatus);
   options.onStatus?.("Starting clangd…");
-  const includeDirs = await guestIncludeDirs(options.access, options.project);
-  const compiler = await findCompiler(vm, options.targetFamily);
-  const config = clangdConfigYaml(includeDirs, compiler);
-  const wrote = await vm.exec(
-    "bash",
-    ["-lc", "mkdir -p /home/user/.config/clangd && cat > /home/user/.config/clangd/config.yaml"],
-    { input: config },
-  );
-  if (wrote.exitCode !== 0) {
-    throw new Error(wrote.stderr || "Could not write the clangd config");
-  }
+  const timeoutMs = options.initTimeoutMs ?? CLANGD_START_TIMEOUT_MS;
+  const state: { proc: Subprocess | null } = { proc: null };
+  const startup = (async () => {
+    const includeDirs = await guestIncludeDirs(options.access, options.project);
+    const compiler = await findCompiler(vm, options.targetFamily);
+    const config = clangdConfigYaml(includeDirs, compiler);
+    const wrote = await vm.exec(
+      "bash",
+      ["-lc", "mkdir -p /home/user/.config/clangd && cat > /home/user/.config/clangd/config.yaml"],
+      { input: config },
+    );
+    if (wrote.exitCode !== 0) {
+      throw new Error("Could not write the clangd config");
+    }
 
-  const proc = await vm.spawn(CLANGD_BIN, [...CLANGD_ARGS], {
-    pty: false,
-    cwd: "/workspace",
-    env: { LD_LIBRARY_PATH: CLANGD_LIB_DIR },
-  });
-  void pump(proc.stderr, options.onStatus);
-  const connection = new LspConnection(proc.stdin, proc.stdout);
-  await connection.request("initialize", {
-    processId: null,
-    rootUri: "file:///workspace",
-    capabilities: {
-      textDocument: {
-        hover: { contentFormat: ["markdown", "plaintext"] },
-        completion: {
-          completionItem: { snippetSupport: true, documentationFormat: ["plaintext", "markdown"] },
+    const spawned = await vm.spawn(CLANGD_BIN, [...CLANGD_ARGS], {
+      pty: false,
+      cwd: "/workspace",
+      env: { LD_LIBRARY_PATH: CLANGD_LIB_DIR },
+    });
+    state.proc = spawned;
+    void pump(spawned.stderr, options.onStatus);
+    const connection = new LspConnection(spawned.stdin, spawned.stdout);
+    const initialize = connection.request("initialize", {
+      processId: null,
+      rootUri: "file:///workspace",
+      capabilities: {
+        textDocument: {
+          hover: { contentFormat: ["markdown", "plaintext"] },
+          completion: {
+            completionItem: {
+              snippetSupport: true,
+              documentationFormat: ["plaintext", "markdown"],
+            },
+          },
+          signatureHelp: {
+            signatureInformation: { documentationFormat: ["plaintext", "markdown"] },
+          },
+          definition: { linkSupport: true },
+          references: {},
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+          rename: { prepareSupport: false },
+          publishDiagnostics: {},
+          synchronization: { didSave: false, dynamicRegistration: false },
         },
-        signatureHelp: { signatureInformation: { documentationFormat: ["plaintext", "markdown"] } },
-        definition: { linkSupport: true },
-        references: {},
-        documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-        rename: { prepareSupport: false },
-        publishDiagnostics: {},
-        synchronization: { didSave: false, dynamicRegistration: false },
+        workspace: { configuration: true },
       },
-      workspace: { configuration: true },
-    },
-    workspaceFolders: [{ uri: "file:///workspace", name: "workspace" }],
+      workspaceFolders: [{ uri: "file:///workspace", name: "workspace" }],
+    });
+    await guardedStartup(initialize, {
+      exit: spawned.ended,
+      exitMessage: "clangd exited while starting",
+    });
+    connection.notify("initialized", {});
+    return new ClangdSession(connection, options.onDiagnostics);
+  })();
+  try {
+    const session = await guardedStartup(startup, {
+      timeoutMs,
+      timeoutMessage: "clangd timed out while starting",
+    });
+    options.onStatus?.(null);
+    return session;
+  } catch (error) {
+    void state.proc?.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Rejects when the work fails, the process exits first, or the timeout elapses. */
+function guardedStartup<T>(
+  work: Promise<T>,
+  guard: {
+    timeoutMs?: number;
+    timeoutMessage?: string;
+    exit?: Promise<unknown>;
+    exitMessage?: string;
+  },
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (action: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      action();
+    };
+    if (guard.timeoutMs !== undefined) {
+      timer = setTimeout(
+        () => finish(() => reject(new Error(guard.timeoutMessage ?? "clangd startup timed out"))),
+        guard.timeoutMs,
+      );
+    }
+    if (guard.exit) {
+      const exited = () =>
+        finish(() => reject(new Error(guard.exitMessage ?? "clangd exited while starting")));
+      void guard.exit.then(exited, exited);
+    }
+    work.then(
+      (value) => finish(() => resolve(value)),
+      (error: unknown) =>
+        finish(() => reject(error instanceof Error ? error : new Error(String(error)))),
+    );
   });
-  connection.notify("initialized", {});
-  options.onStatus?.("clangd ready");
-  return new ClangdSession(connection, options.onDiagnostics);
 }
 
 async function ensureInstalled(
   vm: KernelHandle,
   fetchImpl: typeof fetch,
   assetUrl: string,
-  onStatus?: (message: string) => void,
+  onStatus?: (message: string | null) => void,
 ): Promise<void> {
   const check = await vm.exec("bash", ["-lc", `test -x ${shellQuote(CLANGD_BIN)} && printf ok`]);
   if (check.exitCode === 0 && check.stdout.includes("ok")) return;
   onStatus?.("Downloading clangd…");
   const response = await fetchImpl(assetUrl);
   if (!response.ok) {
-    throw new Error(
-      `clangd download failed (${response.status}). Hover still uses the local header index.`,
-    );
+    throw new Error(`clangd download failed (${response.status})`);
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   onStatus?.("Installing clangd…");
@@ -472,7 +542,7 @@ test -x ${shellQuote(CLANGD_BIN)}`,
     { input: bytes, maxBuffer: 1_000_000 },
   );
   if (unpack.exitCode !== 0) {
-    throw new Error(unpack.stderr || "Could not unpack clangd");
+    throw new Error("Could not unpack clangd");
   }
 }
 
@@ -519,7 +589,7 @@ async function guestIncludeDirs(
 
 async function pump(
   stream: ReadableStream<Uint8Array>,
-  onStatus?: (message: string) => void,
+  onStatus?: (message: string | null) => void,
 ): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
