@@ -82,7 +82,7 @@ export async function searchArduinoLibraries(
       const entry = entries[0];
       if (!entry) return [];
       const searchable =
-        `${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""}`.toLowerCase();
+        `${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""} ${entry.sentence ?? ""}`.toLowerCase();
       if (
         term &&
         !searchable.includes(term) &&
@@ -95,6 +95,7 @@ export async function searchArduinoLibraries(
         {
           name: entry.name,
           owner: entry.maintainer ?? entry.author,
+          description: entry.sentence,
           versions,
           latestVersion: versions[0]!,
           availability: "available" as const,

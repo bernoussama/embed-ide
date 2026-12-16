@@ -28,7 +28,7 @@ export interface ArduinoLanguageDeps {
   getAccess: () => CppSourceAccess;
   getKernel: () => KernelHandle | null;
   getTargetFamily: () => "avr" | "esp32" | null;
-  onStatus?: (message: string) => void;
+  onStatus?: (message: string | null) => void;
 }
 
 interface SelectionLike {
@@ -528,9 +528,7 @@ async function readyClangd(
     access: deps.getAccess(),
     targetFamily: deps.getTargetFamily(),
     assetUrl: mod.clangdAssetUrl(),
-    onStatus: (message) => {
-      if (message !== "clangd ready") deps.onStatus?.(message);
-    },
+    onStatus: (message) => deps.onStatus?.(message),
     onDiagnostics: (path, items) => {
       const model = monaco.editor.getModel(workspaceUri(monaco, path));
       if (!model) return;

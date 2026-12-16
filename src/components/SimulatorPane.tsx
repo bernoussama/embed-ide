@@ -23,6 +23,11 @@ const SimulatorStage = lazy(() =>
   import("./SimulatorStage.tsx").then((m) => ({ default: m.SimulatorStage })),
 );
 
+export interface SimulatorExampleOption {
+  id: string;
+  label: string;
+}
+
 interface SimulatorPaneProps {
   sim: SimulatorController;
   diagram: Diagram;
@@ -38,6 +43,11 @@ interface SimulatorPaneProps {
   /** The last build produced a simulatable (AVR) hex; otherwise Run builds first. */
   hasBuild: boolean;
   onRunBuild: () => void;
+  runTitle?: string;
+  /** Bundled simulator examples to show as buttons, e.g. when JSPI is unavailable. */
+  examples?: readonly SimulatorExampleOption[];
+  activeExampleId?: string;
+  onSelectExample?: (id: string) => void;
   /** Replaces the "Simulator" header title, e.g. with the right sidebar tabs. */
   headerTitle?: ReactNode;
   /** Closes the sidebar; the loaded program keeps running. Omit to hide the close button. */
@@ -55,15 +65,28 @@ export function SimulatorPane({
   canRun,
   hasBuild,
   onRunBuild,
+  runTitle,
+  examples,
+  activeExampleId,
+  onSelectExample,
   headerTitle,
   onClose,
 }: SimulatorPaneProps) {
   const bindings = useMemo(() => resolveBindings(diagram), [diagram]);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { stats, setAnalog, setDisplays } = sim;
+  const { stats, setAnalog, setDisplays, setNeopixels } = sim;
   const [muted, setMuted] = useState(false);
   const [partsOpen, setPartsOpen] = useState(false);
   const [lux, setLux] = useState<ReadonlyMap<string, number>>(new Map());
+
+  // Tell the worker which pins carry NeoPixel data so it can decode them on latch.
+  useEffect(() => {
+    setNeopixels(
+      bindings.flatMap((b) =>
+        b.kind === "neopixel" ? [{ partId: b.partId, pin: b.pin, pixels: b.pixels }] : [],
+      ),
+    );
+  }, [bindings, setNeopixels]);
 
   // Light sensors are driven from the slider in the parts list rather than from the stage.
   useEffect(() => {
@@ -129,7 +152,7 @@ export function SimulatorPane({
             disabled={!canRun}
             data-pin="run"
             onClick={onRunBuild}
-            title={hasBuild ? "Run the last build" : "Build the sketch, then run it"}
+            title={runTitle ?? (hasBuild ? "Run the last build" : "Build the sketch, then run it")}
           >
             Run
           </Button>
@@ -187,6 +210,21 @@ export function SimulatorPane({
         />
       </div>
 
+      {examples && examples.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-3 py-1.5">
+          <span className="text-label uppercase text-fg-muted">Examples</span>
+          {examples.map((example) => (
+            <Button
+              key={example.id}
+              variant={example.id === activeExampleId ? "secondary" : "ghost"}
+              onClick={() => onSelectExample?.(example.id)}
+            >
+              {example.label}
+            </Button>
+          ))}
+        </div>
+      )}
+
       <div data-pin="stage" className="relative min-h-0 flex-1">
         <Suspense fallback={null}>
           <SimulatorStage
@@ -196,12 +234,13 @@ export function SimulatorPane({
             duty={sim.duty}
             freq={sim.freq}
             displays={sim.displays}
+            neopixels={sim.neopixels}
             onPin={sim.setPin}
             onAnalog={sim.setAnalog}
             onChange={onDiagramChange}
           />
         </Suspense>
-        <div className="pointer-events-none absolute inset-x-2 top-2 flex max-h-[calc(100%-1rem)] flex-col items-start gap-1 *:pointer-events-auto">
+        <div className="pointer-events-none absolute inset-2 flex flex-col items-start gap-1 *:pointer-events-auto">
           <Button
             variant="secondary"
             aria-expanded={partsOpen}
@@ -211,7 +250,7 @@ export function SimulatorPane({
             Parts ({diagram.parts.filter((p) => !isBoardType(p.type)).length})
           </Button>
           {partsOpen && (
-            <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-card border border-border-strong bg-card shadow-popover">
+            <div className="flex max-h-[40%] min-h-0 w-full flex-col overflow-hidden rounded-card border border-border-strong bg-card shadow-popover">
               <SimulatorParts
                 diagram={diagram}
                 onChange={onDiagramChange}

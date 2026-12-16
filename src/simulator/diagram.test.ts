@@ -72,6 +72,27 @@ describe("resolveBindings", () => {
     ]);
   });
 
+  it("resolves a NeoPixel ring with its pixels attr (default 8)", () => {
+    const diagram = parseDiagram(
+      JSON.stringify({
+        parts: [
+          { type: "wokwi-arduino-uno", id: "uno" },
+          { type: "wokwi-led-ring", id: "ring", attrs: { pixels: "16" } },
+          { type: "wokwi-led-ring", id: "ring2", attrs: {} },
+          { type: "wokwi-led-ring", id: "floating" },
+        ],
+        connections: [
+          ["ring:DIN", "uno:6", "green"],
+          ["ring2:DIN", "uno:7", "green"],
+        ],
+      }),
+    );
+    expect(resolveBindings(diagram)).toEqual([
+      { kind: "neopixel", partId: "ring", pin: 6, pixels: 16 },
+      { kind: "neopixel", partId: "ring2", pin: 7, pixels: 8 },
+    ]);
+  });
+
   it("rejects invalid diagrams and picks the diagram.json next to the sketch, else the root one", () => {
     expect(() => parseDiagram("{}")).toThrow(/parts/);
     expect(findDiagramPath(["/a/diagram.json", "/diagram.json", "/a/a.ino"], "/a")).toBe(
@@ -161,6 +182,7 @@ it("the starter simulator demo wires one of every non-display catalog part to th
       { kind: "photoresistor", partId: "ldr1", pin: 14 },
       { kind: "potentiometer", partId: "pot1", pin: 15 },
       { kind: "buzzer", partId: "bz1", pin: 12 },
+      { kind: "neopixel", partId: "ring1", pin: 7, pixels: 8 },
     ]),
   );
 });

@@ -2,9 +2,10 @@
 import { AvrRunner, CLOCK_HZ } from "./avr-runner.ts";
 import { createDisplayDevice, type DisplayDevice } from "./display-device.ts";
 import type { DisplayConfig, DisplayState } from "./display-state.ts";
+import { NeoPixelDecoder } from "./neopixel.ts";
 import { PinMeter } from "./pin-meter.ts";
 import { PIN_COUNT, PinLevel } from "./pins.ts";
-import type { FromWorker, ToWorker } from "./protocol.ts";
+import type { FromWorker, NeopixelPartConfig, ToWorker } from "./protocol.ts";
 
 const FRAME_MS = 16;
 const STATS_MS = 250;
@@ -25,6 +26,16 @@ const inputAnalog = new Map<number, number>();
 
 let displayConfigs: DisplayConfig[] = [];
 let displays = new Map<string, DisplayDevice>();
+const neopixelConfig = new Map<string, NeopixelPartConfig>();
+let neopixelDecoders: Array<{ partId: string; pin: number; decoder: NeoPixelDecoder }> = [];
+
+function createNeopixelDecoders(startCycle: number): void {
+  neopixelDecoders = [...neopixelConfig.values()].map((part) => ({
+    partId: part.partId,
+    pin: part.pin,
+    decoder: new NeoPixelDecoder(part.pixels, startCycle),
+  }));
+}
 
 let meter: PinMeter | null = null;
 /** Levels the meter last saw, to find which pins changed. */
@@ -57,12 +68,18 @@ function createRunner(): void {
   runner = next;
   meter = new PinMeter(PIN_COUNT, next.cycles, CLOCK_HZ);
   meterLevels.fill(0);
+  createNeopixelDecoders(next.cycles);
   next.onPinsChanged = () => {
     const levels = next.pinLevels;
+    const cycle = next.cycles;
     for (let pin = 0; pin < PIN_COUNT; pin++) {
       if (levels[pin] === meterLevels[pin]) continue;
       meterLevels[pin] = levels[pin]!;
-      meter?.set(pin, levels[pin] === PinLevel.High, next.cycles);
+      const high = levels[pin] === PinLevel.High;
+      meter?.set(pin, high, cycle);
+      for (const part of neopixelDecoders) {
+        if (part.pin === pin) part.decoder.set(high, cycle);
+      }
     }
   };
   runner.onSerialTx = (byte) => serialOut.push(byte);
@@ -120,6 +137,18 @@ function flushFrame(force = false): void {
       transfer.push(state.kind === "lcd1602" ? state.characters.buffer : state.ram.buffer);
     }
     if (states.length > 0) post({ type: "displays", states }, transfer);
+  }
+  const frames: Array<{ partId: string; colors: Uint8Array }> = [];
+  for (const part of neopixelDecoders) {
+    part.decoder.latchIfDue(runner.cycles);
+    const colors = part.decoder.takeFrame();
+    if (colors) frames.push({ partId: part.partId, colors });
+  }
+  if (frames.length > 0) {
+    post(
+      { type: "neopixels", frames },
+      frames.map((frame) => frame.colors.buffer),
+    );
   }
   if (now - lastStats.at >= STATS_MS || force) {
     if (now > lastStats.at && running) {
@@ -185,6 +214,11 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
       case "analog":
         inputAnalog.set(message.pin, message.volts);
         runner?.setAnalog(message.pin, message.volts);
+        break;
+      case "neopixels-config":
+        neopixelConfig.clear();
+        for (const part of message.parts) neopixelConfig.set(part.partId, part);
+        if (runner) createNeopixelDecoders(runner.cycles);
         break;
       case "serial-rx":
         runner?.serialRx(message.bytes);

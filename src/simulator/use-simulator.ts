@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DisplayConfig, DisplayState } from "./display-state.ts";
 import { parseIntelHex } from "./intel-hex.ts";
 import { PIN_COUNT, PinLevel } from "./pins.ts";
-import type { FromWorker, SimStats, ToWorker } from "./protocol.ts";
+import type { FromWorker, NeopixelPartConfig, SimStats, ToWorker } from "./protocol.ts";
 
 export interface SimulatorState {
   /** A program is loaded in the worker (running or paused). */
@@ -16,6 +16,8 @@ export interface SimulatorState {
   freq: Float32Array;
   /** Latest state per display part id. */
   displays: ReadonlyMap<string, DisplayState>;
+  /** Latest latched NeoPixel colors per part id (RGB triples, 0-255). */
+  neopixels: ReadonlyMap<string, Uint8Array>;
   stats: SimStats;
   error: string | null;
 }
@@ -23,6 +25,7 @@ export interface SimulatorState {
 const IDLE_STATS: SimStats = { running: false, simSeconds: 0, speedPct: 0 };
 const IDLE_LEVELS = new Uint8Array(PIN_COUNT).fill(PinLevel.Input);
 const IDLE_ANALOG = new Float32Array(PIN_COUNT);
+const IDLE_NEOPIXELS: ReadonlyMap<string, Uint8Array> = new Map();
 const IDLE: SimulatorState = {
   loaded: false,
   programName: null,
@@ -30,6 +33,7 @@ const IDLE: SimulatorState = {
   duty: IDLE_ANALOG,
   freq: IDLE_ANALOG,
   displays: new Map(),
+  neopixels: IDLE_NEOPIXELS,
   stats: IDLE_STATS,
   error: null,
 };
@@ -45,6 +49,7 @@ export interface SimulatorController extends SimulatorState {
   unload: () => void;
   setPin: (pin: number, high: boolean) => void;
   setAnalog: (pin: number, volts: number) => void;
+  setNeopixels: (parts: NeopixelPartConfig[]) => void;
   sendSerial: (text: string) => void;
   /** Replaces the I2C displays wired in the diagram. */
   setDisplays: (configs: readonly DisplayConfig[]) => void;
@@ -69,6 +74,8 @@ export function useSimulator(
   const inputsRef = useRef(new Map<string, ToWorker>());
   /** Current I2C display configs, replayed into each new worker. */
   const displayConfigsRef = useRef<DisplayConfig[]>([]);
+  /** Latest NeoPixel wiring, replayed into each new worker for the same reason. */
+  const neopixelsRef = useRef<Extract<ToWorker, { type: "neopixels-config" }> | null>(null);
 
   const send = useCallback((message: ToWorker, transfer: Transferable[] = []) => {
     workerRef.current?.postMessage(message, transfer);
@@ -99,7 +106,13 @@ export function useSimulator(
           return { ...s, displays };
         });
       } else if (message.type === "stats") setState((s) => ({ ...s, stats: message.stats }));
-      else if (message.type === "serial-tx")
+      else if (message.type === "neopixels") {
+        setState((s) => {
+          const neopixels = new Map(s.neopixels);
+          for (const frame of message.frames) neopixels.set(frame.partId, frame.colors);
+          return { ...s, neopixels };
+        });
+      } else if (message.type === "serial-tx")
         serialCallbackRef.current(decoder.decode(message.bytes, { stream: true }));
       else
         setState((s) => ({ ...s, error: message.message, stats: { ...s.stats, running: false } }));
@@ -113,6 +126,7 @@ export function useSimulator(
         configs: displayConfigsRef.current,
       } satisfies ToWorker);
     }
+    if (neopixelsRef.current) worker.postMessage(neopixelsRef.current);
     workerRef.current = worker;
     return worker;
   }, []);
@@ -137,6 +151,7 @@ export function useSimulator(
           loaded: true,
           programName,
           displays: new Map(),
+          neopixels: IDLE_NEOPIXELS,
           error: null,
         }));
         programStartRef.current(programName);
@@ -152,10 +167,21 @@ export function useSimulator(
     runHex,
     start: useCallback(() => send({ type: "start" }), [send]),
     pause: useCallback(() => send({ type: "pause" }), [send]),
-    reset: useCallback(() => send({ type: "reset" }), [send]),
+    reset: useCallback(() => {
+      setState((s) => ({ ...s, neopixels: IDLE_NEOPIXELS }));
+      send({ type: "reset" });
+    }, [send]),
     unload,
     setPin: useCallback((pin, high) => sendInput({ type: "pin", pin, high }), [sendInput]),
     setAnalog: useCallback((pin, volts) => sendInput({ type: "analog", pin, volts }), [sendInput]),
+    setNeopixels: useCallback(
+      (parts: NeopixelPartConfig[]) => {
+        const message = { type: "neopixels-config" as const, parts };
+        neopixelsRef.current = message;
+        send(message);
+      },
+      [send],
+    ),
     sendSerial: useCallback(
       (text) => send({ type: "serial-rx", bytes: new TextEncoder().encode(text) }),
       [send],

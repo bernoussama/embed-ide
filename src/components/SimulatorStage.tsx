@@ -13,6 +13,7 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import {
   isBoardType,
@@ -49,6 +50,7 @@ type WokwiElement = HTMLElement & {
   // wokwi-ssd1306
   imageData?: ImageData;
   redraw?: () => void;
+  setPixel?: (pixel: number, color: { r: number; g: number; b: number }) => void;
 };
 
 const OLED_PIXEL = [232, 244, 255] as const;
@@ -207,6 +209,8 @@ interface StageProps {
   freq: Float32Array;
   /** Latest state per display part id. */
   displays: ReadonlyMap<string, DisplayState>;
+  /** Latest latched NeoPixel colors per part id (RGB triples, 0-255). */
+  neopixels: ReadonlyMap<string, Uint8Array>;
   onPin: (pin: number, high: boolean) => void;
   onAnalog: (pin: number, volts: number) => void;
   /** A part was moved or deleted on the canvas. */
@@ -229,6 +233,7 @@ export function SimulatorStage({
   duty,
   freq,
   displays,
+  neopixels,
   onPin,
   onAnalog,
   onChange,
@@ -267,14 +272,18 @@ export function SimulatorStage({
           unsupported.push(part.type);
           continue;
         }
+        const spec = partSpec(part.type);
         const el = document.createElement(part.type) as WokwiElement;
         for (const [key, value] of Object.entries(part.attrs)) el.setAttribute(key, value);
+        // The wokwi-led-ring element defaults to 16 pixels; keep it in sync with the binding default (8).
+        if (spec?.kind === "neopixel" && part.attrs.pixels === undefined)
+          el.setAttribute("pixels", spec.attrs.pixels ?? "");
         el.dataset.partId = part.id;
         const kept = inputValues.current.get(part.id);
         if (kept !== undefined) el.value = kept;
         el.style.display = "block";
         el.style.width = "max-content";
-        const kind = partSpec(part.type)?.kind;
+        const kind = spec?.kind;
         if (kind && CONTROL_SELECTOR[kind]) el.classList.add("nodrag", "nopan");
         created.set(part.id, el);
       }
@@ -425,6 +434,16 @@ export function SimulatorStage({
         el.ledRed = level(r);
         el.ledGreen = level(g);
         el.ledBlue = level(b);
+      } else if (binding.kind === "neopixel") {
+        const colors = neopixels.get(binding.partId);
+        for (let i = 0; i < binding.pixels; i++) {
+          const offset = i * 3;
+          el.setPixel?.(i, {
+            r: (colors?.[offset] ?? 0) / 255,
+            g: (colors?.[offset + 1] ?? 0) / 255,
+            b: (colors?.[offset + 2] ?? 0) / 255,
+          });
+        }
       } else if (binding.kind === "buzzer") {
         el.hasSignal = (freq[binding.pin] ?? 0) > 0;
       } else if (binding.kind === "photoresistor") {
@@ -438,7 +457,25 @@ export function SimulatorStage({
       el.ledPower = true;
       el.led13 = levels[13] === PinLevel.High;
     }
-  }, [levels, duty, freq, bindings, diagram, layout]);
+  }, [levels, duty, freq, neopixels, bindings, diagram, layout]);
+
+  const flowRef = useRef<ReactFlowInstance<PartNode, Edge> | null>(null);
+  const prevPartIdsRef = useRef<Set<string> | null>(null);
+
+  // Re-fit the viewport when a new part is added so it doesn't clip off-screen.
+  useEffect(() => {
+    if (!layout) return;
+    const currentIds = new Set(diagram.parts.map((p) => p.id));
+    const prevIds = prevPartIdsRef.current;
+    prevPartIdsRef.current = currentIds;
+    if (!prevIds) return;
+    const hasNewPart = [...currentIds].some((id) => !prevIds.has(id));
+    if (!hasNewPart) return;
+    const frame = requestAnimationFrame(() => {
+      void flowRef.current?.fitView({ ...FIT_OPTIONS, duration: 200 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [diagram.parts, layout]);
 
   // Reflect I2C display state onto LCD characters/cursor and the OLED framebuffer.
   useEffect(() => {
@@ -473,6 +510,9 @@ export function SimulatorStage({
       <div ref={holderRef} className="pointer-events-none invisible absolute top-0 left-0" />
       {layout && (
         <ReactFlow
+          onInit={(instance) => {
+            flowRef.current = instance;
+          }}
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
