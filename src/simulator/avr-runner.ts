@@ -15,7 +15,7 @@ import {
   timer2Config,
   usart0Config,
 } from "avr8js";
-import { ANALOG_PIN_BASE, PIN_COUNT } from "./pins.ts";
+import { ANALOG_PIN_BASE, PIN_COUNT, PinLevel } from "./pins.ts";
 
 export const CLOCK_HZ = 16_000_000;
 const CYCLES_PER_MS = CLOCK_HZ / 1000;
@@ -31,6 +31,11 @@ interface PinSite {
   bit: number;
 }
 
+interface ScheduledEvent {
+  cycle: number;
+  run: () => void;
+}
+
 /**
  * ATmega328P (Arduino Uno / Nano) running a flash image. No DOM or worker APIs, so it runs in
  * Node tests and inside the simulator worker. Pins use Arduino numbering (see pins.ts).
@@ -44,6 +49,9 @@ export class AvrRunner {
   private readonly usart: AVRUSART;
   private readonly sites: PinSite[];
   private readonly levels = new Uint8Array(PIN_COUNT);
+  private readonly pinListeners = new Set<(changed: readonly number[]) => void>();
+  private readonly scheduled: ScheduledEvent[] = [];
+  private nextScheduledCycle = Infinity;
 
   /** Called after any pin level changes (output, direction, or pull-up). Batch before forwarding. */
   onPinsChanged: (() => void) | null = null;
@@ -105,6 +113,29 @@ export class AvrRunner {
     site.port.setPin(site.bit, high);
   }
 
+  /** True when an output pin is currently driving high (or an input has its pull-up on). */
+  pinHigh(pin: number): boolean {
+    return this.levels[pin] === PinLevel.High || this.levels[pin] === PinLevel.InputPullUp;
+  }
+
+  /** Listens for changes to any pin level. Returns an unsubscribe function. */
+  addPinListener(listener: (changed: readonly number[]) => void): () => void {
+    this.pinListeners.add(listener);
+    return () => this.pinListeners.delete(listener);
+  }
+
+  /** Runs `run` once `cycles` is reached during execution (or immediately if already past). */
+  scheduleAt(cycle: number, run: () => void): void {
+    if (cycle <= this.cpu.cycles) {
+      run();
+      return;
+    }
+    let index = this.scheduled.length;
+    while (index > 0 && this.scheduled[index - 1]!.cycle > cycle) index--;
+    this.scheduled.splice(index, 0, { cycle, run });
+    if (cycle < this.nextScheduledCycle) this.nextScheduledCycle = cycle;
+  }
+
   /** Sets the voltage (0-5 V) seen by analogRead on an analog pin (14-19). */
   setAnalog(pin: number, volts: number): void {
     const channel = pin - ANALOG_PIN_BASE;
@@ -122,10 +153,14 @@ export class AvrRunner {
   /** Executes at least `cycles` CPU cycles as fast as possible. */
   runCycles(cycles: number): void {
     const target = this.cpu.cycles + cycles;
-    while (this.cpu.cycles < target) {
-      avrInstruction(this.cpu);
-      this.cpu.tick();
+    if (this.pinListeners.size === 0 && this.scheduled.length === 0) {
+      while (this.cpu.cycles < target) {
+        avrInstruction(this.cpu);
+        this.cpu.tick();
+      }
+      return;
     }
+    while (this.cpu.cycles < target) this.step();
   }
 
   /**
@@ -141,9 +176,14 @@ export class AvrRunner {
     const target = this.anchorCycles + (start - this.anchorMs) * CYCLES_PER_MS;
     const deadline = start + budgetMs;
     let sinceCheck = 0;
+    const hasListeners = this.pinListeners.size > 0 || this.scheduled.length > 0;
     while (this.cpu.cycles < target) {
-      avrInstruction(this.cpu);
-      this.cpu.tick();
+      if (hasListeners) {
+        this.step();
+      } else {
+        avrInstruction(this.cpu);
+        this.cpu.tick();
+      }
       if (++sinceCheck >= CLOCK_CHECK_INTERVAL) {
         sinceCheck = 0;
         if (performance.now() >= deadline) break;
@@ -169,17 +209,32 @@ export class AvrRunner {
     else if (this.usart.writeByte(next)) this.rxQueue.shift();
   }
 
+  private step(): void {
+    avrInstruction(this.cpu);
+    this.cpu.tick();
+    if (this.cpu.cycles >= this.nextScheduledCycle) this.runScheduled();
+  }
+
+  private runScheduled(): void {
+    while (this.scheduled.length > 0 && this.scheduled[0]!.cycle <= this.cpu.cycles) {
+      this.scheduled.shift()!.run();
+    }
+    this.nextScheduledCycle = this.scheduled[0]?.cycle ?? Infinity;
+  }
+
   private refreshPins(pins: readonly number[]): void {
-    let changed = false;
+    const changed: number[] = [];
     for (const pin of pins) {
       const site = this.sites[pin];
       if (!site) continue;
       const level = site.port.pinState(site.bit);
       if (level !== this.levels[pin]) {
         this.levels[pin] = level;
-        changed = true;
+        changed.push(pin);
       }
     }
-    if (changed) this.onPinsChanged?.();
+    if (changed.length === 0) return;
+    this.onPinsChanged?.();
+    for (const listener of this.pinListeners) listener(changed);
   }
 }

@@ -56,13 +56,14 @@ export class PinMeter {
   }
 
   /**
-   * Ends the window at `cycle` and returns per-pin duty (0-1) and frequency (Hz, 0 when the pin
-   * is not oscillating).
+   * Ends the window at `cycle` and returns per-pin duty (0-1), frequency (Hz, 0 when the pin
+   * is not oscillating), and last pulse width (microseconds, 0 when not oscillating).
    */
-  sample(cycle: number): { duty: Float32Array; freq: Float32Array } {
+  sample(cycle: number): { duty: Float32Array; freq: Float32Array; pulseUs: Float32Array } {
     const count = this.high.length;
     const duty = new Float32Array(count);
     const freq = new Float32Array(count);
+    const pulseUs = new Float32Array(count);
     const window = cycle - this.windowStart;
     for (let pin = 0; pin < count; pin++) {
       const period = this.period[pin]!;
@@ -74,6 +75,7 @@ export class PinMeter {
       if (periodic) {
         duty[pin] = this.periodHigh[pin]! / period;
         freq[pin] = this.clockHz / period;
+        pulseUs[pin] = (this.periodHigh[pin]! / this.clockHz) * 1_000_000;
       } else {
         this.period[pin] = 0;
         let high = this.highCycles[pin]!;
@@ -83,6 +85,6 @@ export class PinMeter {
       this.highCycles[pin] = 0;
     }
     this.windowStart = cycle;
-    return { duty, freq };
+    return { duty, freq, pulseUs };
   }
 }

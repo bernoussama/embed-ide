@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isBoardType, resolveBindings, type Diagram } from "../simulator/diagram.ts";
-import { luxToVolts } from "../simulator/parts.ts";
+import { clampHcSr04Distance, luxToVolts } from "../simulator/parts.ts";
+import type { HcSr04Config } from "../simulator/protocol.ts";
 import { useBuzzerAudio } from "../simulator/use-buzzer-audio.ts";
 import type { SimulatorController } from "../simulator/use-simulator.ts";
 import { Button, Callout, IconButton, StatusDot, ViewHeader } from "../ui/primitives.tsx";
@@ -59,10 +60,11 @@ export function SimulatorPane({
 }: SimulatorPaneProps) {
   const bindings = useMemo(() => resolveBindings(diagram), [diagram]);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { stats, setAnalog } = sim;
+  const { stats, setAnalog, setHcSr04 } = sim;
   const [muted, setMuted] = useState(false);
   const [partsOpen, setPartsOpen] = useState(false);
   const [lux, setLux] = useState<ReadonlyMap<string, number>>(new Map());
+  const [distance, setDistance] = useState<ReadonlyMap<string, number>>(new Map());
 
   // Light sensors are driven from the slider in the parts list rather than from the stage.
   useEffect(() => {
@@ -72,6 +74,17 @@ export function SimulatorPane({
       setAnalog(binding.pin, luxToVolts(lux.get(binding.partId) ?? Number(part?.attrs.lux ?? 500)));
     }
   }, [bindings, diagram, lux, setAnalog]);
+
+  // HC-SR04 sensors get their distance from the parts list slider.
+  useEffect(() => {
+    const sensors: HcSr04Config[] = bindings.flatMap((binding) => {
+      if (binding.kind !== "hc-sr04") return [];
+      const part = diagram.parts.find((p) => p.id === binding.partId);
+      const cm = distance.get(binding.partId) ?? Number(part?.attrs.distance ?? 50);
+      return [{ trig: binding.trig, echo: binding.echo, distanceCm: clampHcSr04Distance(cm) }];
+    });
+    setHcSr04(sensors);
+  }, [bindings, diagram, distance, setHcSr04]);
 
   const buzzers = bindings.flatMap((b) => (b.kind === "buzzer" ? [sim.freq[b.pin] ?? 0] : []));
   useBuzzerAudio(buzzers, !muted && sim.loaded && stats.running);
@@ -181,6 +194,7 @@ export function SimulatorPane({
             levels={sim.levels}
             duty={sim.duty}
             freq={sim.freq}
+            pulseUs={sim.pulseUs}
             onPin={sim.setPin}
             onAnalog={sim.setAnalog}
             onChange={onDiagramChange}
@@ -202,6 +216,8 @@ export function SimulatorPane({
                 onChange={onDiagramChange}
                 lux={lux}
                 onLux={(id, value) => setLux((m) => new Map(m).set(id, value))}
+                distance={distance}
+                onDistance={(id, value) => setDistance((m) => new Map(m).set(id, value))}
               />
             </div>
           )}

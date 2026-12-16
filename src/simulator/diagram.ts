@@ -1,4 +1,4 @@
-import { PART_SPECS, partSpec, type PartKind, type PartSpec } from "./parts.ts";
+import { PART_SPECS, partSpec, SEGMENT_PINS, type PartKind, type PartSpec } from "./parts.ts";
 import { ANALOG_PIN_BASE, parsePinLabel, pinLabel } from "./pins.ts";
 
 /** Subset of Wokwi's diagram.json: parts with positions and wire connections. */
@@ -43,7 +43,18 @@ export type PartBinding =
   /** Potentiometer wiper or light sensor AO driving analog `pin` (14-19). */
   | { kind: "potentiometer" | "photoresistor"; partId: string; pin: number }
   /** Passive buzzer sounding at the frequency `pin` toggles at. */
-  | { kind: "buzzer"; partId: string; pin: number };
+  | { kind: "buzzer"; partId: string; pin: number }
+  /** Servo horn driven by the PWM pulse width on `pin`. */
+  | { kind: "servo"; partId: string; pin: number }
+  /** Single-digit 7-segment display; segments are A-G, DP in `SEGMENT_PINS` order (null when unwired). */
+  | {
+      kind: "seven-segment";
+      partId: string;
+      segments: [number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null];
+      commonAnode: boolean;
+    }
+  /** HC-SR04 ultrasonic sensor: `trig` starts a measurement, `echo` stays high for its pulse. */
+  | { kind: "hc-sr04"; partId: string; trig: number; echo: number };
 
 const BOARD_SIZE = { width: 274, height: 202 };
 
@@ -304,6 +315,35 @@ export function resolveBindings(diagram: Diagram): PartBinding[] {
       case "buzzer": {
         const pin = pinOf(partId, "2");
         if (pin !== null) bindings.push({ kind, partId, pin });
+        break;
+      }
+      case "servo": {
+        const pin = pinOf(partId, "PWM");
+        if (pin !== null) bindings.push({ kind, partId, pin });
+        break;
+      }
+      case "seven-segment": {
+        const segments = SEGMENT_PINS.map((pin) => pinOf(partId, pin)) as [
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+        ];
+        if (segments.some((pin) => pin !== null)) {
+          const attr = part.attrs.commonAnode;
+          const commonAnode = attr !== undefined && attr !== "false" && attr !== "0";
+          bindings.push({ kind, partId, segments, commonAnode });
+        }
+        break;
+      }
+      case "hc-sr04": {
+        const trig = pinOf(partId, "TRIG");
+        const echo = pinOf(partId, "ECHO");
+        if (trig !== null && echo !== null) bindings.push({ kind, partId, trig, echo });
         break;
       }
       case undefined:

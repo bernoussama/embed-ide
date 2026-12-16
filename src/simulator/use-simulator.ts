@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseIntelHex } from "./intel-hex.ts";
 import { PIN_COUNT, PinLevel } from "./pins.ts";
-import type { FromWorker, SimStats, ToWorker } from "./protocol.ts";
+import type { FromWorker, HcSr04Config, SimStats, ToWorker } from "./protocol.ts";
 
 export interface SimulatorState {
   /** A program is loaded in the worker (running or paused). */
@@ -13,6 +13,8 @@ export interface SimulatorState {
   duty: Float32Array;
   /** Per pin: toggle frequency in Hz (tone()); 0 when not oscillating. */
   freq: Float32Array;
+  /** Per pin: last high pulse width in microseconds (servo); 0 when not oscillating. */
+  pulseUs: Float32Array;
   stats: SimStats;
   error: string | null;
 }
@@ -26,6 +28,7 @@ const IDLE: SimulatorState = {
   levels: IDLE_LEVELS,
   duty: IDLE_ANALOG,
   freq: IDLE_ANALOG,
+  pulseUs: IDLE_ANALOG,
   stats: IDLE_STATS,
   error: null,
 };
@@ -41,6 +44,7 @@ export interface SimulatorController extends SimulatorState {
   unload: () => void;
   setPin: (pin: number, high: boolean) => void;
   setAnalog: (pin: number, volts: number) => void;
+  setHcSr04: (sensors: readonly HcSr04Config[]) => void;
   sendSerial: (text: string) => void;
 }
 
@@ -67,8 +71,13 @@ export function useSimulator(
   }, []);
 
   const sendInput = useCallback(
-    (message: Extract<ToWorker, { type: "pin" | "analog" }>) => {
-      inputsRef.current.set(`${message.type}:${message.pin}`, message);
+    (
+      message:
+        | Extract<ToWorker, { type: "pin" | "analog" }>
+        | Extract<ToWorker, { type: "hc-sr04" }>,
+      key: string,
+    ) => {
+      inputsRef.current.set(key, message);
       send(message);
     },
     [send],
@@ -83,7 +92,13 @@ export function useSimulator(
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
       const message = event.data;
       if (message.type === "pins") {
-        setState((s) => ({ ...s, levels: message.levels, duty: message.duty, freq: message.freq }));
+        setState((s) => ({
+          ...s,
+          levels: message.levels,
+          duty: message.duty,
+          freq: message.freq,
+          pulseUs: message.pulseUs,
+        }));
       } else if (message.type === "stats") setState((s) => ({ ...s, stats: message.stats }));
       else if (message.type === "serial-tx")
         serialCallbackRef.current(decoder.decode(message.bytes, { stream: true }));
@@ -128,8 +143,18 @@ export function useSimulator(
     pause: useCallback(() => send({ type: "pause" }), [send]),
     reset: useCallback(() => send({ type: "reset" }), [send]),
     unload,
-    setPin: useCallback((pin, high) => sendInput({ type: "pin", pin, high }), [sendInput]),
-    setAnalog: useCallback((pin, volts) => sendInput({ type: "analog", pin, volts }), [sendInput]),
+    setPin: useCallback(
+      (pin, high) => sendInput({ type: "pin", pin, high }, `pin:${pin}`),
+      [sendInput],
+    ),
+    setAnalog: useCallback(
+      (pin, volts) => sendInput({ type: "analog", pin, volts }, `analog:${pin}`),
+      [sendInput],
+    ),
+    setHcSr04: useCallback(
+      (sensors) => sendInput({ type: "hc-sr04", sensors }, "hc-sr04"),
+      [sendInput],
+    ),
     sendSerial: useCallback(
       (text) => send({ type: "serial-rx", bytes: new TextEncoder().encode(text) }),
       [send],

@@ -40,6 +40,17 @@ describe("PinMeter", () => {
     expect(idle.duty[8]).toBe(0);
   });
 
+  it("measures a 50 Hz servo pulse width in microseconds", () => {
+    const meter = new PinMeter(20, 0, CLOCK);
+    const period = CLOCK / 50;
+    const high = (CLOCK * 1500) / 1_000_000;
+    const end = period * 3;
+    square(meter, 9, period, high, 0, end);
+    const { pulseUs, freq } = meter.sample(end);
+    expect(pulseUs[9]).toBeCloseTo(1500, 0);
+    expect(freq[9]).toBeCloseTo(50, 1);
+  });
+
   it("treats slow toggling as on/off time within the frame, not a blended level", () => {
     const meter = new PinMeter(20, 0, CLOCK);
     meter.set(13, true, FRAME * 0.75);

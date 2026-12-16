@@ -220,6 +220,310 @@ export const STARTER_SIM_DEMO_DIAGRAM = `{
 }
 `;
 
+/**
+ * Minimal Servo-compatible library (single servo on Timer1), so examples using
+ * #include <Servo.h> compile with the shipped AVR toolchain image.
+ */
+export const STARTER_SERVO_LIBRARY_H = `// Servo.h - minimal single-servo Timer1 implementation (MIT).
+#ifndef Servo_h
+#define Servo_h
+
+#include <Arduino.h>
+
+class Servo {
+ public:
+  uint8_t attach(int pin);
+  uint8_t attach(int pin, int minUs, int maxUs);
+  void detach();
+  void write(int angle);
+  void writeMicroseconds(int us);
+  int read();
+  int readMicroseconds();
+  bool attached();
+};
+
+#endif
+`;
+
+export const STARTER_SERVO_LIBRARY_CPP = `// Servo.cpp - minimal single-servo Timer1 PWM implementation (MIT).
+// Timer1 runs in CTC mode at 2 MHz (0.5 us ticks); OCR1A alternates between
+// the high pulse width and the rest of the 20 ms frame.
+#include "Servo.h"
+#include <avr/interrupt.h>
+
+namespace {
+const uint16_t FRAME_TICKS = 40000;  // 20 ms at 2 MHz
+uint8_t servoPin = 255;
+int servoMinUs = 544;
+int servoMaxUs = 2400;
+int lastAngle = 0;
+int lastUs = 1500;
+volatile uint16_t pulseTicks = 3000;  // 1500 us
+volatile bool pulseHigh = false;
+volatile bool active = false;
+}
+
+ISR(TIMER1_COMPA_vect) {
+  if (!active) {
+    TIMSK1 &= ~_BV(OCIE1A);
+    return;
+  }
+  uint8_t mask = digitalPinToBitMask(servoPin);
+  volatile uint8_t* out = portOutputRegister(digitalPinToPort(servoPin));
+  if (pulseHigh) {
+    *out &= ~mask;
+    pulseHigh = false;
+    OCR1A = FRAME_TICKS - pulseTicks;
+  } else {
+    *out |= mask;
+    pulseHigh = true;
+    OCR1A = pulseTicks;
+  }
+}
+
+uint8_t Servo::attach(int pin) {
+  return attach(pin, 544, 2400);
+}
+
+uint8_t Servo::attach(int pin, int minUs, int maxUs) {
+  if (pin < 2 || pin > 19) return 0;
+  detach();
+  servoPin = (uint8_t)pin;
+  servoMinUs = minUs;
+  servoMaxUs = maxUs;
+  lastAngle = 0;
+  lastUs = 1500;
+  pulseTicks = 3000;
+  pinMode(pin, OUTPUT);
+  uint8_t mask = digitalPinToBitMask(pin);
+  volatile uint8_t* out = portOutputRegister(digitalPinToPort(pin));
+  uint8_t oldSREG = SREG;
+  cli();
+  *out |= mask;
+  pulseHigh = true;
+  active = true;
+  TCCR1A = 0;
+  TCCR1B = _BV(WGM12) | _BV(CS11);
+  TCNT1 = 0;
+  OCR1A = pulseTicks;
+  TIFR1 = _BV(OCF1A);
+  TIMSK1 |= _BV(OCIE1A);
+  SREG = oldSREG;
+  return 1;
+}
+
+void Servo::detach() {
+  if (!active && servoPin == 255) return;
+  TIMSK1 &= ~_BV(OCIE1A);
+  uint8_t oldSREG = SREG;
+  cli();
+  active = false;
+  pulseHigh = false;
+  SREG = oldSREG;
+  if (servoPin != 255) digitalWrite(servoPin, LOW);
+  servoPin = 255;
+}
+
+void Servo::write(int angle) {
+  if (angle < 0) angle = 0;
+  if (angle > 180) angle = 180;
+  lastAngle = angle;
+  long us = servoMinUs + ((long)(servoMaxUs - servoMinUs) * angle) / 180;
+  writeMicroseconds((int)us);
+}
+
+void Servo::writeMicroseconds(int us) {
+  if (us < servoMinUs) us = servoMinUs;
+  if (us > servoMaxUs) us = servoMaxUs;
+  lastUs = us;
+  uint16_t ticks = (uint16_t)(us * 2);
+  uint8_t oldSREG = SREG;
+  cli();
+  pulseTicks = ticks;
+  SREG = oldSREG;
+}
+
+int Servo::read() { return lastAngle; }
+int Servo::readMicroseconds() { return lastUs; }
+bool Servo::attached() { return active; }
+`;
+
+/** Servo sweep example: Servo.h on Timer1 out of D9. */
+export const STARTER_SERVO_SWEEP = `/*
+  Servo sweep: Servo.h drives a servo on D9 (PWM, Timer1).
+  Open the Simulator tab and press Run: the horn sweeps 0-180 degrees.
+*/
+#include <Servo.h>
+
+const int SERVO_PIN = 9;
+Servo servo;
+
+void setup() {
+  Serial.begin(115200);
+  servo.attach(SERVO_PIN);
+  Serial.println("Servo sweep ready");
+}
+
+void loop() {
+  for (int angle = 0; angle <= 180; angle += 2) {
+    servo.write(angle);
+    if (angle % 30 == 0) {
+      Serial.print("angle=");
+      Serial.println(angle);
+    }
+    delay(15);
+  }
+  for (int angle = 180; angle >= 0; angle -= 2) {
+    servo.write(angle);
+    if (angle % 30 == 0) {
+      Serial.print("angle=");
+      Serial.println(angle);
+    }
+    delay(15);
+  }
+}
+`;
+
+/** Wokwi diagram.json for STARTER_SERVO_SWEEP: Uno with a servo on D9. */
+export const STARTER_SERVO_SWEEP_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-servo","id":"servo1","top":-145,"left":260,"attrs":{}}
+  ],
+  "connections": [
+    ["servo1:PWM","uno:9","orange",[]],
+    ["servo1:V+","uno:5V","red",[]],
+    ["servo1:GND","uno:GND.1","black",[]]
+  ]
+}
+`;
+
+/** 7-segment counter example: segments A-G and DP on D2-D9, common cathode. */
+export const STARTER_SEVEN_SEGMENT_COUNTER = `/*
+  7-segment counter: a common-cathode single digit on D2-D9.
+  A-DP are wired to D2-D9 in order; COM is wired to GND.
+  Open the Simulator tab and press Run: the display counts 0-9.
+*/
+const int SEGMENT_COUNT = 8;
+const int SEGMENT_PINS[SEGMENT_COUNT] = {2, 3, 4, 5, 6, 7, 8, 9}; // A B C D E F G DP
+
+const byte DIGIT_SEGMENTS[10][SEGMENT_COUNT] = {
+  // A B C D E F G DP
+  {1, 1, 1, 1, 1, 1, 0, 0}, // 0
+  {0, 1, 1, 0, 0, 0, 0, 0}, // 1
+  {1, 1, 0, 1, 1, 0, 1, 0}, // 2
+  {1, 1, 1, 1, 0, 0, 1, 0}, // 3
+  {0, 1, 1, 0, 0, 1, 1, 0}, // 4
+  {1, 0, 1, 1, 0, 1, 1, 0}, // 5
+  {1, 0, 1, 1, 1, 1, 1, 0}, // 6
+  {1, 1, 1, 0, 0, 0, 0, 0}, // 7
+  {1, 1, 1, 1, 1, 1, 1, 0}, // 8
+  {1, 1, 1, 1, 0, 1, 1, 0}, // 9
+};
+
+void showDigit(int digit) {
+  for (int i = 0; i < SEGMENT_COUNT; i++) {
+    digitalWrite(SEGMENT_PINS[i], DIGIT_SEGMENTS[digit][i] ? HIGH : LOW);
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  for (int i = 0; i < SEGMENT_COUNT; i++) {
+    pinMode(SEGMENT_PINS[i], OUTPUT);
+  }
+  Serial.println("7-segment counter ready");
+}
+
+void loop() {
+  for (int digit = 0; digit <= 9; digit++) {
+    showDigit(digit);
+    Serial.print("digit=");
+    Serial.println(digit);
+    delay(500);
+  }
+}
+`;
+
+/** Wokwi diagram.json for STARTER_SEVEN_SEGMENT_COUNTER. */
+export const STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-7segment","id":"seg1","top":-110,"left":120,"attrs":{"digits":"1"}}
+  ],
+  "connections": [
+    ["seg1:A","uno:2","red",[]],
+    ["seg1:B","uno:3","orange",[]],
+    ["seg1:C","uno:4","yellow",[]],
+    ["seg1:D","uno:5","green",[]],
+    ["seg1:E","uno:6","blue",[]],
+    ["seg1:F","uno:7","violet",[]],
+    ["seg1:G","uno:8","grey",[]],
+    ["seg1:DP","uno:9","white",[]],
+    ["seg1:COM.1","uno:GND.1","black",[]],
+    ["seg1:COM.2","uno:GND.1","black",[]]
+  ]
+}
+`;
+
+/** Ultrasonic distance example: HC-SR04 on TRIG D9, ECHO D10. */
+export const STARTER_ULTRASONIC_DISTANCE = `/*
+  Ultrasonic distance: HC-SR04 with TRIG on D9 and ECHO on D10.
+  Open the Simulator tab, set a distance with the slider under Parts, and press Run.
+  distance is printed in the Serial Monitor (echo time = distance x 58 us).
+*/
+const int TRIG_PIN = 9;
+const int ECHO_PIN = 10;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  digitalWrite(TRIG_PIN, LOW);
+  Serial.println("Ultrasonic distance ready");
+}
+
+void loop() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+
+  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 30000);
+  float distanceCm = duration / 58.0;
+
+  Serial.print("distance=");
+  Serial.print(distanceCm, 1);
+  Serial.println(" cm");
+  delay(500);
+}
+`;
+
+/** Wokwi diagram.json for STARTER_ULTRASONIC_DISTANCE. */
+export const STARTER_ULTRASONIC_DISTANCE_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-hc-sr04","id":"us1","top":-145,"left":90,"attrs":{"distance":"50"}}
+  ],
+  "connections": [
+    ["us1:VCC","uno:5V","red",[]],
+    ["us1:TRIG","uno:9","yellow",[]],
+    ["us1:ECHO","uno:10","blue",[]],
+    ["us1:GND","uno:GND.1","black",[]]
+  ]
+}
+`;
+
 export const STARTER_README = `# embed-ide Starter Workspace
 
 Built-in sketches ready to compile and flash over Web Serial:
@@ -227,6 +531,10 @@ Built-in sketches ready to compile and flash over Web Serial:
 - \`blink-avr/blink-avr.ino\` — Arduino Uno / Nano (\`arduino:avr:uno\`)
 - \`blink-esp32/blink-esp32.ino\` — ESP32 Dev Module / S3 / C3 (\`esp32:esp32:esp32\`)
 - \`simulator-demo/simulator-demo.ino\` — Arduino Uno with LEDs, an RGB LED, a button, a switch, a knob, a light sensor and a buzzer. Open it and press **Run** in the Simulator tab; no board needed.
+- \`servo-sweep/servo-sweep.ino\` — Servo sweep on D9 (Servo.h).
+- \`seven-segment-counter/seven-segment-counter.ino\` — 7-segment display counting 0-9 on D2-D9.
+- \`ultrasonic-distance/ultrasonic-distance.ino\` — HC-SR04 distance sensor on D9/D10, printed in the Serial Monitor.
+- \`libraries/Servo\` — minimal Servo library (single servo on Timer1) used by the Servo example.
 
 Click **Open Folder** in the top bar anytime to mount a local project directory from your machine.
 `;
@@ -241,8 +549,26 @@ export class PreviewStarterWorkspace implements EditableWorkspace {
     ["/blink-esp32/blink-esp32.ino", STARTER_BLINK_ESP32],
     ["/simulator-demo/simulator-demo.ino", STARTER_SIM_DEMO],
     ["/simulator-demo/diagram.json", STARTER_SIM_DEMO_DIAGRAM],
+    ["/servo-sweep/servo-sweep.ino", STARTER_SERVO_SWEEP],
+    ["/servo-sweep/diagram.json", STARTER_SERVO_SWEEP_DIAGRAM],
+    ["/seven-segment-counter/seven-segment-counter.ino", STARTER_SEVEN_SEGMENT_COUNTER],
+    ["/seven-segment-counter/diagram.json", STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM],
+    ["/ultrasonic-distance/ultrasonic-distance.ino", STARTER_ULTRASONIC_DISTANCE],
+    ["/ultrasonic-distance/diagram.json", STARTER_ULTRASONIC_DISTANCE_DIAGRAM],
+    ["/libraries/Servo/Servo.h", STARTER_SERVO_LIBRARY_H],
+    ["/libraries/Servo/Servo.cpp", STARTER_SERVO_LIBRARY_CPP],
   ]);
-  readonly #dirs = new Set<string>(["/", "/blink-avr", "/blink-esp32", "/simulator-demo"]);
+  readonly #dirs = new Set<string>([
+    "/",
+    "/blink-avr",
+    "/blink-esp32",
+    "/simulator-demo",
+    "/servo-sweep",
+    "/seven-segment-counter",
+    "/ultrasonic-distance",
+    "/libraries",
+    "/libraries/Servo",
+  ]);
 
   async listTree(): Promise<WorkspaceEntry[]> {
     const walk = (dirPath: string): WorkspaceEntry[] => {

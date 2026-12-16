@@ -3,8 +3,16 @@ import {
   STARTER_BLINK_AVR,
   STARTER_BLINK_ESP32,
   STARTER_README,
+  STARTER_SEVEN_SEGMENT_COUNTER,
+  STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM,
+  STARTER_SERVO_SWEEP,
+  STARTER_SERVO_SWEEP_DIAGRAM,
+  STARTER_SERVO_LIBRARY_CPP,
+  STARTER_SERVO_LIBRARY_H,
   STARTER_SIM_DEMO,
   STARTER_SIM_DEMO_DIAGRAM,
+  STARTER_ULTRASONIC_DISTANCE,
+  STARTER_ULTRASONIC_DISTANCE_DIAGRAM,
 } from "./starter-files.ts";
 import { normalizeWorkspacePath, type WorkspaceBackend, type WorkspaceEntry } from "./workspace.ts";
 
@@ -46,6 +54,24 @@ export class MemoryWorkspaceBackend implements WorkspaceBackend {
             "simulator-demo": {
               "simulator-demo.ino": STARTER_SIM_DEMO,
               "diagram.json": STARTER_SIM_DEMO_DIAGRAM,
+            },
+            "servo-sweep": {
+              "servo-sweep.ino": STARTER_SERVO_SWEEP,
+              "diagram.json": STARTER_SERVO_SWEEP_DIAGRAM,
+            },
+            "seven-segment-counter": {
+              "seven-segment-counter.ino": STARTER_SEVEN_SEGMENT_COUNTER,
+              "diagram.json": STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM,
+            },
+            "ultrasonic-distance": {
+              "ultrasonic-distance.ino": STARTER_ULTRASONIC_DISTANCE,
+              "diagram.json": STARTER_ULTRASONIC_DISTANCE_DIAGRAM,
+            },
+            libraries: {
+              Servo: {
+                "Servo.h": STARTER_SERVO_LIBRARY_H,
+                "Servo.cpp": STARTER_SERVO_LIBRARY_CPP,
+              },
             },
           });
   }
