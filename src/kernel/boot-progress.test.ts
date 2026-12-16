@@ -15,9 +15,9 @@ describe("boot progress formatting", () => {
   });
 
   it("shows loaded over total when total is known, else just loaded", () => {
-    expect(formatDownloadProgress({ loadedBytes: 34 * 1024 * 1024, totalBytes: 61 * 1024 * 1024 })).toBe(
-      "34.0 MB / 61.0 MB",
-    );
+    expect(
+      formatDownloadProgress({ loadedBytes: 34 * 1024 * 1024, totalBytes: 61 * 1024 * 1024 }),
+    ).toBe("34.0 MB / 61.0 MB");
     expect(formatDownloadProgress({ loadedBytes: 2.5 * 1024 * 1024, totalBytes: 0 })).toBe(
       "2.5 MB downloaded",
     );
