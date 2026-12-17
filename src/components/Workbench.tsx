@@ -33,7 +33,8 @@ import {
   type SavedWorkspaceRecord,
 } from "../fs/recent-handles.ts";
 import { PreviewStarterWorkspace, STARTER_WORKSPACE_ID } from "../fs/starter-files.ts";
-import { normalizeBoardId, trackEvent } from "../telemetry/umami.ts";
+import type { IssueReportInput } from "../feedback/issue-report.ts";
+import { normalizeBoardId, trackEvent, trackEventOnce } from "../telemetry/umami.ts";
 import {
   clearPersistedImportedWorkspace,
   deletePersistedWorkspacePaths,
@@ -140,6 +141,7 @@ import {
   type MobileTab,
 } from "./MobileWorkbench.tsx";
 import { LibraryManagerDialog, NewProjectDialog, SaveUf2Dialog } from "./ProjectDialogs.tsx";
+import { ReportIssueDialog } from "./ReportIssueDialog.tsx";
 import { StartScreen, type RecentProject } from "./StartScreen.tsx";
 import { UnkernelSettingsModal } from "./UnkernelSettingsModal.tsx";
 import { useElapsedMs, WaitStatus } from "./WaitStatus.tsx";
@@ -394,7 +396,9 @@ export function Workbench() {
     loadMachineSettings(),
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reportContext, setReportContext] = useState<IssueReportInput | null>(null);
   const [rebootingVm, setRebootingVm] = useState(false);
+  const vmBootStartedAtRef = useRef<number | null>(null);
   const [needsLocalReconnect, setNeedsLocalReconnect] = useState(false);
   const [workspace, setWorkspace] = useState<EditableWorkspace>(() => {
     const hint = initialHintRef.current;
@@ -828,7 +832,14 @@ export function Workbench() {
         });
         portManagerRef.current = pm;
         portManagerUnsubsRef.current.push(
-          pm.onBoardChange(setBoardInfo),
+          pm.onBoardChange((board) => {
+            setBoardInfo(board);
+            if (board) {
+              trackEventOnce("board_connected", {
+                method: board.transport === "webusb" ? "usb" : "serial",
+              });
+            }
+          }),
           pm.onConnectingChange(setIsConnectingBoard),
           pm.onMonitorStateChange(setMonitorActive),
           pm.onMonitorData((chunk) => {
@@ -1304,6 +1315,7 @@ export function Workbench() {
 
         const startVm = async () => {
           try {
+            vmBootStartedAtRef.current = performance.now();
             const vm = await runtime.boot(vmWorkspace, detected, loadMachineSettings());
             if (!active) return;
             portManager.bindKernel(vm);
@@ -1347,6 +1359,15 @@ export function Workbench() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (runtimeState.status !== "ready") return;
+    const startedAt = vmBootStartedAtRef.current;
+    if (startedAt === null) return;
+    vmBootStartedAtRef.current = null;
+    const seconds = Math.max(0, Math.round((performance.now() - startedAt) / 1000));
+    trackEventOnce("vm_ready", { seconds });
+  }, [runtimeState.status]);
+
   const handleApplyMachineSettings = async (next: MachineSettings) => {
     saveMachineSettings(next);
     setMachineSettings(next);
@@ -1389,6 +1410,7 @@ export function Workbench() {
           `${prev}\n[embed-ide] Rebooting unkernel (${next?.cpus ?? "default"} CPUs, ${next?.memoryMiB ? formatMemoryMiB(next.memoryMiB) : "default memory"}, JIT ${next?.jit === false ? "off" : "on"}, worker ${next?.worker === false ? "off" : "on"})...\n`,
       );
 
+      vmBootStartedAtRef.current = performance.now();
       const vm = await runtime.reboot(ws, detected, next);
       pm.bindKernel(vm);
       const latestWs = workspaceRef.current;
@@ -2005,7 +2027,6 @@ export function Workbench() {
           ok = exitCode === 0;
           const durationMs = performance.now() - start;
           setLastBuildSummary({ ok, durationMs, target: uploadTarget });
-          trackEvent("build", { toolchain: "rust", board: RP2040_ZERO_BOARD.fqbn, ok });
           if (artifact) {
             const firmware = await vm.exec("cat", [artifact.path], {
               encoding: "buffer",
@@ -2136,11 +2157,6 @@ export function Workbench() {
           ok,
           durationMs: outcome.durationMs,
         });
-        trackEvent("build", {
-          toolchain: snapshot.pioProject ? "platformio" : "arduino",
-          board: normalizeBoardId(snapshot.fqbn),
-          ok,
-        });
         appendBuildLog(
           `\n[embed-ide] Build ${ok ? "SUCCEEDED" : `FAILED (exit ${outcome.exitCode})`} in ${(outcome.durationMs / 1000).toFixed(1)}s\n`,
         );
@@ -2188,9 +2204,23 @@ export function Workbench() {
       setLastBuildSummary({ ok: false, durationMs: 0, target: uploadTarget });
       return false;
     }
+    const startedAt = performance.now();
+    trackEvent("verify_started");
     const result = await executeBuild();
+    const seconds = Math.max(0, Math.round((performance.now() - startedAt) / 100) / 10);
+    trackEvent(result.ok ? "verify_succeeded" : "verify_failed", {
+      board: normalizeBoardId(cargoManifest ? RP2040_ZERO_BOARD.fqbn : boardResolution.fqbn),
+      seconds,
+    });
     return result.ok;
-  }, [appendBuildLog, buildBlockedReason, executeBuild, uploadTarget]);
+  }, [
+    appendBuildLog,
+    boardResolution.fqbn,
+    buildBlockedReason,
+    cargoManifest,
+    executeBuild,
+    uploadTarget,
+  ]);
 
   /**
    * Runs the last AVR build in the simulator, building first when there is none.
@@ -2220,7 +2250,14 @@ export function Workbench() {
       const hex = await readBuiltHex(vm, hexPath);
       if (runtimeRef.current?.vm !== vm || simulationIdentityRef.current !== identity) return false;
       simulator.runHex(hex.text, hex.name);
-      trackEvent("sim", { board: normalizeBoardId(boardResolution.fqbn) });
+      const builtInExample =
+        !workspace.isLocal && !workspace.id.startsWith("imported:") && sketchDir !== "/"
+          ? (sketchDir.split("/").filter(Boolean).pop() ?? null)
+          : null;
+      trackEvent("simulator_started", {
+        board: normalizeBoardId(boardResolution.fqbn),
+        ...(builtInExample ? { example: builtInExample } : {}),
+      });
       return true;
     } catch (error) {
       setStatusNotice(error instanceof Error ? error.message : String(error));
@@ -2234,6 +2271,8 @@ export function Workbench() {
     buildBlockedReason,
     handleBuild,
     executeBuild,
+    sketchDir,
+    workspace,
   ]);
 
   const handleBuildAndFlash = async () => {
@@ -2271,6 +2310,19 @@ export function Workbench() {
     if (!targetBoard) return;
     const expectedConnectionId = targetBoard.connectionId;
     const target = uploadTargetRef.current;
+    const uploadBoard = normalizeBoardId(
+      cargoManifest ? RP2040_ZERO_BOARD.fqbn : boardResolution.fqbn,
+    );
+    const uploadMethod = targetBoard.transport === "webusb" ? "usb" : "serial";
+    let uploadTracked = false;
+    const trackUpload = (ok: boolean) => {
+      if (uploadTracked) return;
+      uploadTracked = true;
+      trackEvent(ok ? "upload_succeeded" : "upload_failed", {
+        board: uploadBoard,
+        method: uploadMethod,
+      });
+    };
 
     const buildResult = await executeBuild({ keepBusyOnSuccess: true });
     if (!buildResult.ok || !buildResult.snapshot) return;
@@ -2283,6 +2335,7 @@ export function Workbench() {
       if (!pm.board || pm.board.connectionId !== expectedConnectionId) {
         appendBuildLog("\nUpload stopped: the board was unplugged during the build.\n");
         setUploadResult({ ok: false, target });
+        trackUpload(false);
         return;
       }
 
@@ -2299,11 +2352,7 @@ export function Workbench() {
             onLog: appendBuildLog,
           });
           setUploadResult({ ok: outcome.exitCode === 0, target });
-          trackEvent("flash", {
-            board: normalizeBoardId(snap.fqbn),
-            transport: targetBoard.transport,
-            ok: outcome.exitCode === 0,
-          });
+          trackUpload(outcome.exitCode === 0);
           appendBuildLog(
             outcome.exitCode === 0
               ? `\nUploaded to ${portPath} in ${(outcome.durationMs / 1000).toFixed(1)} s\n`
@@ -2314,6 +2363,7 @@ export function Workbench() {
       );
     } catch (err) {
       setUploadResult({ ok: false, target });
+      trackUpload(false);
       appendBuildLog(`\nUpload failed: ${err instanceof Error ? err.message : String(err)}\n`);
     } finally {
       setBusyAction(null);
@@ -2561,6 +2611,20 @@ export function Workbench() {
     settingsOpen,
     showStart,
   ]);
+
+  const openReportDialog = () => {
+    setSettingsOpen(false);
+    setReportContext({
+      appVersion: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "",
+      commit: typeof __APP_COMMIT__ === "string" ? __APP_COMMIT__ : "",
+      userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+      jspi: caps?.support.jspi ?? null,
+      webSerial: caps?.canUseWebSerial ?? null,
+      webUsb: caps?.canUseWebUsb ?? null,
+      board: cargoManifest ? RP2040_ZERO_BOARD.fqbn : boardResolution.fqbn,
+      buildLog: buildLogs,
+    });
+  };
 
   const activeFileName = activePath ? (activePath.split("/").pop() ?? activePath) : "No file";
 
@@ -3630,8 +3694,12 @@ export function Workbench() {
           setShowBottomPanel(true);
           setBottomTab("shell");
         }}
+        onReportProblem={openReportDialog}
         onApplyAndReboot={(next) => void handleApplyMachineSettings(next)}
       />
+      {reportContext && (
+        <ReportIssueDialog report={reportContext} onClose={() => setReportContext(null)} />
+      )}
     </div>
   );
 }
