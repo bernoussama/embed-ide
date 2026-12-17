@@ -2671,7 +2671,10 @@ export function Workbench() {
     !cargoManifest &&
     boardResolution.fqbn.includes(":avr:") &&
     (isBoardResolving || !buildBlockedReason);
+  // The toolbar's Pin button asks before starting the tour.
+  const [askingTour, setAskingTour] = useState(false);
   const startTour = () => {
+    setAskingTour(false);
     setShowRightInspector(true);
     setRightTab("hardware");
     pin.replay();
@@ -3295,13 +3298,16 @@ export function Workbench() {
               <IconButton
                 label={
                   canTour
-                    ? "Replay Pin’s tour"
+                    ? "Ask Pin for a tour"
                     : pin.phase === "hidden"
                       ? "Show Pin"
                       : "Pin’s tour needs an Arduino AVR board"
                 }
                 disabled={!canTour && pin.phase !== "hidden"}
-                onClick={canTour ? startTour : pin.show}
+                onClick={() => {
+                  if (pin.phase === "hidden") pin.show();
+                  if (canTour) setAskingTour(true);
+                }}
               >
                 <span className="w-4">
                   <Pin pointing={false} />
@@ -3659,9 +3665,23 @@ export function Workbench() {
       {!isNarrow && showStart && pin.offering && (
         <PinOffer onAccept={() => void acceptPinTour()} onDecline={pin.skip} onClose={pin.close} />
       )}
+      {!isNarrow && !showStart && askingTour && canTour && pin.phase === "idle" && (
+        <PinOffer
+          message="Want me to walk you through this sketch? I’ll show you Verify and the simulator."
+          acceptLabel="Start the tour"
+          declineLabel="Not now"
+          onAccept={startTour}
+          onDecline={() => setAskingTour(false)}
+          onClose={() => {
+            setAskingTour(false);
+            pin.close();
+          }}
+        />
+      )}
       {/* The companion also stands in when a tour step can't show here, so Pin never vanishes. */}
       {!isNarrow &&
         !(showStart && pin.offering) &&
+        !(!showStart && askingTour && canTour && pin.phase === "idle") &&
         (pin.phase === "idle" || (pin.phase !== "hidden" && (showStart || !canTour))) && (
           <PinCompanion onClose={pin.close} />
         )}

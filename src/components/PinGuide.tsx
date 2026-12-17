@@ -315,6 +315,8 @@ function usePinVoice(
 
   useEffect(() => {
     setSpeaking(false);
+    // No clip: Pin stays quiet (e.g. when asking again from the toolbar).
+    if (!clip) return;
     if (muted) {
       callbacksRef.current?.onDone?.(clip);
       return;
@@ -482,16 +484,26 @@ export function PinCompanion({ onClose }: { onClose: () => void }) {
  * Pin's greeting on the start screen: plays the welcome clip and asks whether to
  * take the tour. "Show me around" starts it; "No thanks" keeps Pin as a companion.
  */
+/**
+ * Pin's tour offer. Defaults to the start-screen welcome (spoken); the toolbar's Pin button
+ * passes its own quiet `message` and labels.
+ */
 export function PinOffer({
   onAccept,
   onDecline,
   onClose,
+  message,
+  acceptLabel = "Show me around",
+  declineLabel = "No thanks",
 }: {
   onAccept: () => void;
   onDecline: () => void;
   onClose: () => void;
+  message?: string;
+  acceptLabel?: string;
+  declineLabel?: string;
 }) {
-  const voice = usePinVoice("starting");
+  const voice = usePinVoice(message ? "" : "starting");
   const action = "px-2 text-xs text-chrome! hover:bg-black/10!";
   return (
     <aside aria-label="Pin" className="pin-tour fixed bottom-9 left-4 z-30 flex items-center gap-3">
@@ -501,13 +513,13 @@ export function PinOffer({
           className="absolute top-1/2 -right-1 size-2 rotate-45 bg-fg-bright"
         />
         <p role="status">
-          Welcome to embed-ide! I’m Pin. Your Linux VM is booting right here in the browser. Want a
-          quick tour?
+          {message ??
+            "Welcome to embed-ide! I’m Pin. Your Linux VM is booting right here in the browser. Want a quick tour?"}
         </p>
         <div className="mt-2 flex items-center gap-1">
-          <Button onClick={onAccept}>Show me around</Button>
+          <Button onClick={onAccept}>{acceptLabel}</Button>
           <Button variant="ghost" className={action} onClick={onDecline}>
-            No thanks
+            {declineLabel}
           </Button>
         </div>
         <div className="mt-1 flex items-center justify-between gap-1">
