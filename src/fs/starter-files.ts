@@ -55,6 +55,7 @@ export const STARTER_SIM_DEMO = `/*
     - type r, g, b, w or x in Serial Monitor -> RGB LED red, green, blue, white, off
 
   A status line is printed every half second.
+  The NeoPixel ring (D7) is not driven by this sketch; see neopixel-rainbow.
 */
 
 const int BUTTON_PIN = 2;     // pushbutton to GND
@@ -193,7 +194,8 @@ export const STARTER_SIM_DEMO_DIAGRAM = `{
     {"type":"wokwi-slide-switch","id":"sw1","top":-90,"left":225,"attrs":{}},
     {"type":"wokwi-pushbutton","id":"btn1","top":-95,"left":285,"attrs":{"color":"blue","label":"D2"}},
     {"type":"wokwi-photoresistor-sensor","id":"ldr1","top":250,"left":-10,"attrs":{"lux":"500"}},
-    {"type":"wokwi-potentiometer","id":"pot1","top":245,"left":240,"attrs":{"value":"512"}}
+    {"type":"wokwi-potentiometer","id":"pot1","top":245,"left":240,"attrs":{"value":"512"}},
+    {"type":"wokwi-led-ring","id":"ring1","top":-270,"left":90,"attrs":{"pixels":"8"}}
   ],
   "connections": [
     ["night:A","uno:13","green",[]],
@@ -215,7 +217,60 @@ export const STARTER_SIM_DEMO_DIAGRAM = `{
     ["ldr1:GND","uno:GND.2","black",[]],
     ["pot1:SIG","uno:A1","blue",[]],
     ["pot1:VCC","uno:5V","red",[]],
-    ["pot1:GND","uno:GND.3","black",[]]
+    ["pot1:GND","uno:GND.3","black",[]],
+    ["ring1:DIN","uno:7","green",[]],
+    ["ring1:GND","uno:GND.1","black",[]],
+    ["ring1:VCC","uno:5V","red",[]]
+  ]
+}
+`;
+
+export const STARTER_NEOPIXEL_RAINBOW = `/*
+  NeoPixel rainbow: an 8-pixel WS2812B ring on D6.
+  Open the Simulator tab (right sidebar) and press Run.
+
+  This sketch uses the Adafruit NeoPixel library. embed-ide installs it
+  automatically the first time you press Verify.
+*/
+#include <Adafruit_NeoPixel.h>
+
+const int PIXEL_PIN = 6;
+const int PIXEL_COUNT = 8;
+
+Adafruit_NeoPixel ring(PIXEL_COUNT, PIXEL_PIN, NEO_GRB + NEO_KHZ800);
+
+void setup() {
+  Serial.begin(115200);
+  ring.begin();
+  ring.setBrightness(96);
+  ring.show();
+  Serial.println("NeoPixel rainbow ready");
+}
+
+void loop() {
+  uint32_t offset = millis() * 4;
+  for (int i = 0; i < PIXEL_COUNT; i++) {
+    uint16_t hue = (uint16_t)(offset + (uint32_t)i * 65536UL / PIXEL_COUNT);
+    ring.setPixelColor(i, ring.ColorHSV(hue, 255, 255));
+  }
+  ring.show();
+  delay(20);
+}
+`;
+
+/** Wokwi diagram.json for STARTER_NEOPIXEL_RAINBOW: an 8-pixel ring on D6. */
+export const STARTER_NEOPIXEL_RAINBOW_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-led-ring","id":"ring1","top":-160,"left":80,"attrs":{"pixels":"8","label":"D6"}}
+  ],
+  "connections": [
+    ["ring1:DIN","uno:6","green",[]],
+    ["ring1:GND","uno:GND.1","black",[]],
+    ["ring1:VCC","uno:5V","red",[]]
   ]
 }
 `;
@@ -554,6 +609,7 @@ Built-in sketches ready to compile and flash over Web Serial:
 - \`potentiometer-dimmer/potentiometer-dimmer.ino\` — knob dims an LED with \`analogWrite\` and prints values to Serial.
 - \`buzzer-melody/buzzer-melody.ino\` — passive buzzer plays a short melody with \`tone()\`.
 - \`night-light/night-light.ino\` — light sensor turns on an RGB LED when the room goes dark.
+- \`neopixel-rainbow/neopixel-rainbow.ino\` — 8-pixel NeoPixel ring on D6 showing a rainbow. The Adafruit NeoPixel library installs automatically on first Verify.
 
 Each simulator example folder includes its own \`diagram.json\`: open the sketch, click **Verify**, then open the Simulator tab and click **Run**.
 
@@ -576,6 +632,11 @@ export const STARTER_SIMULATOR_EXAMPLES = [
   },
   { dir: "buzzer-melody", sketch: STARTER_BUZZER_MELODY, diagram: STARTER_BUZZER_MELODY_DIAGRAM },
   { dir: "night-light", sketch: STARTER_NIGHT_LIGHT, diagram: STARTER_NIGHT_LIGHT_DIAGRAM },
+  {
+    dir: "neopixel-rainbow",
+    sketch: STARTER_NEOPIXEL_RAINBOW,
+    diagram: STARTER_NEOPIXEL_RAINBOW_DIAGRAM,
+  },
 ] as const;
 
 /** All built-in files, keyed by workspace path. */

@@ -1,9 +1,13 @@
 import type { PinClass } from "./pins.ts";
 
+/** Default LED count for a NeoPixel ring when diagram.json doesn't set `pixels`. */
+export const NEOPIXEL_DEFAULT_PIXELS = 8;
+
 /** Built-in parts the simulator can drive. Each maps to one @wokwi/elements web component. */
 export type PartKind =
   | "led"
   | "rgb-led"
+  | "neopixel"
   | "pushbutton"
   | "slide-switch"
   | "potentiometer"
@@ -71,6 +75,19 @@ export const PART_SPECS: readonly PartSpec[] = [
     size: [42, 73],
     side: "top",
     hint: "Common cathode. analogWrite each channel to mix colors.",
+  },
+  {
+    kind: "neopixel",
+    type: "wokwi-led-ring",
+    label: "NeoPixel ring",
+    idPrefix: "np",
+    signals: [{ pin: "DIN", label: "", pinClass: "digital", color: "green" }],
+    gnd: ["GND"],
+    vcc: ["VCC"],
+    attrs: { pixels: String(NEOPIXEL_DEFAULT_PIXELS) },
+    size: [94, 105],
+    side: "top",
+    hint: "WS2812B ring: send GRB pixel data on DIN (use Adafruit_NeoPixel).",
   },
   {
     kind: "pushbutton",

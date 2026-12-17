@@ -1,4 +1,10 @@
-import { PART_SPECS, partSpec, type PartKind, type PartSpec } from "./parts.ts";
+import {
+  NEOPIXEL_DEFAULT_PIXELS,
+  PART_SPECS,
+  partSpec,
+  type PartKind,
+  type PartSpec,
+} from "./parts.ts";
 import { ANALOG_PIN_BASE, parsePinLabel, pinLabel } from "./pins.ts";
 
 /** Subset of Wokwi's diagram.json: parts with positions and wire connections. */
@@ -36,6 +42,8 @@ export type PartBinding =
       partId: string;
       channels: [r: number | null, g: number | null, b: number | null];
     }
+  /** WS2812B NeoPixel ring; `pixels` is its LED count (diagram attr, default 8). */
+  | { kind: "neopixel"; partId: string; pin: number; pixels: number }
   /** Pressing pulls `pin` to `pressedHigh`; releasing returns it to the opposite level. */
   | { kind: "pushbutton"; partId: string; pin: number; pressedHigh: boolean }
   /** Slide switch common pin; `levels[value]` is the level seen with the handle left (0) or right (1). */
@@ -173,6 +181,12 @@ export function findDiagramPath(paths: readonly string[], sketchDir: string): st
   return paths.includes("/diagram.json") ? "/diagram.json" : null;
 }
 
+/** LED count from a part's `pixels` attr, falling back to 8 when absent or invalid. */
+export function neopixelPixels(part: DiagramPart): number {
+  const count = Number.parseInt(part.attrs.pixels ?? "", 10);
+  return count > 0 ? count : NEOPIXEL_DEFAULT_PIXELS;
+}
+
 const GND = "<gnd>";
 const VCC = "<5v>";
 type Net = number | typeof GND | typeof VCC | null;
@@ -262,6 +276,11 @@ export function resolveBindings(diagram: Diagram): PartBinding[] {
           pinOf(partId, "B"),
         ];
         if (channels.some((c) => c !== null)) bindings.push({ kind, partId, channels });
+        break;
+      }
+      case "neopixel": {
+        const pin = pinOf(partId, "DIN");
+        if (pin !== null) bindings.push({ kind, partId, pin, pixels: neopixelPixels(part) });
         break;
       }
       case "pushbutton": {

@@ -73,10 +73,19 @@ export function SimulatorPane({
 }: SimulatorPaneProps) {
   const bindings = useMemo(() => resolveBindings(diagram), [diagram]);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { stats, setAnalog } = sim;
+  const { stats, setAnalog, setNeopixels } = sim;
   const [muted, setMuted] = useState(false);
   const [partsOpen, setPartsOpen] = useState(false);
   const [lux, setLux] = useState<ReadonlyMap<string, number>>(new Map());
+
+  // Tell the worker which pins carry NeoPixel data so it can decode them on latch.
+  useEffect(() => {
+    setNeopixels(
+      bindings.flatMap((b) =>
+        b.kind === "neopixel" ? [{ partId: b.partId, pin: b.pin, pixels: b.pixels }] : [],
+      ),
+    );
+  }, [bindings, setNeopixels]);
 
   // Light sensors are driven from the slider in the parts list rather than from the stage.
   useEffect(() => {
@@ -210,6 +219,7 @@ export function SimulatorPane({
             levels={sim.levels}
             duty={sim.duty}
             freq={sim.freq}
+            neopixels={sim.neopixels}
             onPin={sim.setPin}
             onAnalog={sim.setAnalog}
             onChange={onDiagramChange}

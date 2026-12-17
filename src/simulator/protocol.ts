@@ -1,5 +1,12 @@
 /** Messages between the main thread and simulator.worker.ts. */
 
+/** One NeoPixel part wired to an Arduino pin, with its LED count. */
+export interface NeopixelPartConfig {
+  partId: string;
+  pin: number;
+  pixels: number;
+}
+
 export type ToWorker =
   /** Replace the program with a flash image and reset. Does not start running. */
   | { type: "load"; flash: Uint8Array }
@@ -9,6 +16,7 @@ export type ToWorker =
   | { type: "reset" }
   | { type: "pin"; pin: number; high: boolean }
   | { type: "analog"; pin: number; volts: number }
+  | { type: "neopixels-config"; parts: NeopixelPartConfig[] }
   | { type: "serial-rx"; bytes: Uint8Array };
 
 export interface SimStats {
@@ -26,5 +34,10 @@ export type FromWorker =
    */
   | { type: "pins"; levels: Uint8Array; duty: Float32Array; freq: Float32Array }
   | { type: "serial-tx"; bytes: Uint8Array }
+  /** Newly latched NeoPixel frames; colors are RGB triples (0-255), 3 bytes per pixel. */
+  | {
+      type: "neopixels";
+      frames: Array<{ partId: string; colors: Uint8Array }>;
+    }
   | { type: "stats"; stats: SimStats }
   | { type: "error"; message: string };
