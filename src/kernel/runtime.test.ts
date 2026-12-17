@@ -54,6 +54,61 @@ describe("kernel lifecycle", () => {
     vi.unstubAllGlobals();
   });
 
+  it("tracks streaming download progress and opens the Rust disk optionally", async () => {
+    const started = deferred<void>();
+    const kernel = deferred<unknown>();
+    let options: {
+      disks: Array<{ kind: string; url?: string; optional?: boolean; readOnly?: boolean }>;
+      onProgress: (p: unknown) => void;
+    } | null = null;
+    createKernel.mockImplementation((opts) => {
+      options = opts as typeof options;
+      started.resolve();
+      return kernel.promise;
+    });
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const vm = {
+      mounts: new Map(),
+      exec: vi.fn().mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" }),
+      stop: vi.fn().mockResolvedValue(undefined),
+      stats: vi.fn().mockReturnValue({ cpus: 1 }),
+      exited: new Promise(() => {}),
+      memoryMiB: 1024,
+      transport: "worker",
+    };
+
+    const runtime = new EmbeddedKernelRuntime();
+    const boot = runtime.boot(workspace, caps);
+    await started.promise;
+    await vi.waitFor(() => expect(options).not.toBeNull());
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const rustDisk = options!.disks.find(
+      (disk) => disk.kind === "http" && disk.url?.includes("rp2040-rust"),
+    );
+    expect(rustDisk).toMatchObject({ optional: true, readOnly: true });
+
+    options!.onProgress({
+      stage: "download",
+      what: "kernel",
+      url: "/assets/unkernel.wasm",
+      loaded: 512,
+      total: 2048,
+      done: false,
+    });
+    expect(runtime.state.status).toBe("booting");
+    expect(runtime.state.stageLabel).toBe("Downloading Linux kernel…");
+    expect(runtime.state.stageStartedAt).toBeTypeOf("number");
+    expect(runtime.state.downloadProgress).toEqual({ loadedBytes: 512, totalBytes: 2048 });
+
+    kernel.resolve(vm);
+    await boot;
+    expect(runtime.state.status).toBe("ready");
+    expect(runtime.state.downloadProgress).toBeNull();
+    expect(runtime.state.stageStartedAt).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it("stops the VM when toolchain setup fails", async () => {
     const vm = {
       mounts: new Map(),
