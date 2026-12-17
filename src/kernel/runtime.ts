@@ -1,6 +1,7 @@
 import type { DiskSpec, KernelHandle, Mount, SupportReport } from "unkernel/web";
 import type { WorkspaceBackend } from "../fs/workspace.ts";
 import { RP2040_RUST_ASSET } from "../toolchain/rp2040-rust.ts";
+import type { DownloadBytesProgress } from "./boot-progress.ts";
 import { resolveMachineSettings, type MachineSettings } from "./machine-settings.ts";
 
 let unkernelPromise: Promise<typeof import("unkernel/web")> | null = null;
@@ -45,6 +46,10 @@ export interface BrowserCapabilities {
 export interface KernelRuntimeState {
   status: RuntimeStatus;
   stageLabel: string;
+  /** Epoch ms when the current stage label first appeared. */
+  stageStartedAt: number | null;
+  /** Streaming kernel download bytes, when the boot reports them. */
+  downloadProgress: DownloadBytesProgress | null;
   cpus: number;
   memoryMiB: number;
   jit: boolean;
@@ -89,6 +94,8 @@ export class EmbeddedKernelRuntime {
   #state: KernelRuntimeState = {
     status: "idle",
     stageLabel: "Not booted",
+    stageStartedAt: null,
+    downloadProgress: null,
     cpus: 1,
     memoryMiB: 0,
     jit: true,
@@ -127,6 +134,16 @@ export class EmbeddedKernelRuntime {
     for (const listener of this.#listeners) {
       listener(this.#state);
     }
+  }
+
+  /** Updates the visible stage and resets its timer only when the label actually changes. */
+  #setStage(stageLabel: string, patch: Partial<KernelRuntimeState> = {}): void {
+    const stageChanged = this.#state.stageLabel !== stageLabel;
+    this.#setState({
+      stageLabel,
+      ...(stageChanged ? { stageStartedAt: Date.now(), downloadProgress: null } : {}),
+      ...patch,
+    });
   }
 
   boot(
@@ -180,7 +197,9 @@ export class EmbeddedKernelRuntime {
 
     this.#setState({
       status: "booting",
-      stageLabel: "Starting Linux kernel worker...",
+      stageLabel: "Starting Linux kernel worker…",
+      stageStartedAt: Date.now(),
+      downloadProgress: null,
       cpus: resolved.cpus,
       jit: resolved.jit,
       worker: resolved.worker,
@@ -209,17 +228,13 @@ export class EmbeddedKernelRuntime {
     try {
       const { createKernel } = await loadUnkernel();
       const rustUrl = resolveImageAssetUrl(RP2040_RUST_ASSET, imageUrlOptions);
-      const rustImage = await fetch(rustUrl, {
-        method: "HEAD",
-        signal: AbortSignal.timeout(5000),
-      }).catch(() => null);
-      const disks = [dataDiskSpec, toolchainDiskSpec];
-      if (
-        rustImage?.ok &&
-        rustImage.headers.get("content-type")?.startsWith("application/octet-stream")
-      ) {
-        disks.push({ kind: "http", url: rustUrl, readOnly: true, prefetch: false });
-      }
+      // Mark the Rust image optional instead of probing it with a sequential HEAD:
+      // createKernel opens all disks in parallel and drops it if the image is absent.
+      const disks: DiskSpec[] = [
+        dataDiskSpec,
+        toolchainDiskSpec,
+        { kind: "http", url: rustUrl, readOnly: true, prefetch: false, optional: true },
+      ];
       checkCurrent();
       vm = await createKernel({
         worker: resolved.worker,
@@ -236,18 +251,23 @@ export class EmbeddedKernelRuntime {
         },
         onProgress: (p) => {
           if (generation !== this.#generation) return;
+          if (p.stage === "download") {
+            const label =
+              p.what === "initrd" ? "Downloading Linux initramfs…" : "Downloading Linux kernel…";
+            this.#setStage(label, {
+              downloadProgress: { loadedBytes: p.loaded, totalBytes: p.total },
+            });
+            return;
+          }
           const labels: Record<string, string> = {
-            download: "Downloading Linux kernel...",
-            compile: "Compiling Wasm kernel...",
-            worker: "Launching kernel worker...",
-            memory: "Allocating guest memory...",
-            instantiate: "Instantiating kernel...",
-            compiled: "Kernel compiled...",
-            start: "Booting Debian arm64...",
+            compile: "Compiling Wasm kernel…",
+            worker: "Launching kernel worker…",
+            memory: "Allocating guest memory…",
+            instantiate: "Instantiating kernel…",
+            compiled: "Kernel compiled",
+            start: "Booting Debian arm64…",
           };
-          this.#setState({
-            stageLabel: labels[p.stage] ?? `Booting (${p.stage})...`,
-          });
+          this.#setStage(labels[p.stage] ?? `Booting (${p.stage})…`);
         },
         onOutput: (bytes) => {
           const text = this.#decoder.decode(bytes, { stream: true });
@@ -262,7 +282,7 @@ export class EmbeddedKernelRuntime {
       void vm.exited.then(() => {
         exited = true;
       });
-      this.#setState({ stageLabel: "Mounting embedded toolchains..." });
+      this.#setStage("Mounting embedded toolchains…");
       await this.#mountToolchains(vm);
       checkCurrent();
       if (exited) throw new Error("Kernel exited during boot");
@@ -273,6 +293,8 @@ export class EmbeddedKernelRuntime {
       this.#setState({
         status: "ready",
         stageLabel: "Ready",
+        stageStartedAt: null,
+        downloadProgress: null,
         cpus: stats.cpus ?? resolved.cpus,
         memoryMiB: vm.memoryMiB,
         jit: resolved.jit,
@@ -288,6 +310,8 @@ export class EmbeddedKernelRuntime {
           this.#setState({
             status: "idle",
             stageLabel: `Exited (${res.kind}:${res.code})`,
+            stageStartedAt: null,
+            downloadProgress: null,
           });
         }
       });
@@ -297,7 +321,13 @@ export class EmbeddedKernelRuntime {
       if (vm) await vm.stop({ code: 1, reason: "Boot failed" }).catch(() => undefined);
       const msg = err instanceof Error ? err.message : String(err);
       if (generation === this.#generation) {
-        this.#setState({ status: "error", stageLabel: "Boot failed", errorMessage: msg });
+        this.#setState({
+          status: "error",
+          stageLabel: "Boot failed",
+          stageStartedAt: null,
+          downloadProgress: null,
+          errorMessage: msg,
+        });
       }
       throw err;
     }
@@ -358,15 +388,31 @@ export class EmbeddedKernelRuntime {
   async #shutdown(): Promise<void> {
     const vm = this.#vm;
     if (!vm) {
-      this.#setState({ status: "idle", stageLabel: "Stopped", errorMessage: undefined });
+      this.#setState({
+        status: "idle",
+        stageLabel: "Stopped",
+        stageStartedAt: null,
+        downloadProgress: null,
+        errorMessage: undefined,
+      });
       return;
     }
     this.#vm = null;
     this.#workspaceMount = null;
-    this.#setState({ status: "idle", stageLabel: "Stopping" });
+    this.#setState({
+      status: "idle",
+      stageLabel: "Stopping",
+      stageStartedAt: null,
+      downloadProgress: null,
+    });
     await vm.sync().catch(() => false);
     await vm.stop({ code: 0, reason: "User shutdown" }).catch(() => undefined);
-    this.#setState({ status: "idle", stageLabel: "Stopped" });
+    this.#setState({
+      status: "idle",
+      stageLabel: "Stopped",
+      stageStartedAt: null,
+      downloadProgress: null,
+    });
   }
 
   reboot(

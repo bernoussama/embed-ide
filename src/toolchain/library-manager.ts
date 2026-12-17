@@ -56,21 +56,37 @@ async function indexFor(options: LibrarySearchOptions): Promise<CompiledArduinoI
   return index;
 }
 
+function compactLibraryText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 export async function searchArduinoLibraries(
   query: string,
   options: LibrarySearchOptions = {},
 ): Promise<LibrarySearchResult[]> {
   const index = await indexFor(options);
   const term = query.trim().toLowerCase();
+  const compactTerm = compactLibraryText(term);
+  const rank = (name: string): number => {
+    if (!term) return 0;
+    const lower = name.toLowerCase();
+    const compact = compactLibraryText(lower);
+    if (lower === term) return 0;
+    if (compact === compactTerm) return 1;
+    if (compact.startsWith(compactTerm)) return 2;
+    if (lower.includes(term)) return 3;
+    return 4;
+  };
   return [...index.byName.values()]
     .flatMap((entries) => {
       const entry = entries[0];
+      if (!entry) return [];
+      const searchable =
+        `${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""} ${entry.sentence ?? ""}`.toLowerCase();
       if (
-        !entry ||
-        (term &&
-          !`${entry.name} ${entry.author ?? ""} ${entry.maintainer ?? ""}`
-            .toLowerCase()
-            .includes(term))
+        term &&
+        !searchable.includes(term) &&
+        !compactLibraryText(searchable).includes(compactTerm)
       )
         return [];
       const versions = versionsOf(entries);
@@ -79,13 +95,14 @@ export async function searchArduinoLibraries(
         {
           name: entry.name,
           owner: entry.maintainer ?? entry.author,
+          description: entry.sentence,
           versions,
           latestVersion: versions[0]!,
           availability: "available" as const,
         },
       ];
     })
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
     .slice(0, 50);
 }
 

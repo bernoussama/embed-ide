@@ -1,4 +1,12 @@
-import { PART_SPECS, partSpec, type PartKind, type PartSpec } from "./parts.ts";
+import { parseI2CAddress } from "./i2c.ts";
+import {
+  NEOPIXEL_DEFAULT_PIXELS,
+  PART_SPECS,
+  partSpec,
+  SEGMENT_PINS,
+  type PartKind,
+  type PartSpec,
+} from "./parts.ts";
 import { ANALOG_PIN_BASE, parsePinLabel, pinLabel } from "./pins.ts";
 
 /** Subset of Wokwi's diagram.json: parts with positions and wire connections. */
@@ -36,6 +44,8 @@ export type PartBinding =
       partId: string;
       channels: [r: number | null, g: number | null, b: number | null];
     }
+  /** WS2812B NeoPixel ring; `pixels` is its LED count (diagram attr, default 8). */
+  | { kind: "neopixel"; partId: string; pin: number; pixels: number }
   /** Pressing pulls `pin` to `pressedHigh`; releasing returns it to the opposite level. */
   | { kind: "pushbutton"; partId: string; pin: number; pressedHigh: boolean }
   /** Slide switch common pin; `levels[value]` is the level seen with the handle left (0) or right (1). */
@@ -43,7 +53,31 @@ export type PartBinding =
   /** Potentiometer wiper or light sensor AO driving analog `pin` (14-19). */
   | { kind: "potentiometer" | "photoresistor"; partId: string; pin: number }
   /** Passive buzzer sounding at the frequency `pin` toggles at. */
-  | { kind: "buzzer"; partId: string; pin: number };
+  | { kind: "buzzer"; partId: string; pin: number }
+  /** Servo horn driven by the PWM pulse width on `pin`. */
+  | { kind: "servo"; partId: string; pin: number }
+  /** Single-digit 7-segment display; segments are A-G, DP in `SEGMENT_PINS` order (null when unwired). */
+  | {
+      kind: "seven-segment";
+      partId: string;
+      segments: [
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+      ];
+      commonAnode: boolean;
+    }
+  /** HC-SR04 ultrasonic sensor: `trig` starts a measurement, `echo` stays high for its pulse. */
+  | { kind: "hc-sr04"; partId: string; trig: number; echo: number }
+  /** HD44780 16x2 LCD behind a PCF8574 I2C backpack. */
+  | { kind: "lcd1602"; partId: string; address: number }
+  /** SSD1306 128x64 I2C OLED. */
+  | { kind: "ssd1306"; partId: string; address: number };
 
 const BOARD_SIZE = { width: 274, height: 202 };
 
@@ -173,6 +207,12 @@ export function findDiagramPath(paths: readonly string[], sketchDir: string): st
   return paths.includes("/diagram.json") ? "/diagram.json" : null;
 }
 
+/** LED count from a part's `pixels` attr, falling back to 8 when absent or invalid. */
+export function neopixelPixels(part: DiagramPart): number {
+  const count = Number.parseInt(part.attrs.pixels ?? "", 10);
+  return count > 0 ? count : NEOPIXEL_DEFAULT_PIXELS;
+}
+
 const GND = "<gnd>";
 const VCC = "<5v>";
 type Net = number | typeof GND | typeof VCC | null;
@@ -264,6 +304,11 @@ export function resolveBindings(diagram: Diagram): PartBinding[] {
         if (channels.some((c) => c !== null)) bindings.push({ kind, partId, channels });
         break;
       }
+      case "neopixel": {
+        const pin = pinOf(partId, "DIN");
+        if (pin !== null) bindings.push({ kind, partId, pin, pixels: neopixelPixels(part) });
+        break;
+      }
       case "pushbutton": {
         // Each side of the button has two pin names that are internally shorted.
         const sides = [
@@ -304,6 +349,52 @@ export function resolveBindings(diagram: Diagram): PartBinding[] {
       case "buzzer": {
         const pin = pinOf(partId, "2");
         if (pin !== null) bindings.push({ kind, partId, pin });
+        break;
+      }
+      case "servo": {
+        const pin = pinOf(partId, "PWM");
+        if (pin !== null) bindings.push({ kind, partId, pin });
+        break;
+      }
+      case "seven-segment": {
+        const segments = SEGMENT_PINS.map((pin) => pinOf(partId, pin)) as [
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+        ];
+        if (segments.some((pin) => pin !== null)) {
+          const attr = part.attrs.commonAnode;
+          const commonAnode = attr !== undefined && attr !== "false" && attr !== "0";
+          bindings.push({ kind, partId, segments, commonAnode });
+        }
+        break;
+      }
+      case "hc-sr04": {
+        const trig = pinOf(partId, "TRIG");
+        const echo = pinOf(partId, "ECHO");
+        if (trig !== null && echo !== null) bindings.push({ kind, partId, trig, echo });
+        break;
+      }
+      case "lcd1602": {
+        if (part.attrs.pins?.toLowerCase() === "i2c")
+          bindings.push({
+            kind,
+            partId,
+            address: parseI2CAddress(part.attrs.address, 0x27),
+          });
+        break;
+      }
+      case "ssd1306": {
+        bindings.push({
+          kind,
+          partId,
+          address: parseI2CAddress(part.attrs.address, 0x3c),
+        });
         break;
       }
       case undefined:
@@ -399,14 +490,22 @@ export function addPart(
   while (ids.has(`${spec.idPrefix}${n}`)) n++;
   const partId = `${spec.idPrefix}${n}`;
 
-  const firstPin = pinLabel(pins[0]!);
-  const pos = placePart(diagram, board, spec, board.left + boardPinX(firstPin));
+  const targetX =
+    pins.length > 0
+      ? board.left + boardPinX(pinLabel(pins[0]!))
+      : board.left + BOARD_SIZE.width / 2;
+  const pos = placePart(diagram, board, spec, targetX);
   const part: DiagramPart = { id: partId, type: spec.type, ...pos, attrs: { ...spec.attrs } };
   const wires: DiagramConnection[] = [
     ...spec.signals.map((s, i) => ({
       from: `${partId}:${s.pin}`,
       to: `${board.id}:${pinLabel(pins[i]!)}`,
       color: s.color,
+    })),
+    ...(spec.fixed ?? []).map((wire) => ({
+      from: `${partId}:${wire.pin}`,
+      to: `${board.id}:${wire.boardPin}`,
+      color: wire.color,
     })),
     ...spec.gnd.map((pin) => ({
       from: `${partId}:${pin}`,

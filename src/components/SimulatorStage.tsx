@@ -15,6 +15,7 @@ import {
   type EdgeTypes,
   type Node,
   type NodeProps,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import {
   isBoardType,
@@ -23,7 +24,14 @@ import {
   type Diagram,
   type PartBinding,
 } from "../simulator/diagram.ts";
-import { partSpec, type PartKind } from "../simulator/parts.ts";
+import type { DisplayState } from "../simulator/display-state.ts";
+import {
+  partSpec,
+  servoAngle,
+  sevenSegmentMask,
+  sevenSegmentValues,
+  type PartKind,
+} from "../simulator/parts.ts";
 import { PinLevel } from "../simulator/pins.ts";
 import {
   routeWires,
@@ -48,7 +56,46 @@ type WokwiElement = HTMLElement & {
   hasSignal?: boolean;
   led13?: boolean;
   ledPower?: boolean;
+  angle?: number;
+  values?: number[];
+  // wokwi-lcd1602
+  characters?: Uint8Array | number[];
+  cursor?: boolean;
+  blink?: boolean;
+  cursorX?: number;
+  cursorY?: number;
+  backlight?: boolean;
+  // wokwi-ssd1306
+  imageData?: ImageData;
+  redraw?: () => void;
+  setPixel?: (pixel: number, color: { r: number; g: number; b: number }) => void;
 };
+
+const OLED_PIXEL = [232, 244, 255] as const;
+
+/** Draws an SSD1306 GDDRAM snapshot into the element's 128x64 canvas. */
+function applyOled(el: WokwiElement, state: Extract<DisplayState, { kind: "ssd1306" }>): void {
+  const image = el.imageData;
+  if (!image) return;
+  const pixels = image.data;
+  for (let page = 0; page < 8; page++) {
+    for (let col = 0; col < 128; col++) {
+      const byte = state.ram[page * 128 + col] ?? 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const y = page * 8 + bit;
+        const index = (y * 128 + col) * 4;
+        let lit = false;
+        if (state.displayOn) lit = state.entireOn || ((byte >> bit) & 1) !== 0;
+        if (state.invert && state.displayOn) lit = !lit;
+        pixels[index] = OLED_PIXEL[0];
+        pixels[index + 1] = OLED_PIXEL[1];
+        pixels[index + 2] = OLED_PIXEL[2];
+        pixels[index + 3] = lit ? 255 : 0;
+      }
+    }
+  }
+  el.redraw?.();
+}
 
 interface Rect {
   x: number;
@@ -228,6 +275,12 @@ interface StageProps {
   duty: Float32Array;
   /** Toggle frequency per pin in Hz (tone). */
   freq: Float32Array;
+  /** Last high pulse width per pin in microseconds (servo). */
+  pulseUs: Float32Array;
+  /** Latest state per display part id. */
+  displays: ReadonlyMap<string, DisplayState>;
+  /** Latest latched NeoPixel colors per part id (RGB triples, 0-255). */
+  neopixels: ReadonlyMap<string, Uint8Array>;
   onPin: (pin: number, high: boolean) => void;
   onAnalog: (pin: number, volts: number) => void;
   /** A part was moved or deleted on the canvas. */
@@ -249,6 +302,9 @@ export function SimulatorStage({
   levels,
   duty,
   freq,
+  pulseUs,
+  displays,
+  neopixels,
   onPin,
   onAnalog,
   onChange,
@@ -288,14 +344,18 @@ export function SimulatorStage({
           unsupported.push(part.type);
           continue;
         }
+        const spec = partSpec(part.type);
         const el = document.createElement(part.type) as WokwiElement;
         for (const [key, value] of Object.entries(part.attrs)) el.setAttribute(key, value);
+        // The wokwi-led-ring element defaults to 16 pixels; keep it in sync with the binding default (8).
+        if (spec?.kind === "neopixel" && part.attrs.pixels === undefined)
+          el.setAttribute("pixels", spec.attrs.pixels ?? "");
         el.dataset.partId = part.id;
         const kept = inputValues.current.get(part.id);
         if (kept !== undefined) el.value = kept;
         el.style.display = "block";
         el.style.width = "max-content";
-        const kind = partSpec(part.type)?.kind;
+        const kind = spec?.kind;
         if (kind && CONTROL_SELECTOR[kind]) el.classList.add("nodrag", "nopan");
         created.set(part.id, el);
       }
@@ -522,10 +582,28 @@ export function SimulatorStage({
         el.ledRed = level(r);
         el.ledGreen = level(g);
         el.ledBlue = level(b);
+      } else if (binding.kind === "neopixel") {
+        const colors = neopixels.get(binding.partId);
+        for (let i = 0; i < binding.pixels; i++) {
+          const offset = i * 3;
+          el.setPixel?.(i, {
+            r: (colors?.[offset] ?? 0) / 255,
+            g: (colors?.[offset + 1] ?? 0) / 255,
+            b: (colors?.[offset + 2] ?? 0) / 255,
+          });
+        }
       } else if (binding.kind === "buzzer") {
         el.hasSignal = (freq[binding.pin] ?? 0) > 0;
       } else if (binding.kind === "photoresistor") {
         el.ledPower = true;
+      } else if (binding.kind === "servo") {
+        el.angle = servoAngle(pulseUs[binding.pin] ?? 0);
+      } else if (binding.kind === "seven-segment") {
+        const mask = sevenSegmentMask(
+          binding.segments.map((pin) => (pin === null ? null : (duty[pin] ?? 0))),
+          binding.commonAnode,
+        );
+        el.values = sevenSegmentValues(mask);
       }
     }
     for (const part of diagram.parts) {
@@ -535,7 +613,47 @@ export function SimulatorStage({
       el.ledPower = true;
       el.led13 = levels[13] === PinLevel.High;
     }
-  }, [levels, duty, freq, bindings, diagram, layout]);
+  }, [levels, duty, freq, pulseUs, neopixels, bindings, diagram, layout]);
+
+  const flowRef = useRef<ReactFlowInstance<PartNode, Edge> | null>(null);
+  const prevPartIdsRef = useRef<Set<string> | null>(null);
+
+  // Re-fit the viewport when a new part is added so it doesn't clip off-screen.
+  useEffect(() => {
+    if (!layout) return;
+    const currentIds = new Set(diagram.parts.map((p) => p.id));
+    const prevIds = prevPartIdsRef.current;
+    prevPartIdsRef.current = currentIds;
+    if (!prevIds) return;
+    const hasNewPart = [...currentIds].some((id) => !prevIds.has(id));
+    if (!hasNewPart) return;
+    const frame = requestAnimationFrame(() => {
+      void flowRef.current?.fitView({ ...FIT_OPTIONS, duration: 200 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [diagram.parts, layout]);
+
+  // Reflect I2C display state onto LCD characters/cursor and the OLED framebuffer.
+  useEffect(() => {
+    for (const [partId, state] of displays) {
+      const el = elements.current.get(partId);
+      if (!el) continue;
+      if (state.kind === "lcd1602") {
+        const characters = new Uint8Array(32);
+        for (let i = 0; i < 32; i++) {
+          characters[i] = state.displayOn ? (state.characters[i] ?? 0x20) : 0x20;
+        }
+        el.characters = characters;
+        el.cursor = state.displayOn && state.cursor;
+        el.blink = state.displayOn && state.blink;
+        el.cursorX = state.cursorX;
+        el.cursorY = state.cursorY;
+        el.backlight = state.backlight;
+      } else {
+        applyOled(el, state);
+      }
+    }
+  }, [displays, layout]);
 
   return (
     <div
@@ -548,6 +666,9 @@ export function SimulatorStage({
       <div ref={holderRef} className="pointer-events-none invisible absolute top-0 left-0" />
       {layout && (
         <ReactFlow
+          onInit={(instance) => {
+            flowRef.current = instance;
+          }}
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}

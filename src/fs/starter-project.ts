@@ -2,9 +2,9 @@ import { MemoryFs } from "unkernel/web";
 import {
   STARTER_BLINK_AVR,
   STARTER_BLINK_ESP32,
+  STARTER_FILES,
   STARTER_README,
-  STARTER_SIM_DEMO,
-  STARTER_SIM_DEMO_DIAGRAM,
+  STARTER_WORKSPACE_ID,
 } from "./starter-files.ts";
 import { normalizeWorkspacePath, type WorkspaceBackend, type WorkspaceEntry } from "./workspace.ts";
 
@@ -32,22 +32,7 @@ export class MemoryWorkspaceBackend implements WorkspaceBackend {
   constructor(opts: { id: string; label: string; files?: ReadonlyMap<string, string> }) {
     this.id = opts.id;
     this.label = opts.label;
-    this.fs =
-      opts.files && opts.files.size > 0
-        ? populateMemoryFs(opts.files)
-        : new MemoryFs({
-            "README.md": STARTER_README,
-            "blink-avr": {
-              "blink-avr.ino": STARTER_BLINK_AVR,
-            },
-            "blink-esp32": {
-              "blink-esp32.ino": STARTER_BLINK_ESP32,
-            },
-            "simulator-demo": {
-              "simulator-demo.ino": STARTER_SIM_DEMO,
-              "diagram.json": STARTER_SIM_DEMO_DIAGRAM,
-            },
-          });
+    this.fs = populateMemoryFs(opts.files && opts.files.size > 0 ? opts.files : STARTER_FILES);
   }
 
   async listTree(): Promise<WorkspaceEntry[]> {
@@ -107,7 +92,7 @@ export class MemoryWorkspaceBackend implements WorkspaceBackend {
 export class StarterWorkspaceBackend extends MemoryWorkspaceBackend {
   constructor(initialFiles?: ReadonlyMap<string, string>) {
     super({
-      id: "starter:blink",
+      id: STARTER_WORKSPACE_ID,
       label: "Examples",
       files: initialFiles,
     });

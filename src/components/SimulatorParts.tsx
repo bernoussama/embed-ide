@@ -8,7 +8,14 @@ import {
   type Diagram,
   type DiagramPart,
 } from "../simulator/diagram.ts";
-import { PART_SPECS, partSpec, type PartKind, type PartSpec } from "../simulator/parts.ts";
+import {
+  HC_SR04_MAX_DISTANCE_CM,
+  HC_SR04_MIN_DISTANCE_CM,
+  PART_SPECS,
+  partSpec,
+  type PartKind,
+  type PartSpec,
+} from "../simulator/parts.ts";
 import { pinDisplayName, pinsForClass } from "../simulator/pins.ts";
 import { IconButton, Select } from "../ui/primitives.tsx";
 import { TrashIcon } from "./icons.tsx";
@@ -23,6 +30,9 @@ interface SimulatorPartsProps {
   /** Light level per light-sensor part id. */
   lux: ReadonlyMap<string, number>;
   onLux: (partId: string, lux: number) => void;
+  /** Distance in cm per HC-SR04 part id. */
+  distance: ReadonlyMap<string, number>;
+  onDistance: (partId: string, distanceCm: number) => void;
 }
 
 /** Arduino pins for a new part: the first valid pins nothing else uses yet (reusing pins if all are taken). */
@@ -37,7 +47,14 @@ function pickFreePins(diagram: Diagram, spec: PartSpec): number[] {
 }
 
 /** Parts of the diagram with pin pickers and remove buttons, plus an "Add part" picker. Shown in a floating panel. */
-export function SimulatorParts({ diagram, onChange, lux, onLux }: SimulatorPartsProps) {
+export function SimulatorParts({
+  diagram,
+  onChange,
+  lux,
+  onLux,
+  distance,
+  onDistance,
+}: SimulatorPartsProps) {
   const parts = diagram.parts.filter((p) => !isBoardType(p.type));
   const hasBoard = parts.length < diagram.parts.length;
 
@@ -52,6 +69,8 @@ export function SimulatorParts({ diagram, onChange, lux, onLux }: SimulatorParts
             onChange={onChange}
             lux={lux.get(part.id) ?? Number(part.attrs.lux ?? 500)}
             onLux={(value) => onLux(part.id, value)}
+            distance={distance.get(part.id) ?? Number(part.attrs.distance ?? 50)}
+            onDistance={(value) => onDistance(part.id, value)}
           />
         ))}
       </ul>
@@ -88,12 +107,16 @@ function PartRow({
   onChange,
   lux,
   onLux,
+  distance,
+  onDistance,
 }: {
   part: DiagramPart;
   diagram: Diagram;
   onChange: (next: Diagram) => void;
   lux: number;
   onLux: (lux: number) => void;
+  distance: number;
+  onDistance: (distanceCm: number) => void;
 }) {
   const spec = partSpec(part.type);
   const pins = partSignalPins(diagram, part);
@@ -141,7 +164,9 @@ function PartRow({
           <TrashIcon size={13} />
         </IconButton>
       </div>
-      {multiPin && <div className="flex items-center gap-2.5 pb-1">{pinPickers}</div>}
+      {multiPin && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pb-1">{pinPickers}</div>
+      )}
       {spec?.kind === "photoresistor" && (
         <div className="flex items-center gap-2 pb-1.5">
           <input
@@ -161,6 +186,28 @@ function PartRow({
           />
           <span className="w-16 shrink-0 text-right font-mono text-xs text-fg">
             {formatLux(lux)}
+          </span>
+        </div>
+      )}
+      {spec?.kind === "hc-sr04" && (
+        <div className="flex items-center gap-2 pb-1.5">
+          <input
+            type="range"
+            min={HC_SR04_MIN_DISTANCE_CM}
+            max={HC_SR04_MAX_DISTANCE_CM}
+            step={1}
+            value={distance}
+            aria-label={`${part.id} distance`}
+            className="vs-machine-slider min-w-0 flex-1"
+            style={
+              {
+                "--fill-pct": `${((distance - HC_SR04_MIN_DISTANCE_CM) / (HC_SR04_MAX_DISTANCE_CM - HC_SR04_MIN_DISTANCE_CM)) * 100}%`,
+              } as CSSProperties
+            }
+            onChange={(e) => onDistance(Number(e.target.value))}
+          />
+          <span className="w-16 shrink-0 text-right font-mono text-xs text-fg">
+            {Math.round(distance)} cm
           </span>
         </div>
       )}
