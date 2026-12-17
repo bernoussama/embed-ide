@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GitHubStarButton } from "./GitHubStarButton.tsx";
 import {
+  CheckIcon,
   ChevronDownIcon,
   ChipIcon,
   CodeIcon,
   FilesIcon,
   MoreIcon,
   PlayIcon,
+  ShareIcon,
   TerminalIcon,
 } from "./icons.tsx";
 import { IconButton, cx, type Tone } from "../ui/primitives.tsx";
@@ -52,6 +54,8 @@ interface MobileWorkbenchProps {
   banner?: ReactNode;
   /** One pane per tab. Inactive panes stay mounted (hidden) so the editor and simulator keep state; null skips mounting. */
   panes: Record<MobileTab, ReactNode>;
+  onShare: () => void;
+  shareCopied: boolean;
 }
 
 const TABS: ReadonlyArray<readonly [MobileTab, string, ReactNode]> = [
@@ -79,6 +83,8 @@ export function MobileWorkbench({
   outputTone,
   banner,
   panes,
+  onShare,
+  shareCopied,
 }: MobileWorkbenchProps) {
   return (
     <>
@@ -95,6 +101,9 @@ export function MobileWorkbench({
           <span className="truncate">{fileName}</span>
           <ChevronDownIcon size={14} className="shrink-0 text-fg-muted" />
         </button>
+        <IconButton label={shareCopied ? "Share link copied" : "Share project"} onClick={onShare}>
+          {shareCopied ? <CheckIcon size={16} /> : <ShareIcon size={16} />}
+        </IconButton>
         <GitHubStarButton />
         <OverflowMenu items={menu} />
       </header>

@@ -17,6 +17,13 @@ import {
 import type { ImportedFsMutation } from "../fs/imported-folder-fs.ts";
 import { createNewProjectFiles } from "../fs/new-project.ts";
 import {
+  createShareUrl,
+  decodeShareProject,
+  isShareableFilePath,
+  parseShareHash,
+  type SharedFile,
+} from "../fs/share-link.ts";
+import {
   createBlankSketchFiles,
   START_OPTIONS,
   shouldShowStartScreen,
@@ -32,6 +39,7 @@ import {
   saveRecentDirectory,
   type SavedWorkspaceRecord,
 } from "../fs/recent-handles.ts";
+import { EXAMPLE_LIBRARIES, missingExampleLibraries } from "../fs/example-libraries.ts";
 import { PreviewStarterWorkspace, STARTER_WORKSPACE_ID } from "../fs/starter-files.ts";
 import type { IssueReportInput } from "../feedback/issue-report.ts";
 import { normalizeBoardId, trackEvent, trackEventOnce } from "../telemetry/umami.ts";
@@ -56,6 +64,11 @@ import {
   type WorkspaceEntry,
 } from "../fs/workspace.ts";
 import type { ConnectedBoardInfo, DevicePortManager } from "../hardware/device-port-manager.ts";
+import {
+  browserNoticeKind,
+  detectClientCapabilities,
+  flashBlockedReason,
+} from "../browser/capabilities.ts";
 import { describeWaitStatus, type WaitStatusData } from "../kernel/boot-progress.ts";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
 import {
@@ -107,6 +120,7 @@ import { readBuiltHex } from "../simulator/build-hex.ts";
 import { useSimulator } from "../simulator/use-simulator.ts";
 import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
+import { BrowserNotice, UnsupportedBrowserPage } from "./BrowserNotice.tsx";
 import { GitHubStarButton } from "./GitHubStarButton";
 import { FileTreePane, type WorkspaceSearchHit } from "./FileTreePane.tsx";
 import { Pin } from "./Pin.tsx";
@@ -127,12 +141,14 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
+  ShareIcon,
   SidebarLeftIcon,
   SidebarRightIcon,
   UploadIcon,
   WarningIcon,
 } from "./icons.tsx";
 import { MonacoEditorPane, type EditorTab } from "./MonacoEditorPane.tsx";
+import { SimulatorExamplesPage } from "./SimulatorExamplesPage.tsx";
 import { SimulatorPane } from "./SimulatorPane.tsx";
 import {
   MobileWorkbench,
@@ -148,7 +164,6 @@ import { useElapsedMs, WaitStatus } from "./WaitStatus.tsx";
 import {
   Badge,
   Button,
-  Callout,
   cx,
   HeaderTabs,
   IconButton,
@@ -201,6 +216,32 @@ export function inferSketchDirectory(
   return sketchDirs[0] ?? "/";
 }
 
+function describeSharedProject(files: readonly SharedFile[]): {
+  sketchPath: string | null;
+  sketchDir: string;
+  sketchName: string;
+  hasDiagram: boolean;
+} {
+  const sketchFile = files
+    .filter((file) => file.path.toLowerCase().endsWith(".ino"))
+    .sort((a, b) => {
+      const depthDiff = a.path.split("/").length - b.path.split("/").length;
+      return depthDiff !== 0 ? depthDiff : a.path.localeCompare(b.path);
+    })[0];
+  const hasDiagram = files.some(
+    (file) => (file.path.split("/").pop() ?? "").toLowerCase() === "diagram.json",
+  );
+  if (!sketchFile) {
+    return { sketchPath: null, sketchDir: "/", sketchName: "Shared project", hasDiagram };
+  }
+  const sketchPath = `/${sketchFile.path}`;
+  const slash = sketchPath.lastIndexOf("/");
+  const sketchDir = slash <= 0 ? "/" : sketchPath.slice(0, slash);
+  const fileName = sketchFile.path.split("/").pop() ?? sketchFile.path;
+  const sketchName = fileName.replace(/\.ino$/i, "") || "Shared project";
+  return { sketchPath, sketchDir, sketchName, hasDiagram };
+}
+
 function stripTerminalAnsi(text: string): string {
   // oxlint-disable-next-line no-control-regex -- strips ANSI escape sequences
   return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
@@ -246,6 +287,13 @@ function hasBinarySearchExtension(filePath: string): boolean {
 
 function isWorkspaceBackend(ws: EditableWorkspace): ws is WorkspaceBackend {
   return "fs" in ws;
+}
+
+async function installedLibraryDirs(workspace: EditableWorkspace): Promise<string[]> {
+  const libraryRoot = (await workspace.listTree()).find((entry) => entry.path === "/libraries");
+  return (
+    libraryRoot?.children?.filter((entry) => entry.type === "dir").map((entry) => entry.name) ?? []
+  );
 }
 
 class RestoringWorkspacePlaceholder implements EditableWorkspace {
@@ -384,12 +432,17 @@ export function Workbench() {
   if (initialHintRef.current === undefined) {
     initialHintRef.current = loadWorkspaceSessionHint();
   }
+  const sharedBoardRef = useRef<{ workspaceId: string; fqbn: string } | null>(null);
 
   if (!runtimeRef.current) {
     runtimeRef.current = new EmbeddedKernelRuntime();
   }
 
   const [caps, setCaps] = useState<BrowserCapabilities | null>(null);
+  const [clientCaps] = useState(detectClientCapabilities);
+  const [showSimulatorExamples, setShowSimulatorExamples] = useState(false);
+  const flashReason = flashBlockedReason(clientCaps);
+  const canFlashHardware = Boolean(caps?.canFlashHardware) && !flashReason;
   const [runtimeState, setRuntimeState] = useState<KernelRuntimeState>(runtimeRef.current.state);
   const [mountedWorkspace, setMountedWorkspace] = useState<WorkspaceBackend | null>(null);
   const [machineSettings, setMachineSettings] = useState<Partial<MachineSettings> | null>(() =>
@@ -412,8 +465,11 @@ export function Workbench() {
   const prevWorkspaceRef = useRef<EditableWorkspace | null>(null);
 
   // The VM keeps booting behind the start screen; opening any project leaves it.
-  const [showStart, setShowStart] = useState(() =>
-    shouldShowStartScreen(initialHintRef.current ?? null),
+  // Share links open straight into the shared project.
+  const [showStart, setShowStart] = useState(
+    () =>
+      parseShareHash(window.location.hash) === null &&
+      shouldShowStartScreen(initialHintRef.current ?? null),
   );
   // Example path whose tour starts once its board resolves (set by Pin's offer).
   const [pendingTour, setPendingTour] = useState<string | null>(null);
@@ -492,6 +548,13 @@ export function Workbench() {
     null,
   );
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [pendingShareOpen, setPendingShareOpen] = useState<{
+    workspaceId: string;
+    sketchPath: string | null;
+    hasDiagram: boolean;
+  } | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  const shareResetTimerRef = useRef<number | null>(null);
   const [projectDialog, setProjectDialog] = useState<"new" | "libraries" | null>(null);
   const [libraryQuery, setLibraryQuery] = useState("");
   const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
@@ -783,6 +846,33 @@ export function Workbench() {
   );
   const openFileRef = useRef(openFile);
   openFileRef.current = openFile;
+
+  // Finish opening a shared link once its new workspace tree is loaded.
+  useEffect(() => {
+    if (!pendingShareOpen || workspace.id !== pendingShareOpen.workspaceId) return;
+    if (workspace instanceof RestoringWorkspacePlaceholder) return;
+    if (pendingShareOpen.sketchPath && !allFilePaths.includes(pendingShareOpen.sketchPath)) {
+      return;
+    }
+    if (pendingShareOpen.sketchPath) {
+      void openFile(pendingShareOpen.sketchPath, workspace);
+    }
+    if (pendingShareOpen.hasDiagram) {
+      setShowRightInspector(true);
+      setRightTab("simulator");
+      setMobileTab("simulator");
+    }
+    setPendingShareOpen(null);
+  }, [pendingShareOpen, workspace, allFilePaths, openFile]);
+
+  useEffect(() => {
+    return () => {
+      if (shareResetTimerRef.current !== null) {
+        window.clearTimeout(shareResetTimerRef.current);
+      }
+    };
+  }, []);
+
   const getSourceAccess = useCallback(
     () => ({
       async readText(path: string) {
@@ -1064,8 +1154,11 @@ export function Workbench() {
     const targetKey = boardResolutionTargetKey;
     let cancelled = false;
     void (async () => {
-      const savedFqbn = await loadProjectBoardFqbn(boardPrefKey).catch(() => null);
+      const loadedFqbn = await loadProjectBoardFqbn(boardPrefKey).catch(() => null);
       if (cancelled) return;
+      const savedFqbn =
+        loadedFqbn ??
+        (sharedBoardRef.current?.workspaceId === workspace.id ? sharedBoardRef.current.fqbn : null);
 
       if (pioProject && activePioEnv) {
         if (savedFqbn && savedFqbn.trim().length > 0) {
@@ -1218,6 +1311,27 @@ export function Workbench() {
     let active = true;
     const rafId = requestAnimationFrame(() => {
       void (async () => {
+        const shareFragment = parseShareHash(window.location.hash);
+        let sharedProject: Awaited<ReturnType<typeof decodeShareProject>> | null = null;
+        if (shareFragment !== null) {
+          try {
+            sharedProject = await decodeShareProject(shareFragment);
+          } catch (error) {
+            if (!active) return;
+            setStatusNotice(
+              error instanceof Error ? error.message : "This share link is invalid or damaged.",
+            );
+          }
+          if (!active) return;
+          if (window.location.hash.startsWith("#share=")) {
+            window.history.replaceState(
+              null,
+              "",
+              `${window.location.pathname}${window.location.search}`,
+            );
+          }
+        }
+
         const hint = initialHintRef.current;
         const [portManager, detected, recent, persisted] = await Promise.all([
           ensurePortManager(),
@@ -1236,7 +1350,26 @@ export function Workbench() {
 
         let bootWorkspace: WorkspaceBackend | null = null;
         const currentWs = workspaceRef.current;
-        if (isWorkspaceBackend(currentWs)) {
+        if (sharedProject) {
+          const { MemoryWorkspaceBackend } = await import("../fs/starter-project.ts");
+          if (!active) return;
+          const { sketchPath, sketchDir, sketchName, hasDiagram } = describeSharedProject(
+            sharedProject.files,
+          );
+          const id = `shared:${crypto.randomUUID()}`;
+          const files = new Map(sharedProject.files.map((file) => [`/${file.path}`, file.content]));
+          sharedBoardRef.current = { workspaceId: id, fqbn: sharedProject.board };
+          await saveProjectBoardFqbn(`${id}:${sketchDir}`, sharedProject.board).catch(
+            () => undefined,
+          );
+          if (!active) return;
+          const sharedWorkspace = new MemoryWorkspaceBackend({ id, label: sketchName, files });
+          setWorkspace(sharedWorkspace);
+          setBoardResolution({ fqbn: sharedProject.board, source: "saved-preference" });
+          setPendingShareOpen({ workspaceId: id, sketchPath, hasDiagram });
+          setStatusNotice(`Opened shared project "${sketchName}".`);
+          bootWorkspace = sharedWorkspace;
+        } else if (isWorkspaceBackend(currentWs)) {
           bootWorkspace = currentWs;
         } else if (hint?.kind === "imported" && persisted) {
           // IndexedDB can commit just before the page closes and leave the hint behind.
@@ -1771,7 +1904,47 @@ export function Workbench() {
     return `Installed ${library.name}@${version}. Verify to compile.`;
   };
 
+  const handleShare = async () => {
+    if (shareCopied) return;
+    try {
+      const prefix = sketchDir === "/" ? "/" : `${sketchDir}/`;
+      const candidates = allFilePaths.filter(
+        (path) => path.startsWith(prefix) && isShareableFilePath(path),
+      );
+      if (candidates.length === 0) {
+        setStatusNotice("This project has no shareable sketch files.");
+        return;
+      }
+      const files: SharedFile[] = [];
+      for (const path of candidates) {
+        const tab = documents.tabs.find((candidate) => candidate.path === path);
+        const content = tab ? tab.content : await workspace.readFileText(path);
+        files.push({ path: path.slice(prefix.length), content });
+      }
+      const url = await createShareUrl(`${window.location.origin}${window.location.pathname}`, {
+        board: boardResolution.fqbn,
+        files,
+      });
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard access is unavailable in this browser.");
+      }
+      await navigator.clipboard.writeText(url);
+      setShareCopied(true);
+      setStatusNotice("Share link copied to clipboard.");
+      if (shareResetTimerRef.current !== null) {
+        window.clearTimeout(shareResetTimerRef.current);
+      }
+      shareResetTimerRef.current = window.setTimeout(() => {
+        setShareCopied(false);
+        shareResetTimerRef.current = null;
+      }, 2500);
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const handleChangeBoard = async (fqbn: string) => {
+    if (sharedBoardRef.current?.workspaceId === workspace.id) sharedBoardRef.current = null;
     setBoardResolution({ fqbn, source: "saved-preference" });
     setResolvedBoardKey(boardResolutionTargetKey);
     await saveProjectBoardFqbn(boardPrefKey, fqbn);
@@ -1805,6 +1978,10 @@ export function Workbench() {
   };
 
   const handleConnectBoard = async () => {
+    if (flashReason) {
+      setStatusNotice(flashReason);
+      return;
+    }
     const pm = await ensurePortManager();
     if (boardInfo) {
       await pm.disconnectPort();
@@ -1820,6 +1997,10 @@ export function Workbench() {
   };
 
   const handleConnectUsb = async () => {
+    if (flashReason) {
+      setStatusNotice(flashReason);
+      return;
+    }
     const pm = await ensurePortManager();
     if (boardInfo) {
       await pm.disconnectPort();
@@ -1929,7 +2110,10 @@ export function Workbench() {
       }
 
       const freshPrefKey = `${workspace.id}:${currentSketchDir}`;
-      const savedFqbn = await loadProjectBoardFqbn(freshPrefKey).catch(() => null);
+      const loadedFqbn = await loadProjectBoardFqbn(freshPrefKey).catch(() => null);
+      const savedFqbn =
+        loadedFqbn ??
+        (sharedBoardRef.current?.workspaceId === workspace.id ? sharedBoardRef.current.fqbn : null);
       const yamlCandidates =
         currentSketchDir === "/"
           ? ["/sketch.yaml"]
@@ -2058,6 +2242,37 @@ export function Workbench() {
           appendBuildLog(`\n[embed-ide] Cannot build: ${snapshot.blockedReason}\n`);
           setLastBuildSummary({ ok: false, durationMs: 0, target: uploadTarget });
           return { ok: false, snapshot };
+        }
+
+        if (workspace.id === STARTER_WORKSPACE_ID) {
+          const exampleFolder = snapshot.sketchPath.replace(/^\/+|\/+$/g, "");
+          const required = EXAMPLE_LIBRARIES[exampleFolder] ?? [];
+          if (required.length > 0) {
+            const attempted = new Set<string>();
+            let missing = missingExampleLibraries(required, await installedLibraryDirs(workspace));
+            for (let spec = missing.find((item) => !attempted.has(item.name)); spec;) {
+              attempted.add(spec.name);
+              appendBuildLog(`Installing ${spec.name} ${spec.version} for this example…\n`);
+              const result = await installArduinoLibrary(vm, {
+                name: spec.name,
+                version: spec.version,
+                signal,
+                isCurrent: () =>
+                  runtimeRef.current?.vm === vm && workspaceRef.current === workspace,
+                onLog: appendBuildLog,
+              });
+              if (result.unresolvedDeps.length > 0) {
+                throw new Error(
+                  `Could not install ${spec.name}@${spec.version}: ${result.unresolvedDeps.join(", ")}`,
+                );
+              }
+              if (signal.aborted) throw new DOMException("Build aborted", "AbortError");
+              trackEvent("lib", { kind: "arduino" });
+              missing = missingExampleLibraries(required, await installedLibraryDirs(workspace));
+              spec = missing.find((item) => !attempted.has(item.name));
+            }
+            if (attempted.size > 0) await refreshTreeAndOpenTabs(workspace);
+          }
         }
 
         const buildBaseRemap = (
@@ -2193,6 +2408,7 @@ export function Workbench() {
       runtimeState.cpus,
       workspace,
       identity,
+      refreshTreeAndOpenTabs,
     ],
   );
 
@@ -2280,6 +2496,10 @@ export function Workbench() {
     if (!vm) return;
     if (cargoManifest) {
       await executeBuild({ saveUf2: true });
+      return;
+    }
+    if (flashReason) {
+      setStatusNotice(flashReason);
       return;
     }
     if (buildBlockedReason) {
@@ -2451,7 +2671,10 @@ export function Workbench() {
     !cargoManifest &&
     boardResolution.fqbn.includes(":avr:") &&
     (isBoardResolving || !buildBlockedReason);
+  // The toolbar's Pin button asks before starting the tour.
+  const [askingTour, setAskingTour] = useState(false);
   const startTour = () => {
+    setAskingTour(false);
     setShowRightInspector(true);
     setRightTab("hardware");
     pin.replay();
@@ -2626,6 +2849,14 @@ export function Workbench() {
     });
   };
 
+  const unsupportedBrowser = !clientCaps.jspi || (caps !== null && !caps.support.ok);
+  if (unsupportedBrowser && !showSimulatorExamples) {
+    return <UnsupportedBrowserPage onTrySimulator={() => setShowSimulatorExamples(true)} />;
+  }
+  if (unsupportedBrowser) {
+    return <SimulatorExamplesPage onBack={() => setShowSimulatorExamples(false)} />;
+  }
+
   const activeFileName = activePath ? (activePath.split("/").pop() ?? activePath) : "No file";
 
   const vmTone =
@@ -2633,32 +2864,8 @@ export function Workbench() {
   const statusChip =
     "inline-flex h-5 items-center gap-1.5 rounded-ctl px-1.5 whitespace-nowrap hover:bg-white/8 hover:text-fg-bright";
 
-  const capsBanner = caps &&
-    (!caps.support.ok ||
-      (!isNarrow && !cargoManifest && (!caps.canFlashHardware || caps.serialBlockedReason))) && (
-      <div
-        data-pin="compatibility"
-        className="mx-1.5 mb-1.5 shrink-0 rounded-ctl border border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg"
-      >
-        {!caps.support.ok ? (
-          <span>
-            Unsupported browser for unkernel Wasm JSPI ({caps.support.problems.join(", ")}). Use
-            Chrome/Edge 137+, Firefox 153+, or Safari 27+.
-          </span>
-        ) : caps.canUseWebUsb && caps.serialBlockedReason ? (
-          <span>
-            Edit, compile &amp; Direct USB (WebUSB) active. Web Serial disabled (
-            {caps.serialBlockedReason}). Use Direct USB for CH340/CP210x/FTDI/PL2303 boards.
-          </span>
-        ) : (
-          <span>
-            Edit &amp; compile active. USB flashing disabled (
-            {caps.serialBlockedReason ?? caps.usbBlockedReason ?? "unsupported browser"}). Use
-            desktop Chromium over HTTPS or localhost for USB flashing.
-          </span>
-        )}
-      </div>
-    );
+  const noticeKind = browserNoticeKind(clientCaps);
+  const browserNotice = noticeKind ? <BrowserNotice kind={noticeKind} /> : null;
   const statusBanner = statusNotice && (
     <div className="mx-1.5 mb-1.5 flex shrink-0 items-center justify-between gap-3 rounded-ctl border border-border-strong bg-raised px-3 py-1.5 text-xs text-fg">
       <span>{statusNotice}</span>
@@ -2756,9 +2963,7 @@ export function Workbench() {
       }
       onCursorChange={setCursorPos}
       canBuild={isVmReady && !buildBlockedReason}
-      canFlash={
-        isVmReady && Boolean(cargoManifest || caps?.canFlashHardware) && !buildBlockedReason
-      }
+      canFlash={isVmReady && Boolean(cargoManifest || canFlashHardware) && !buildBlockedReason}
       busyAction={busyAction}
       isStoppingBuild={stoppingBuild}
       onBuild={() => void handleBuild()}
@@ -2766,6 +2971,7 @@ export function Workbench() {
       onBuildAndFlash={() => void handleBuildAndFlash()}
       showRunActions={!isNarrow && !(showRightInspector && rightTab === "hardware")}
       uploadLabel={cargoManifest ? "Save UF2…" : "Upload"}
+      uploadDisabledReason={flashReason}
       onDownloadFile={
         !workspace.isLocal ? (tab) => downloadTextFile(tab.name, tab.content) : undefined
       }
@@ -2887,6 +3093,8 @@ export function Workbench() {
           onTabChange={setMobileTab}
           onHome={() => setShowStart(true)}
           fileName={activeFileName}
+          onShare={() => void handleShare()}
+          shareCopied={shareCopied}
           outputTone={
             busyAction === "build"
               ? "warn"
@@ -2907,11 +3115,11 @@ export function Workbench() {
               ? [{ label: "New project" }]
               : [{ label: "New project", onSelect: () => setProjectDialog("new") }]),
             { label: "Import files…", onSelect: () => fileInputRef.current?.click() },
-            { label: "Upload to board", detail: "Needs Chrome or Edge on a desktop" },
+            { label: "Upload to board", detail: "Needs desktop Chrome or Edge" },
           ]}
           banner={
             <>
-              {capsBanner}
+              {browserNotice}
               {statusBanner}
             </>
           }
@@ -2983,19 +3191,7 @@ export function Workbench() {
                   )}
                 </Panel>
               ) : null,
-            output: (
-              <>
-                {bottomDrawer}
-                <div className="mt-1.5 shrink-0">
-                  <Callout>
-                    <strong className="font-semibold text-fg-bright">
-                      Flashing a board needs a desktop.
-                    </strong>{" "}
-                    Open this project in Chrome or Edge on a computer to upload over USB.
-                  </Callout>
-                </div>
-              </>
-            ),
+            output: bottomDrawer,
           }}
         />
       ) : (
@@ -3041,6 +3237,16 @@ export function Workbench() {
                 title="Import one or more files from your computer into the workspace"
               >
                 <span className="hidden sm:inline">Open File</span>
+              </Button>
+
+              <Button
+                variant="ghost"
+                icon={shareCopied ? <CheckIcon size={13} /> : <ShareIcon size={13} />}
+                onClick={() => void handleShare()}
+                disabled={workspace instanceof RestoringWorkspacePlaceholder}
+                title="Copy a link to this project (stored in the URL fragment, never sent to a server)"
+              >
+                {shareCopied ? "Copied" : "Share"}
               </Button>
 
               {workspace.isLocal && typeof window.showOpenFilePicker === "function" && (
@@ -3092,13 +3298,16 @@ export function Workbench() {
               <IconButton
                 label={
                   canTour
-                    ? "Replay Pin’s tour"
+                    ? "Ask Pin for a tour"
                     : pin.phase === "hidden"
                       ? "Show Pin"
                       : "Pin’s tour needs an Arduino AVR board"
                 }
                 disabled={!canTour && pin.phase !== "hidden"}
-                onClick={canTour ? startTour : pin.show}
+                onClick={() => {
+                  if (pin.phase === "hidden") pin.show();
+                  if (canTour) setAskingTour(true);
+                }}
               >
                 <span className="w-4">
                   <Pin pointing={false} />
@@ -3162,7 +3371,7 @@ export function Workbench() {
             </div>
           )}
 
-          {capsBanner}
+          {browserNotice}
 
           {statusBanner}
 
@@ -3301,6 +3510,7 @@ export function Workbench() {
                         : null
                     }
                     buildBlockedReason={buildBlockedReason}
+                    flashBlockedReason={flashReason}
                   />
                 </div>
                 {/* Stays mounted while the Hardware tab shows so the stage keeps its state. */}
@@ -3424,7 +3634,7 @@ export function Workbench() {
 
               <button
                 type="button"
-                disabled={!caps?.canFlashHardware || busyAction !== null || isConnectingBoard}
+                disabled={!canFlashHardware || busyAction !== null || isConnectingBoard}
                 onClick={() =>
                   void (!boardInfo && !caps?.canUseWebSerial && caps?.canUseWebUsb
                     ? handleConnectUsb()
@@ -3436,7 +3646,7 @@ export function Workbench() {
                   "disabled:opacity-40",
                   boardInfo && "bg-accent text-fg-bright hover:bg-accent-hover",
                 )}
-                title="Connect or disconnect board (Web Serial / Direct USB)"
+                title={flashReason ?? "Connect or disconnect board (Web Serial / Direct USB)"}
               >
                 {boardInfo ? (
                   <>
@@ -3455,9 +3665,23 @@ export function Workbench() {
       {!isNarrow && showStart && pin.offering && (
         <PinOffer onAccept={() => void acceptPinTour()} onDecline={pin.skip} onClose={pin.close} />
       )}
+      {!isNarrow && !showStart && askingTour && canTour && pin.phase === "idle" && (
+        <PinOffer
+          message="Want me to walk you through this sketch? I’ll show you Verify and the simulator."
+          acceptLabel="Start the tour"
+          declineLabel="Not now"
+          onAccept={startTour}
+          onDecline={() => setAskingTour(false)}
+          onClose={() => {
+            setAskingTour(false);
+            pin.close();
+          }}
+        />
+      )}
       {/* The companion also stands in when a tour step can't show here, so Pin never vanishes. */}
       {!isNarrow &&
         !(showStart && pin.offering) &&
+        !(!showStart && askingTour && canTour && pin.phase === "idle") &&
         (pin.phase === "idle" || (pin.phase !== "hidden" && (showStart || !canTour))) && (
           <PinCompanion onClose={pin.close} />
         )}
@@ -3470,7 +3694,7 @@ export function Workbench() {
           <PinGuide
             guide={pin}
             // Pin already greeted with the boot line on the start screen, so the tour skips it.
-            tools={caps?.support.ok === false ? "unsupported" : vmProblem ? "failed" : "ready"}
+            tools={vmProblem ? "failed" : "ready"}
             inspector={showRightInspector ? rightTab : "closed"}
             building={busyAction === "build"}
             failed={lastBuildSummary?.target === uploadTarget && !lastBuildSummary.ok}

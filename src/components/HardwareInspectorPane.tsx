@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { FLASH_UNAVAILABLE_REASON } from "../browser/capabilities.ts";
 import { identifyUsbBridge, type ConnectedBoardInfo } from "../hardware/device-port-manager.ts";
 import { isLinuxDesktop, LINUX_BOARD_ACCESS_URL } from "../hardware/linux-access.ts";
 import type { WaitStatusData } from "../kernel/boot-progress.ts";
@@ -66,6 +67,8 @@ interface HardwareInspectorPaneProps {
   onOpenSettings?: () => void;
   platformio?: HardwareInspectorPlatformIOProps | null;
   buildBlockedReason?: string | null;
+  /** Why flashing can't work in this browser; shared with the compatibility notice. */
+  flashBlockedReason?: string | null;
 }
 
 function formatBytesCompact(bytes: number): string {
@@ -142,8 +145,6 @@ function LinkButton({ className, ...rest }: React.ButtonHTMLAttributes<HTMLButto
   );
 }
 
-const USB_UNAVAILABLE = "This browser can't talk to USB boards. Use Chrome or Edge.";
-
 export function HardwareInspectorPane({
   headerTitle,
   onClose,
@@ -172,6 +173,7 @@ export function HardwareInspectorPane({
   onOpenSettings,
   platformio,
   buildBlockedReason,
+  flashBlockedReason,
 }: HardwareInspectorPaneProps) {
   const [changingBoard, setChangingBoard] = useState(false);
   const hasPresetMatch = BOARD_PRESETS.some((preset) => preset.fqbn === boardResolution.fqbn);
@@ -180,7 +182,8 @@ export function HardwareInspectorPane({
     ? RP2040_ZERO_BOARD.name
     : (BOARD_PRESETS.find((preset) => preset.fqbn === boardResolution.fqbn)?.name ??
       customBoardLabel);
-  const canFlash = Boolean(caps?.canFlashHardware);
+  const canFlash = Boolean(caps?.canFlashHardware) && !flashBlockedReason;
+  const flashReason = flashBlockedReason ?? FLASH_UNAVAILABLE_REASON;
   const bridgeName = boardInfo ? identifyUsbBridge(boardInfo.usbInfo)?.chipName : undefined;
   const transportLabel = boardInfo
     ? boardInfo.transport === "webusb"
@@ -217,7 +220,7 @@ export function HardwareInspectorPane({
     : cargoManifest
       ? "Build firmware and choose where to save the UF2"
       : !canFlash
-        ? USB_UNAVAILABLE
+        ? flashReason
         : boardInfo
           ? `Upload to ${boardInfo.portPath} (Ctrl/⌘+U)`
           : "Upload (Ctrl/⌘+U). Asks for a port first.";
@@ -394,9 +397,15 @@ export function HardwareInspectorPane({
     if (!canFlash) {
       return (
         <Step n={2} title="Port" status="blocked">
-          <p className="text-xs text-fg-muted">
-            {caps?.serialBlockedReason ?? caps?.usbBlockedReason ?? USB_UNAVAILABLE}
-          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button disabled title={flashReason}>
+              Connect…
+            </Button>
+            <Button disabled title={flashReason}>
+              Without driver…
+            </Button>
+          </div>
+          <p className="text-xs text-fg-muted">{flashReason}</p>
         </Step>
       );
     }
@@ -518,6 +527,9 @@ export function HardwareInspectorPane({
             ) : (
               <div className="text-xs text-fg-dim">Starting build tools…</div>
             ))}
+          {!cargoManifest && !canFlash && (
+            <div className="text-xs text-fg-muted">{flashReason}</div>
+          )}
           {cargoManifest && (
             <div className="text-xs text-fg-dim">Save it onto the RPI-RP2 drive.</div>
           )}

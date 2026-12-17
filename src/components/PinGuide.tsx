@@ -87,7 +87,7 @@ export function usePinGuide() {
 
 interface GuideProps {
   guide: ReturnType<typeof usePinGuide>;
-  tools: "unsupported" | "starting" | "failed" | "ready";
+  tools: "starting" | "failed" | "ready";
   inspector: "hardware" | "simulator" | "closed";
   building: boolean;
   failed: boolean;
@@ -101,7 +101,6 @@ type Step = {
   target:
     | "boot"
     | "settings"
-    | "compatibility"
     | "inspector"
     | "board"
     | "verify"
@@ -125,12 +124,6 @@ export function tourStep({
   simulatorLoaded,
   simulatorError,
 }: Omit<GuideProps, "guide"> & { phase: Phase }): Step {
-  if (tools === "unsupported")
-    return {
-      target: "compatibility",
-      clip: "unsupported",
-      text: "I’m Pin. You can edit here. To compile and run a sketch, open the IDE in a browser listed above.",
-    };
   if (tools === "failed")
     return {
       target: "settings",
@@ -262,24 +255,15 @@ function useTourPosition(target: Step["target"], pointing: boolean) {
       const box = control.getBoundingClientRect();
       // The fingertip extends past the SVG. Point down at the Build Output action.
       const fromAbove = target === "run-build";
-      const fromBelow = target === "compatibility";
-      const y = fromBelow
-        ? box.bottom + guide.offsetHeight / 2 + 9
-        : fromAbove
-          ? box.top - 56
-          : box.top + box.height / 2 + 8;
-      const x = fromBelow
-        ? box.left + box.width / 2 + guide.offsetWidth / 2
-        : fromAbove
-          ? box.left + box.width / 2
-          : box.left - 22;
+      const y = fromAbove ? box.top - 56 : box.top + box.height / 2 + 8;
+      const x = fromAbove ? box.left + box.width / 2 : box.left - 22;
       const top = Math.max(
         6,
         Math.min(window.innerHeight - guide.offsetHeight - 6, y - guide.offsetHeight / 2),
       );
       const left = Math.max(6, x - guide.offsetWidth);
       guide.style.transform = `translate(${left}px, ${top}px)`;
-      guide.dataset.direction = fromBelow ? "up" : fromAbove ? "down" : "right";
+      guide.dataset.direction = fromAbove ? "down" : "right";
     };
     const previous = guide.style.transform;
     position();
@@ -331,6 +315,8 @@ function usePinVoice(
 
   useEffect(() => {
     setSpeaking(false);
+    // No clip: Pin stays quiet (e.g. when asking again from the toolbar).
+    if (!clip) return;
     if (muted) {
       callbacksRef.current?.onDone?.(clip);
       return;
@@ -498,16 +484,26 @@ export function PinCompanion({ onClose }: { onClose: () => void }) {
  * Pin's greeting on the start screen: plays the welcome clip and asks whether to
  * take the tour. "Show me around" starts it; "No thanks" keeps Pin as a companion.
  */
+/**
+ * Pin's tour offer. Defaults to the start-screen welcome (spoken); the toolbar's Pin button
+ * passes its own quiet `message` and labels.
+ */
 export function PinOffer({
   onAccept,
   onDecline,
   onClose,
+  message,
+  acceptLabel = "Show me around",
+  declineLabel = "No thanks",
 }: {
   onAccept: () => void;
   onDecline: () => void;
   onClose: () => void;
+  message?: string;
+  acceptLabel?: string;
+  declineLabel?: string;
 }) {
-  const voice = usePinVoice("starting");
+  const voice = usePinVoice(message ? "" : "starting");
   const action = "px-2 text-xs text-chrome! hover:bg-black/10!";
   return (
     <aside aria-label="Pin" className="pin-tour fixed bottom-9 left-4 z-30 flex items-center gap-3">
@@ -517,13 +513,13 @@ export function PinOffer({
           className="absolute top-1/2 -right-1 size-2 rotate-45 bg-fg-bright"
         />
         <p role="status">
-          Welcome to embed-ide! I’m Pin. Your Linux VM is booting right here in the browser. Want a
-          quick tour?
+          {message ??
+            "Welcome to embed-ide! I’m Pin. Your Linux VM is booting right here in the browser. Want a quick tour?"}
         </p>
         <div className="mt-2 flex items-center gap-1">
-          <Button onClick={onAccept}>Show me around</Button>
+          <Button onClick={onAccept}>{acceptLabel}</Button>
           <Button variant="ghost" className={action} onClick={onDecline}>
-            No thanks
+            {declineLabel}
           </Button>
         </div>
         <div className="mt-1 flex items-center justify-between gap-1">

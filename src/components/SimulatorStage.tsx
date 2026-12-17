@@ -11,6 +11,8 @@ import {
   ReactFlow,
   useNodesState,
   type Edge,
+  type EdgeProps,
+  type EdgeTypes,
   type Node,
   type NodeProps,
   type ReactFlowInstance,
@@ -22,8 +24,23 @@ import {
   type Diagram,
   type PartBinding,
 } from "../simulator/diagram.ts";
-import { partSpec, type PartKind } from "../simulator/parts.ts";
+import type { DisplayState } from "../simulator/display-state.ts";
+import {
+  partSpec,
+  servoAngle,
+  sevenSegmentMask,
+  sevenSegmentValues,
+  type PartKind,
+} from "../simulator/parts.ts";
 import { PinLevel } from "../simulator/pins.ts";
+import {
+  routeWires,
+  wirePath,
+  type Point,
+  type WireRect,
+  type WireRequest,
+  type WireSide,
+} from "../simulator/wire-routing.ts";
 
 /** Subset of the wokwi-elements API this view touches. */
 type WokwiElement = HTMLElement & {
@@ -39,7 +56,46 @@ type WokwiElement = HTMLElement & {
   hasSignal?: boolean;
   led13?: boolean;
   ledPower?: boolean;
+  angle?: number;
+  values?: number[];
+  // wokwi-lcd1602
+  characters?: Uint8Array | number[];
+  cursor?: boolean;
+  blink?: boolean;
+  cursorX?: number;
+  cursorY?: number;
+  backlight?: boolean;
+  // wokwi-ssd1306
+  imageData?: ImageData;
+  redraw?: () => void;
+  setPixel?: (pixel: number, color: { r: number; g: number; b: number }) => void;
 };
+
+const OLED_PIXEL = [232, 244, 255] as const;
+
+/** Draws an SSD1306 GDDRAM snapshot into the element's 128x64 canvas. */
+function applyOled(el: WokwiElement, state: Extract<DisplayState, { kind: "ssd1306" }>): void {
+  const image = el.imageData;
+  if (!image) return;
+  const pixels = image.data;
+  for (let page = 0; page < 8; page++) {
+    for (let col = 0; col < 128; col++) {
+      const byte = state.ram[page * 128 + col] ?? 0;
+      for (let bit = 0; bit < 8; bit++) {
+        const y = page * 8 + bit;
+        const index = (y * 128 + col) * 4;
+        let lit = false;
+        if (state.displayOn) lit = state.entireOn || ((byte >> bit) & 1) !== 0;
+        if (state.invert && state.displayOn) lit = !lit;
+        pixels[index] = OLED_PIXEL[0];
+        pixels[index + 1] = OLED_PIXEL[1];
+        pixels[index + 2] = OLED_PIXEL[2];
+        pixels[index + 3] = lit ? 255 : 0;
+      }
+    }
+  }
+  el.redraw?.();
+}
 
 interface Rect {
   x: number;
@@ -95,6 +151,9 @@ function wireColor(color: string): string {
 
 /** The side of the part nearest to a pin, which is where its wire leaves. */
 function exitSide(pin: { x: number; y: number }, width: number, height: number): Position {
+  const close = 4;
+  // Pins in the lower half (LED legs and similar) leave downward unless they sit on a side edge.
+  if (pin.y >= height * 0.5 && pin.x > close && width - pin.x > close) return Position.Bottom;
   const sides: Array<[distance: number, side: Position]> = [
     [pin.y, Position.Top],
     [height - pin.y, Position.Bottom],
@@ -103,6 +162,55 @@ function exitSide(pin: { x: number; y: number }, width: number, height: number):
   ];
   return sides.reduce((best, s) => (s[0] < best[0] ? s : best))[1];
 }
+
+function wireSide(side: Position): WireSide {
+  switch (side) {
+    case Position.Top:
+      return "top";
+    case Position.Right:
+      return "right";
+    case Position.Bottom:
+      return "bottom";
+    default:
+      return "left";
+  }
+}
+
+interface WireData extends Record<string, unknown> {
+  path: string;
+  color: string;
+}
+
+type WireEdge = Edge<WireData, "wire">;
+
+/** Orthogonal wire with rounded corners and a dark outline so it stays readable over the board. */
+function WireEdgeView({ data }: EdgeProps<WireEdge>) {
+  const path = data?.path ?? "";
+  const color = data?.color ?? "var(--color-fg-muted)";
+  return (
+    <>
+      <path
+        d={path}
+        fill="none"
+        stroke="var(--color-black)"
+        strokeWidth={4.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d={path}
+        fill="none"
+        stroke={color}
+        strokeWidth={3}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </>
+  );
+}
+
+const nodeTypes = { part: PartNodeView };
+const edgeTypes: EdgeTypes = { wire: WireEdgeView };
 
 /**
  * One diagram part: its wokwi element at native size plus an invisible handle per pin, so edges end at the
@@ -158,8 +266,6 @@ function PartNodeView({ data, selected }: NodeProps<PartNode>) {
   );
 }
 
-const nodeTypes = { part: PartNodeView };
-
 interface StageProps {
   diagram: Diagram;
   bindings: readonly PartBinding[];
@@ -169,6 +275,12 @@ interface StageProps {
   duty: Float32Array;
   /** Toggle frequency per pin in Hz (tone). */
   freq: Float32Array;
+  /** Last high pulse width per pin in microseconds (servo). */
+  pulseUs: Float32Array;
+  /** Latest state per display part id. */
+  displays: ReadonlyMap<string, DisplayState>;
+  /** Latest latched NeoPixel colors per part id (RGB triples, 0-255). */
+  neopixels: ReadonlyMap<string, Uint8Array>;
   onPin: (pin: number, high: boolean) => void;
   onAnalog: (pin: number, volts: number) => void;
   /** A part was moved or deleted on the canvas. */
@@ -190,6 +302,9 @@ export function SimulatorStage({
   levels,
   duty,
   freq,
+  pulseUs,
+  displays,
+  neopixels,
   onPin,
   onAnalog,
   onChange,
@@ -228,14 +343,18 @@ export function SimulatorStage({
           unsupported.push(part.type);
           continue;
         }
+        const spec = partSpec(part.type);
         const el = document.createElement(part.type) as WokwiElement;
         for (const [key, value] of Object.entries(part.attrs)) el.setAttribute(key, value);
+        // The wokwi-led-ring element defaults to 16 pixels; keep it in sync with the binding default (8).
+        if (spec?.kind === "neopixel" && part.attrs.pixels === undefined)
+          el.setAttribute("pixels", spec.attrs.pixels ?? "");
         el.dataset.partId = part.id;
         const kept = inputValues.current.get(part.id);
         if (kept !== undefined) el.value = kept;
         el.style.display = "block";
         el.style.width = "max-content";
-        const kind = partSpec(part.type)?.kind;
+        const kind = spec?.kind;
         if (kind && CONTROL_SELECTOR[kind]) el.classList.add("nodrag", "nopan");
         created.set(part.id, el);
       }
@@ -336,6 +455,7 @@ export function SimulatorStage({
             position: { x: part.left, y: part.top },
             width: placed.width,
             height: placed.height,
+            zIndex: 1,
             deletable: !isBoardType(part.type),
             data: { el, handles, control: placed.control },
           },
@@ -344,32 +464,111 @@ export function SimulatorStage({
     });
   }, [diagram, layout]);
 
+  // Only part positions and connections affect routing; keep a string key so unrelated diagram
+  // updates (pin levels, attrs, selection) reuse the routed paths.
+  const connectionsKey = useMemo(() => JSON.stringify(diagram.connections), [diagram.connections]);
+  // Wires follow React Flow's live node positions (drags, keyboard moves, views that don't
+  // save the diagram), falling back to the diagram before nodes exist.
+  const partPositions = useMemo(() => {
+    const live = new Map(nodes.map((n) => [n.id, n.position]));
+    const positions = new Map<string, Point>();
+    for (const part of diagram.parts) {
+      positions.set(part.id, live.get(part.id) ?? { x: part.left, y: part.top });
+    }
+    return positions;
+  }, [diagram.parts, nodes]);
+  const positionsKey = useMemo(() => {
+    let key = "";
+    for (const [id, p] of partPositions) key += `${id}:${p.x.toFixed(2)},${p.y.toFixed(2)}|`;
+    return key;
+  }, [partPositions]);
+
   const edges = useMemo((): Edge[] => {
     if (!layout) return [];
-    return diagram.connections.flatMap((c, i): Edge[] => {
-      const [source = "", sourcePin = ""] = c.from.split(":");
-      const [target = "", targetPin = ""] = c.to.split(":");
+    const obstacles: WireRect[] = [];
+    const obstacleIndex = new Map<string, number>();
+    for (const part of diagram.parts) {
+      const placed = layout.parts.get(part.id);
+      const position = partPositions.get(part.id);
+      if (!placed || !position) continue;
+      obstacleIndex.set(part.id, obstacles.length);
+      obstacles.push({
+        x: position.x,
+        y: position.y,
+        width: placed.width,
+        height: placed.height,
+      });
+    }
+
+    const routed: Array<{
+      index: number;
+      connection: Diagram["connections"][number];
+      source: string;
+      sourcePin: string;
+      target: string;
+      targetPin: string;
+    }> = [];
+    const requests: WireRequest[] = [];
+    diagram.connections.forEach((connection, index) => {
+      // Wokwi hides wires with an empty color; they still connect pins electrically.
+      if (connection.color === "") return;
+      const [source = "", sourcePin = ""] = connection.from.split(":");
+      const [target = "", targetPin = ""] = connection.to.split(":");
+      const sourcePart = layout.parts.get(source);
+      const targetPart = layout.parts.get(target);
+      const sourcePinInfo = sourcePart?.pins.get(sourcePin);
+      const targetPinInfo = targetPart?.pins.get(targetPin);
+      const sourceObstacle = obstacleIndex.get(source);
+      const targetObstacle = obstacleIndex.get(target);
+      const sourcePos = partPositions.get(source);
+      const targetPos = partPositions.get(target);
       if (
-        !layout.parts.get(source)?.pins.has(sourcePin) ||
-        !layout.parts.get(target)?.pins.has(targetPin)
+        !sourcePinInfo ||
+        !targetPinInfo ||
+        sourceObstacle === undefined ||
+        targetObstacle === undefined ||
+        !sourcePos ||
+        !targetPos
       )
-        return [];
-      return [
-        {
-          id: String(i),
-          source,
-          sourceHandle: sourcePin,
-          target,
-          targetHandle: targetPin,
-          zIndex: 1,
-          selectable: false,
-          focusable: false,
-          deletable: false,
-          style: { stroke: wireColor(c.color), strokeWidth: 2, opacity: 0.9 },
+        return;
+      routed.push({ index, connection, source, sourcePin, target, targetPin });
+      requests.push({
+        from: {
+          x: sourcePos.x + sourcePinInfo.x,
+          y: sourcePos.y + sourcePinInfo.y,
+          side: wireSide(sourcePinInfo.position),
         },
-      ];
+        to: {
+          x: targetPos.x + targetPinInfo.x,
+          y: targetPos.y + targetPinInfo.y,
+          side: wireSide(targetPinInfo.position),
+        },
+        fromObstacle: sourceObstacle,
+        toObstacle: targetObstacle,
+        route: connection.route,
+      });
     });
-  }, [diagram, layout]);
+
+    const routes = routeWires(requests, obstacles);
+    return routed.map(({ index, connection, source, sourcePin, target, targetPin }, r) => ({
+      id: String(index),
+      source,
+      sourceHandle: sourcePin,
+      target,
+      targetHandle: targetPin,
+      type: "wire",
+      zIndex: 0,
+      selectable: false,
+      focusable: false,
+      deletable: false,
+      data: {
+        path: wirePath(routes[r] ?? [], 4),
+        color: wireColor(connection.color),
+      },
+    }));
+    // connectionsKey/positionsKey stand in for the diagram/positions read above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- routing memo keyed by geometry
+  }, [layout, connectionsKey, positionsKey]);
 
   // Reflect pin activity onto output parts (and the board's on-board D13 LED).
   useEffect(() => {
@@ -386,10 +585,28 @@ export function SimulatorStage({
         el.ledRed = level(r);
         el.ledGreen = level(g);
         el.ledBlue = level(b);
+      } else if (binding.kind === "neopixel") {
+        const colors = neopixels.get(binding.partId);
+        for (let i = 0; i < binding.pixels; i++) {
+          const offset = i * 3;
+          el.setPixel?.(i, {
+            r: (colors?.[offset] ?? 0) / 255,
+            g: (colors?.[offset + 1] ?? 0) / 255,
+            b: (colors?.[offset + 2] ?? 0) / 255,
+          });
+        }
       } else if (binding.kind === "buzzer") {
         el.hasSignal = (freq[binding.pin] ?? 0) > 0;
       } else if (binding.kind === "photoresistor") {
         el.ledPower = true;
+      } else if (binding.kind === "servo") {
+        el.angle = servoAngle(pulseUs[binding.pin] ?? 0);
+      } else if (binding.kind === "seven-segment") {
+        const mask = sevenSegmentMask(
+          binding.segments.map((pin) => (pin === null ? null : (duty[pin] ?? 0))),
+          binding.commonAnode,
+        );
+        el.values = sevenSegmentValues(mask);
       }
     }
     for (const part of diagram.parts) {
@@ -399,7 +616,7 @@ export function SimulatorStage({
       el.ledPower = true;
       el.led13 = levels[13] === PinLevel.High;
     }
-  }, [levels, duty, freq, bindings, diagram, layout]);
+  }, [levels, duty, freq, pulseUs, neopixels, bindings, diagram, layout]);
 
   const flowRef = useRef<ReactFlowInstance<PartNode, Edge> | null>(null);
   const prevPartIdsRef = useRef<Set<string> | null>(null);
@@ -419,6 +636,28 @@ export function SimulatorStage({
     return () => cancelAnimationFrame(frame);
   }, [diagram.parts, layout]);
 
+  // Reflect I2C display state onto LCD characters/cursor and the OLED framebuffer.
+  useEffect(() => {
+    for (const [partId, state] of displays) {
+      const el = elements.current.get(partId);
+      if (!el) continue;
+      if (state.kind === "lcd1602") {
+        const characters = new Uint8Array(32);
+        for (let i = 0; i < 32; i++) {
+          characters[i] = state.displayOn ? (state.characters[i] ?? 0x20) : 0x20;
+        }
+        el.characters = characters;
+        el.cursor = state.displayOn && state.cursor;
+        el.blink = state.displayOn && state.blink;
+        el.cursorX = state.cursorX;
+        el.cursorY = state.cursorY;
+        el.backlight = state.backlight;
+      } else {
+        applyOled(el, state);
+      }
+    }
+  }, [displays, layout]);
+
   return (
     <div
       className="absolute inset-0"
@@ -436,8 +675,12 @@ export function SimulatorStage({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           nodeDragThreshold={DRAG_THRESHOLD}
+          zIndexMode="manual"
+          elevateNodesOnSelect={false}
+          elevateEdgesOnSelect={false}
           onNodeDragStart={() => (suppressClick.current = true)}
           onNodeDragStop={(_, __, dragged) => {
             setTimeout(() => (suppressClick.current = false), 0);
@@ -457,7 +700,6 @@ export function SimulatorStage({
           connectionMode={ConnectionMode.Loose}
           edgesFocusable={false}
           zoomOnDoubleClick={false}
-          elevateNodesOnSelect={false}
           minZoom={0.15}
           maxZoom={4}
           attributionPosition="bottom-left"
