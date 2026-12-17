@@ -80,6 +80,24 @@ export function StartScreen({
 
         <section className="grid gap-2">
           <h2 className="text-label font-semibold tracking-wider text-fg-muted uppercase">
+            Open a project
+          </h2>
+          <div className="flex flex-wrap gap-1.5">
+            <Button icon={<FolderOpenIcon size={13} />} onClick={onOpenFolder}>
+              Open Folder
+            </Button>
+            <Button icon={<UploadIcon size={13} />} onClick={onOpenZip}>
+              Open .zip
+            </Button>
+          </div>
+          <p className="text-xs text-fg-muted">
+            Arduino sketches, PlatformIO projects, Cargo projects, and Wokwi projects with a
+            diagram.json.
+          </p>
+        </section>
+
+        <section className="grid gap-2">
+          <h2 className="text-label font-semibold tracking-wider text-fg-muted uppercase">
             {searching ? "Matches" : "Examples"}
           </h2>
           {shown.length === 0 ? (
@@ -102,24 +120,6 @@ export function StartScreen({
               ))}
             </div>
           )}
-        </section>
-
-        <section className="grid gap-2">
-          <h2 className="text-label font-semibold tracking-wider text-fg-muted uppercase">
-            Open a project
-          </h2>
-          <div className="flex flex-wrap gap-1.5">
-            <Button icon={<FolderOpenIcon size={13} />} onClick={onOpenFolder}>
-              Open Folder
-            </Button>
-            <Button icon={<UploadIcon size={13} />} onClick={onOpenZip}>
-              Open .zip
-            </Button>
-          </div>
-          <p className="text-xs text-fg-muted">
-            Arduino sketches, PlatformIO projects, Cargo projects, and Wokwi projects with a
-            diagram.json.
-          </p>
         </section>
 
         {recent.length > 0 && (
