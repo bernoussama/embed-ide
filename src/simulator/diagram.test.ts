@@ -11,8 +11,12 @@ import {
   serializeDiagram,
   setPartPin,
 } from "./diagram.ts";
-import { STARTER_SIM_DEMO_DIAGRAM } from "../fs/starter-files.ts";
-import { PART_SPECS } from "./parts.ts";
+import {
+  STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM,
+  STARTER_SERVO_SWEEP_DIAGRAM,
+  STARTER_SIM_DEMO_DIAGRAM,
+  STARTER_ULTRASONIC_DISTANCE_DIAGRAM,
+} from "../fs/starter-files.ts";
 import { parsePinLabel } from "./pins.ts";
 
 describe("resolveBindings", () => {
@@ -169,12 +173,8 @@ describe("editing parts", () => {
   });
 });
 
-it("the starter simulator demo wires one of every non-display catalog part to the pins its sketch uses", () => {
+it("the starter simulator demo wires its parts to the pins its sketch uses", () => {
   const bindings = resolveBindings(parseDiagram(STARTER_SIM_DEMO_DIAGRAM));
-  const displayKinds = new Set(["lcd1602", "ssd1306"]);
-  expect(new Set(bindings.map((b) => b.kind))).toEqual(
-    new Set(PART_SPECS.map((s) => s.kind).filter((kind) => !displayKinds.has(kind))),
-  );
   expect(bindings).toEqual(
     expect.arrayContaining([
       { kind: "rgb-led", partId: "rgb1", channels: [10, 9, 6] },
@@ -185,6 +185,50 @@ it("the starter simulator demo wires one of every non-display catalog part to th
       { kind: "neopixel", partId: "ring1", pin: 7, pixels: 8 },
     ]),
   );
+});
+
+describe("servo, 7-segment and HC-SR04 bindings", () => {
+  it("resolves the servo PWM pin and the HC-SR04 trigger/echo pins", () => {
+    expect(resolveBindings(parseDiagram(STARTER_SERVO_SWEEP_DIAGRAM))).toEqual([
+      { kind: "servo", partId: "servo1", pin: 9 },
+    ]);
+    expect(resolveBindings(parseDiagram(STARTER_ULTRASONIC_DISTANCE_DIAGRAM))).toEqual([
+      { kind: "hc-sr04", partId: "us1", trig: 9, echo: 10 },
+    ]);
+  });
+
+  it("resolves 7-segment segment pins and the common-anode attribute", () => {
+    const bindings = resolveBindings(parseDiagram(STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM));
+    expect(bindings).toEqual([
+      {
+        kind: "seven-segment",
+        partId: "seg1",
+        segments: [2, 3, 4, 5, 6, 7, 8, 9],
+        commonAnode: false,
+      },
+    ]);
+
+    const diagram = parseDiagram(
+      JSON.stringify({
+        parts: [
+          { type: "wokwi-arduino-uno", id: "uno" },
+          { type: "wokwi-7segment", id: "seg2", attrs: { commonAnode: "true" } },
+        ],
+        connections: [
+          ["seg2:A", "uno:2", "red"],
+          ["seg2:COM.1", "uno:5V", "red"],
+        ],
+      }),
+    );
+    expect(resolveBindings(diagram)).toEqual([
+      {
+        kind: "seven-segment",
+        partId: "seg2",
+        segments: [2, null, null, null, null, null, null, null],
+        commonAnode: true,
+      },
+    ]);
+  });
 });
 
 it("binds I2C displays with their diagram addresses and wires added displays to A4/A5", () => {

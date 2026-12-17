@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DisplayConfig, DisplayState } from "./display-state.ts";
 import { parseIntelHex } from "./intel-hex.ts";
 import { PIN_COUNT, PinLevel } from "./pins.ts";
-import type { FromWorker, NeopixelPartConfig, SimStats, ToWorker } from "./protocol.ts";
+import type {
+  FromWorker,
+  HcSr04Config,
+  NeopixelPartConfig,
+  SimStats,
+  ToWorker,
+} from "./protocol.ts";
 
 export interface SimulatorState {
   /** A program is loaded in the worker (running or paused). */
@@ -14,6 +20,8 @@ export interface SimulatorState {
   duty: Float32Array;
   /** Per pin: toggle frequency in Hz (tone()); 0 when not oscillating. */
   freq: Float32Array;
+  /** Per pin: last high pulse width in microseconds (servo); 0 when not oscillating. */
+  pulseUs: Float32Array;
   /** Latest state per display part id. */
   displays: ReadonlyMap<string, DisplayState>;
   /** Latest latched NeoPixel colors per part id (RGB triples, 0-255). */
@@ -32,6 +40,7 @@ const IDLE: SimulatorState = {
   levels: IDLE_LEVELS,
   duty: IDLE_ANALOG,
   freq: IDLE_ANALOG,
+  pulseUs: IDLE_ANALOG,
   displays: new Map(),
   neopixels: IDLE_NEOPIXELS,
   stats: IDLE_STATS,
@@ -49,6 +58,7 @@ export interface SimulatorController extends SimulatorState {
   unload: () => void;
   setPin: (pin: number, high: boolean) => void;
   setAnalog: (pin: number, volts: number) => void;
+  setHcSr04: (sensors: readonly HcSr04Config[]) => void;
   setNeopixels: (parts: NeopixelPartConfig[]) => void;
   sendSerial: (text: string) => void;
   /** Replaces the I2C displays wired in the diagram. */
@@ -82,8 +92,13 @@ export function useSimulator(
   }, []);
 
   const sendInput = useCallback(
-    (message: Extract<ToWorker, { type: "pin" | "analog" }>) => {
-      inputsRef.current.set(`${message.type}:${message.pin}`, message);
+    (
+      message:
+        | Extract<ToWorker, { type: "pin" | "analog" }>
+        | Extract<ToWorker, { type: "hc-sr04" }>,
+      key: string,
+    ) => {
+      inputsRef.current.set(key, message);
       send(message);
     },
     [send],
@@ -98,7 +113,13 @@ export function useSimulator(
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
       const message = event.data;
       if (message.type === "pins") {
-        setState((s) => ({ ...s, levels: message.levels, duty: message.duty, freq: message.freq }));
+        setState((s) => ({
+          ...s,
+          levels: message.levels,
+          duty: message.duty,
+          freq: message.freq,
+          pulseUs: message.pulseUs,
+        }));
       } else if (message.type === "displays") {
         setState((s) => {
           const displays = new Map(s.displays);
@@ -172,8 +193,18 @@ export function useSimulator(
       send({ type: "reset" });
     }, [send]),
     unload,
-    setPin: useCallback((pin, high) => sendInput({ type: "pin", pin, high }), [sendInput]),
-    setAnalog: useCallback((pin, volts) => sendInput({ type: "analog", pin, volts }), [sendInput]),
+    setPin: useCallback(
+      (pin, high) => sendInput({ type: "pin", pin, high }, `pin:${pin}`),
+      [sendInput],
+    ),
+    setAnalog: useCallback(
+      (pin, volts) => sendInput({ type: "analog", pin, volts }, `analog:${pin}`),
+      [sendInput],
+    ),
+    setHcSr04: useCallback(
+      (sensors) => sendInput({ type: "hc-sr04", sensors }, "hc-sr04"),
+      [sendInput],
+    ),
     setNeopixels: useCallback(
       (parts: NeopixelPartConfig[]) => {
         const message = { type: "neopixels-config" as const, parts };

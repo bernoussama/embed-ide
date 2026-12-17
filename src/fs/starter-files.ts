@@ -695,6 +695,183 @@ export const STARTER_OLED_HELLO_DIAGRAM = `{
 }
 `;
 
+/** Servo sweep example: Servo.h drives a servo on D9. */
+export const STARTER_SERVO_SWEEP = `/*
+  Servo sweep: drives a servo on D9.
+  Uses the Servo library. embed-ide installs it automatically for this example.
+  Open the Simulator tab and press Run: the horn sweeps 0-180 degrees.
+*/
+#include <Servo.h>
+
+const int SERVO_PIN = 9;
+Servo servo;
+
+void setup() {
+  Serial.begin(115200);
+  servo.attach(SERVO_PIN);
+  Serial.println("Servo sweep ready");
+}
+
+void loop() {
+  for (int angle = 0; angle <= 180; angle += 2) {
+    servo.write(angle);
+    if (angle % 30 == 0) {
+      Serial.print("angle=");
+      Serial.println(angle);
+    }
+    delay(15);
+  }
+  for (int angle = 180; angle >= 0; angle -= 2) {
+    servo.write(angle);
+    if (angle % 30 == 0) {
+      Serial.print("angle=");
+      Serial.println(angle);
+    }
+    delay(15);
+  }
+}
+`;
+
+/** Wokwi diagram.json for STARTER_SERVO_SWEEP: Uno with a servo on D9. */
+export const STARTER_SERVO_SWEEP_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-servo","id":"servo1","top":-145,"left":260,"attrs":{}}
+  ],
+  "connections": [
+    ["servo1:PWM","uno:9","orange",[]],
+    ["servo1:V+","uno:5V","red",[]],
+    ["servo1:GND","uno:GND.1","black",[]]
+  ]
+}
+`;
+
+/** 7-segment counter example: segments A-G and DP on D2-D9, common cathode. */
+export const STARTER_SEVEN_SEGMENT_COUNTER = `/*
+  7-segment counter: a common-cathode single digit on D2-D9.
+  A-DP are wired to D2-D9 in order; COM is wired to GND.
+  Open the Simulator tab and press Run: the display counts 0-9.
+*/
+const int SEGMENT_COUNT = 8;
+const int SEGMENT_PINS[SEGMENT_COUNT] = {2, 3, 4, 5, 6, 7, 8, 9}; // A B C D E F G DP
+
+const byte DIGIT_SEGMENTS[10][SEGMENT_COUNT] = {
+  // A B C D E F G DP
+  {1, 1, 1, 1, 1, 1, 0, 0}, // 0
+  {0, 1, 1, 0, 0, 0, 0, 0}, // 1
+  {1, 1, 0, 1, 1, 0, 1, 0}, // 2
+  {1, 1, 1, 1, 0, 0, 1, 0}, // 3
+  {0, 1, 1, 0, 0, 1, 1, 0}, // 4
+  {1, 0, 1, 1, 0, 1, 1, 0}, // 5
+  {1, 0, 1, 1, 1, 1, 1, 0}, // 6
+  {1, 1, 1, 0, 0, 0, 0, 0}, // 7
+  {1, 1, 1, 1, 1, 1, 1, 0}, // 8
+  {1, 1, 1, 1, 0, 1, 1, 0}, // 9
+};
+
+void showDigit(int digit) {
+  for (int i = 0; i < SEGMENT_COUNT; i++) {
+    digitalWrite(SEGMENT_PINS[i], DIGIT_SEGMENTS[digit][i] ? HIGH : LOW);
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  for (int i = 0; i < SEGMENT_COUNT; i++) {
+    pinMode(SEGMENT_PINS[i], OUTPUT);
+  }
+  Serial.println("7-segment counter ready");
+}
+
+void loop() {
+  for (int digit = 0; digit <= 9; digit++) {
+    showDigit(digit);
+    Serial.print("digit=");
+    Serial.println(digit);
+    delay(500);
+  }
+}
+`;
+
+/** Wokwi diagram.json for STARTER_SEVEN_SEGMENT_COUNTER. */
+export const STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-7segment","id":"seg1","top":-110,"left":120,"attrs":{"digits":"1"}}
+  ],
+  "connections": [
+    ["seg1:A","uno:2","red",[]],
+    ["seg1:B","uno:3","orange",[]],
+    ["seg1:C","uno:4","yellow",[]],
+    ["seg1:D","uno:5","green",[]],
+    ["seg1:E","uno:6","blue",[]],
+    ["seg1:F","uno:7","violet",[]],
+    ["seg1:G","uno:8","grey",[]],
+    ["seg1:DP","uno:9","white",[]],
+    ["seg1:COM.1","uno:GND.1","black",[]],
+    ["seg1:COM.2","uno:GND.1","black",[]]
+  ]
+}
+`;
+
+/** Ultrasonic distance example: HC-SR04 on TRIG D9, ECHO D10. */
+export const STARTER_ULTRASONIC_DISTANCE = `/*
+  Ultrasonic distance: HC-SR04 with TRIG on D9 and ECHO on D10.
+  Open the Simulator tab, set a distance with the slider under Parts, and press Run.
+  distance is printed in the Serial Monitor (echo time = distance x 58 us).
+*/
+const int TRIG_PIN = 9;
+const int ECHO_PIN = 10;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+  digitalWrite(TRIG_PIN, LOW);
+  Serial.println("Ultrasonic distance ready");
+}
+
+void loop() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+
+  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 30000);
+  float distanceCm = duration / 58.0;
+
+  Serial.print("distance=");
+  Serial.print(distanceCm, 1);
+  Serial.println(" cm");
+  delay(500);
+}
+`;
+
+/** Wokwi diagram.json for STARTER_ULTRASONIC_DISTANCE. */
+export const STARTER_ULTRASONIC_DISTANCE_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-hc-sr04","id":"us1","top":-145,"left":90,"attrs":{"distance":"50"}}
+  ],
+  "connections": [
+    ["us1:VCC","uno:5V","red",[]],
+    ["us1:TRIG","uno:9","yellow",[]],
+    ["us1:ECHO","uno:10","blue",[]],
+    ["us1:GND","uno:GND.1","black",[]]
+  ]
+}
+`;
+
 export const STARTER_README = `# embed-ide Starter Workspace
 
 Built-in sketches ready to compile and flash over Web Serial:
@@ -710,6 +887,9 @@ Built-in sketches ready to compile and flash over Web Serial:
 - \`neopixel-rainbow/neopixel-rainbow.ino\` — 8-pixel NeoPixel ring on D6 showing a rainbow. The Adafruit NeoPixel library installs automatically on first Verify.
 - \`lcd-hello/lcd-hello.ino\` — I2C 16x2 LCD at 0x27. The LiquidCrystal_I2C library installs automatically on first Verify.
 - \`oled-hello/oled-hello.ino\` — I2C 128x64 SSD1306 OLED at 0x3C. Adafruit SSD1306 and Adafruit GFX install automatically on first Verify.
+- \`servo-sweep/servo-sweep.ino\` — Servo sweep on D9 (Servo library).
+- \`seven-segment-counter/seven-segment-counter.ino\` — 7-segment display counting 0-9 on D2-D9.
+- \`ultrasonic-distance/ultrasonic-distance.ino\` — HC-SR04 distance sensor on D9/D10, printed in the Serial Monitor.
 
 Each simulator example folder includes its own \`diagram.json\`: open the sketch, click **Verify**, then open the Simulator tab and click **Run**.
 
@@ -739,6 +919,17 @@ export const STARTER_SIMULATOR_EXAMPLES = [
   },
   { dir: "lcd-hello", sketch: STARTER_LCD_HELLO, diagram: STARTER_LCD_HELLO_DIAGRAM },
   { dir: "oled-hello", sketch: STARTER_OLED_HELLO, diagram: STARTER_OLED_HELLO_DIAGRAM },
+  { dir: "servo-sweep", sketch: STARTER_SERVO_SWEEP, diagram: STARTER_SERVO_SWEEP_DIAGRAM },
+  {
+    dir: "seven-segment-counter",
+    sketch: STARTER_SEVEN_SEGMENT_COUNTER,
+    diagram: STARTER_SEVEN_SEGMENT_COUNTER_DIAGRAM,
+  },
+  {
+    dir: "ultrasonic-distance",
+    sketch: STARTER_ULTRASONIC_DISTANCE,
+    diagram: STARTER_ULTRASONIC_DISTANCE_DIAGRAM,
+  },
 ] as const;
 
 /** All built-in files, keyed by workspace path. */

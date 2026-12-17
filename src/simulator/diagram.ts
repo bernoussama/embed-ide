@@ -3,6 +3,7 @@ import {
   NEOPIXEL_DEFAULT_PIXELS,
   PART_SPECS,
   partSpec,
+  SEGMENT_PINS,
   type PartKind,
   type PartSpec,
 } from "./parts.ts";
@@ -53,6 +54,26 @@ export type PartBinding =
   | { kind: "potentiometer" | "photoresistor"; partId: string; pin: number }
   /** Passive buzzer sounding at the frequency `pin` toggles at. */
   | { kind: "buzzer"; partId: string; pin: number }
+  /** Servo horn driven by the PWM pulse width on `pin`. */
+  | { kind: "servo"; partId: string; pin: number }
+  /** Single-digit 7-segment display; segments are A-G, DP in `SEGMENT_PINS` order (null when unwired). */
+  | {
+      kind: "seven-segment";
+      partId: string;
+      segments: [
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+      ];
+      commonAnode: boolean;
+    }
+  /** HC-SR04 ultrasonic sensor: `trig` starts a measurement, `echo` stays high for its pulse. */
+  | { kind: "hc-sr04"; partId: string; trig: number; echo: number }
   /** HD44780 16x2 LCD behind a PCF8574 I2C backpack. */
   | { kind: "lcd1602"; partId: string; address: number }
   /** SSD1306 128x64 I2C OLED. */
@@ -328,6 +349,35 @@ export function resolveBindings(diagram: Diagram): PartBinding[] {
       case "buzzer": {
         const pin = pinOf(partId, "2");
         if (pin !== null) bindings.push({ kind, partId, pin });
+        break;
+      }
+      case "servo": {
+        const pin = pinOf(partId, "PWM");
+        if (pin !== null) bindings.push({ kind, partId, pin });
+        break;
+      }
+      case "seven-segment": {
+        const segments = SEGMENT_PINS.map((pin) => pinOf(partId, pin)) as [
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+          number | null,
+        ];
+        if (segments.some((pin) => pin !== null)) {
+          const attr = part.attrs.commonAnode;
+          const commonAnode = attr !== undefined && attr !== "false" && attr !== "0";
+          bindings.push({ kind, partId, segments, commonAnode });
+        }
+        break;
+      }
+      case "hc-sr04": {
+        const trig = pinOf(partId, "TRIG");
+        const echo = pinOf(partId, "ECHO");
+        if (trig !== null && echo !== null) bindings.push({ kind, partId, trig, echo });
         break;
       }
       case "lcd1602": {

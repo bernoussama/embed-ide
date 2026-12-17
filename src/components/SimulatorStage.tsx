@@ -23,7 +23,13 @@ import {
   type PartBinding,
 } from "../simulator/diagram.ts";
 import type { DisplayState } from "../simulator/display-state.ts";
-import { partSpec, type PartKind } from "../simulator/parts.ts";
+import {
+  partSpec,
+  servoAngle,
+  sevenSegmentMask,
+  sevenSegmentValues,
+  type PartKind,
+} from "../simulator/parts.ts";
 import { PinLevel } from "../simulator/pins.ts";
 
 /** Subset of the wokwi-elements API this view touches. */
@@ -40,6 +46,8 @@ type WokwiElement = HTMLElement & {
   hasSignal?: boolean;
   led13?: boolean;
   ledPower?: boolean;
+  angle?: number;
+  values?: number[];
   // wokwi-lcd1602
   characters?: Uint8Array | number[];
   cursor?: boolean;
@@ -207,6 +215,8 @@ interface StageProps {
   duty: Float32Array;
   /** Toggle frequency per pin in Hz (tone). */
   freq: Float32Array;
+  /** Last high pulse width per pin in microseconds (servo). */
+  pulseUs: Float32Array;
   /** Latest state per display part id. */
   displays: ReadonlyMap<string, DisplayState>;
   /** Latest latched NeoPixel colors per part id (RGB triples, 0-255). */
@@ -232,6 +242,7 @@ export function SimulatorStage({
   levels,
   duty,
   freq,
+  pulseUs,
   displays,
   neopixels,
   onPin,
@@ -448,6 +459,14 @@ export function SimulatorStage({
         el.hasSignal = (freq[binding.pin] ?? 0) > 0;
       } else if (binding.kind === "photoresistor") {
         el.ledPower = true;
+      } else if (binding.kind === "servo") {
+        el.angle = servoAngle(pulseUs[binding.pin] ?? 0);
+      } else if (binding.kind === "seven-segment") {
+        const mask = sevenSegmentMask(
+          binding.segments.map((pin) => (pin === null ? null : (duty[pin] ?? 0))),
+          binding.commonAnode,
+        );
+        el.values = sevenSegmentValues(mask);
       }
     }
     for (const part of diagram.parts) {
@@ -457,7 +476,7 @@ export function SimulatorStage({
       el.ledPower = true;
       el.led13 = levels[13] === PinLevel.High;
     }
-  }, [levels, duty, freq, neopixels, bindings, diagram, layout]);
+  }, [levels, duty, freq, pulseUs, neopixels, bindings, diagram, layout]);
 
   const flowRef = useRef<ReactFlowInstance<PartNode, Edge> | null>(null);
   const prevPartIdsRef = useRef<Set<string> | null>(null);

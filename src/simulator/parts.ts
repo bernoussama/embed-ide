@@ -13,6 +13,9 @@ export type PartKind =
   | "potentiometer"
   | "photoresistor"
   | "buzzer"
+  | "servo"
+  | "seven-segment"
+  | "hc-sr04"
   | "lcd1602"
   | "ssd1306";
 
@@ -159,6 +162,57 @@ export const PART_SPECS: readonly PartSpec[] = [
     hint: "Passive piezo: tone(pin, hz) plays a note.",
   },
   {
+    kind: "servo",
+    type: "wokwi-servo",
+    label: "Servo",
+    idPrefix: "servo",
+    signals: [{ pin: "PWM", label: "", pinClass: "pwm", color: "orange" }],
+    gnd: ["GND"],
+    vcc: ["V+"],
+    attrs: {},
+    size: [170, 120],
+    side: "top",
+    hint: "Servo.h PWM (Timer1): 544-2400 us maps to 0-180 degrees.",
+  },
+  {
+    kind: "seven-segment",
+    type: "wokwi-7segment",
+    label: "7-segment",
+    idPrefix: "seg",
+    signals: [
+      { pin: "A", label: "A", pinClass: "digital", color: "red" },
+      { pin: "B", label: "B", pinClass: "digital", color: "orange" },
+      { pin: "C", label: "C", pinClass: "digital", color: "yellow" },
+      { pin: "D", label: "D", pinClass: "digital", color: "green" },
+      { pin: "E", label: "E", pinClass: "digital", color: "blue" },
+      { pin: "F", label: "F", pinClass: "digital", color: "violet" },
+      { pin: "G", label: "G", pinClass: "digital", color: "grey" },
+      { pin: "DP", label: "DP", pinClass: "digital", color: "white" },
+    ],
+    gnd: ["COM.1", "COM.2"],
+    vcc: [],
+    attrs: { digits: "1" },
+    size: [48, 84],
+    side: "top",
+    hint: "Single digit, common cathode. Set attrs.commonAnode=true for common anode.",
+  },
+  {
+    kind: "hc-sr04",
+    type: "wokwi-hc-sr04",
+    label: "HC-SR04",
+    idPrefix: "us",
+    signals: [
+      { pin: "TRIG", label: "TRIG", pinClass: "digital", color: "yellow" },
+      { pin: "ECHO", label: "ECHO", pinClass: "digital", color: "blue" },
+    ],
+    gnd: ["GND"],
+    vcc: ["VCC"],
+    attrs: { distance: "50" },
+    size: [170, 95],
+    side: "top",
+    hint: "Ultrasonic distance sensor. Trigger >= 10 us; echo = cm x 58 us.",
+  },
+  {
     kind: "lcd1602",
     type: "wokwi-lcd1602",
     label: "LCD 16x2 (I2C)",
@@ -211,4 +265,54 @@ const LDR_RL10 = 50_000;
 export function luxToVolts(lux: number): number {
   const resistance = (LDR_RL10 * 10 ** LDR_GAMMA) / Math.max(0.01, lux) ** LDR_GAMMA;
   return (5 * resistance) / (resistance + 10_000);
+}
+
+export const SERVO_MIN_PULSE_US = 544;
+export const SERVO_MAX_PULSE_US = 2400;
+
+/** Maps a servo PWM pulse width (microseconds) to the horn angle in degrees. */
+export function servoAngle(pulseUs: number): number {
+  if (!Number.isFinite(pulseUs)) return 0;
+  const t = (pulseUs - SERVO_MIN_PULSE_US) / (SERVO_MAX_PULSE_US - SERVO_MIN_PULSE_US);
+  return Math.min(180, Math.max(0, t * 180));
+}
+
+/** Seven-segment element pin order; bit i of a segment bitmask belongs to pin i. */
+export const SEGMENT_PINS = ["A", "B", "C", "D", "E", "F", "G", "DP"] as const;
+
+/**
+ * Bitmask of lit segments from per-segment drive levels (0-1, or null when unwired).
+ * A common-cathode segment lights on HIGH; a common-anode segment lights on LOW.
+ */
+export function sevenSegmentMask(levels: readonly (number | null)[], commonAnode: boolean): number {
+  let mask = 0;
+  for (let i = 0; i < SEGMENT_PINS.length; i++) {
+    const level = levels[i];
+    if (level === null || level === undefined) continue;
+    if (commonAnode ? level < 0.5 : level >= 0.5) mask |= 1 << i;
+  }
+  return mask;
+}
+
+/** Converts a `sevenSegmentMask` bitmask to the `values` array of `wokwi-7segment`. */
+export function sevenSegmentValues(mask: number): number[] {
+  return Array.from({ length: SEGMENT_PINS.length }, (_, i) => (mask >> i) & 1);
+}
+
+export const HC_SR04_MIN_DISTANCE_CM = 2;
+export const HC_SR04_MAX_DISTANCE_CM = 400;
+export const HC_SR04_US_PER_CM = 58;
+export const HC_SR04_MIN_TRIGGER_US = 10;
+/** Simulated module delay from the end of TRIG to ECHO rising (lets pulseIn() see a fresh pulse). */
+export const HC_SR04_ECHO_DELAY_US = 200;
+
+export function clampHcSr04Distance(distanceCm: number): number {
+  if (!Number.isFinite(distanceCm)) return HC_SR04_MIN_DISTANCE_CM;
+  return Math.min(HC_SR04_MAX_DISTANCE_CM, Math.max(HC_SR04_MIN_DISTANCE_CM, distanceCm));
+}
+
+/** Echo pulse high time in CPU cycles for a distance in centimetres. */
+export function hcSr04EchoCycles(distanceCm: number, clockHz: number): number {
+  const cm = clampHcSr04Distance(distanceCm);
+  return Math.round((cm * HC_SR04_US_PER_CM * clockHz) / 1_000_000);
 }

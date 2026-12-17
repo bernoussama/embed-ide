@@ -7,7 +7,7 @@ describe("matchStartOptions", () => {
   it("returns nothing for an empty or unmatched query", () => {
     expect(ids("")).toEqual([]);
     expect(ids("   ")).toEqual([]);
-    expect(ids("a servo arm")).toEqual([]);
+    expect(ids("a quadcopter drone")).toEqual([]);
   });
 
   it("ranks options by the number of matching words", () => {
@@ -15,6 +15,7 @@ describe("matchStartOptions", () => {
     expect(ids("rust on a pico")[0]).toBe("rust-rp2040");
     expect(ids("PlatformIO esp32")[0]).toBe("platformio-esp32");
     expect(ids("debounce a button")[0]).toBe("button-debounce");
+    expect(ids("a servo arm")[0]).toBe("servo-sweep");
   });
 
   it("matches prefixes and plurals, but not short fragments", () => {
