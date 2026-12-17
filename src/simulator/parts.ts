@@ -12,7 +12,9 @@ export type PartKind =
   | "slide-switch"
   | "potentiometer"
   | "photoresistor"
-  | "buzzer";
+  | "buzzer"
+  | "lcd1602"
+  | "ssd1306";
 
 /** A part pin that gets wired to an Arduino I/O pin. */
 export interface SignalPin {
@@ -36,6 +38,8 @@ export interface PartSpec {
   /** Element pins wired to GND / 5V when the part is added. */
   gnd: readonly string[];
   vcc: readonly string[];
+  /** Part pins wired to fixed board pins (the Uno I2C bus) when the part is added. */
+  fixed?: readonly { pin: string; boardPin: string; color: string }[];
   attrs: Readonly<Record<string, string>>;
   /** Rendered size in diagram px, used for auto-placement. */
   size: readonly [width: number, height: number];
@@ -153,6 +157,40 @@ export const PART_SPECS: readonly PartSpec[] = [
     size: [64, 76],
     side: "top",
     hint: "Passive piezo: tone(pin, hz) plays a note.",
+  },
+  {
+    kind: "lcd1602",
+    type: "wokwi-lcd1602",
+    label: "LCD 16x2 (I2C)",
+    idPrefix: "lcd",
+    signals: [],
+    gnd: ["GND"],
+    vcc: ["VCC"],
+    fixed: [
+      { pin: "SDA", boardPin: "A4", color: "blue" },
+      { pin: "SCL", boardPin: "A5", color: "yellow" },
+    ],
+    attrs: { pins: "i2c", address: "0x27" },
+    size: [302, 136],
+    side: "top",
+    hint: "PCF8574 backpack at 0x27: LiquidCrystal_I2C draws text and cursor.",
+  },
+  {
+    kind: "ssd1306",
+    type: "wokwi-ssd1306",
+    label: "OLED 128x64 (I2C)",
+    idPrefix: "oled",
+    signals: [],
+    gnd: ["GND"],
+    vcc: ["VIN"],
+    fixed: [
+      { pin: "DATA", boardPin: "A4", color: "blue" },
+      { pin: "CLK", boardPin: "A5", color: "yellow" },
+    ],
+    attrs: { address: "0x3c" },
+    size: [150, 116],
+    side: "top",
+    hint: "SSD1306 at 0x3C: Adafruit_SSD1306 framebuffer and commands.",
   },
 ];
 

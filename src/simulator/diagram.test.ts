@@ -169,9 +169,12 @@ describe("editing parts", () => {
   });
 });
 
-it("the starter simulator demo wires one of every catalog part to the pins its sketch uses", () => {
+it("the starter simulator demo wires one of every non-display catalog part to the pins its sketch uses", () => {
   const bindings = resolveBindings(parseDiagram(STARTER_SIM_DEMO_DIAGRAM));
-  expect(new Set(bindings.map((b) => b.kind))).toEqual(new Set(PART_SPECS.map((s) => s.kind)));
+  const displayKinds = new Set(["lcd1602", "ssd1306"]);
+  expect(new Set(bindings.map((b) => b.kind))).toEqual(
+    new Set(PART_SPECS.map((s) => s.kind).filter((kind) => !displayKinds.has(kind))),
+  );
   expect(bindings).toEqual(
     expect.arrayContaining([
       { kind: "rgb-led", partId: "rgb1", channels: [10, 9, 6] },
@@ -182,6 +185,40 @@ it("the starter simulator demo wires one of every catalog part to the pins its s
       { kind: "neopixel", partId: "ring1", pin: 7, pixels: 8 },
     ]),
   );
+});
+
+it("binds I2C displays with their diagram addresses and wires added displays to A4/A5", () => {
+  const diagram = parseDiagram(
+    JSON.stringify({
+      parts: [
+        { type: "wokwi-arduino-uno", id: "uno" },
+        { type: "wokwi-lcd1602", id: "lcd1", attrs: { pins: "i2c" } },
+        { type: "wokwi-lcd1602", id: "parallel", attrs: { pins: "full" } },
+        { type: "wokwi-ssd1306", id: "oled1", attrs: { address: "0x3d" } },
+      ],
+      connections: [],
+    }),
+  );
+  expect(resolveBindings(diagram)).toEqual([
+    { kind: "lcd1602", partId: "lcd1", address: 0x27 },
+    { kind: "ssd1306", partId: "oled1", address: 0x3d },
+  ]);
+
+  const added = addPart(DEFAULT_DIAGRAM, "ssd1306", []);
+  expect(added.partId).toBe("oled1");
+  expect(
+    added.diagram.connections.filter((c) => c.from.startsWith("oled1:")).map((c) => [c.from, c.to]),
+  ).toEqual([
+    ["oled1:DATA", "uno:A4"],
+    ["oled1:CLK", "uno:A5"],
+    ["oled1:GND", "uno:GND.1"],
+    ["oled1:VIN", "uno:5V"],
+  ]);
+  expect(resolveBindings(added.diagram)).toContainEqual({
+    kind: "ssd1306",
+    partId: "oled1",
+    address: 0x3c,
+  });
 });
 
 describe("movePart", () => {

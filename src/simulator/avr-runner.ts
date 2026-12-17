@@ -2,6 +2,7 @@ import {
   AVRADC,
   AVRIOPort,
   AVRTimer,
+  AVRTWI,
   AVRUSART,
   CPU,
   PinState,
@@ -13,8 +14,10 @@ import {
   timer0Config,
   timer1Config,
   timer2Config,
+  twiConfig,
   usart0Config,
 } from "avr8js";
+import { I2CBus } from "./i2c.ts";
 import { ANALOG_PIN_BASE, PIN_COUNT } from "./pins.ts";
 
 export const CLOCK_HZ = 16_000_000;
@@ -42,6 +45,8 @@ export class AvrRunner {
   private readonly portD: AVRIOPort;
   private readonly adc: AVRADC;
   private readonly usart: AVRUSART;
+  /** I2C bus attached to the hardware TWI peripheral; displays register here. */
+  readonly i2c: I2CBus;
   private readonly sites: PinSite[];
   private readonly levels = new Uint8Array(PIN_COUNT);
 
@@ -69,6 +74,9 @@ export class AvrRunner {
     this.portD = new AVRIOPort(this.cpu, portDConfig);
     this.adc = new AVRADC(this.cpu, adcConfig);
     this.usart = new AVRUSART(this.cpu, usart0Config, CLOCK_HZ);
+    const twi = new AVRTWI(this.cpu, twiConfig, CLOCK_HZ);
+    this.i2c = new I2CBus(twi);
+    twi.eventHandler = this.i2c;
 
     this.sites = Array.from({ length: PIN_COUNT }, (_, pin): PinSite => {
       if (pin < 8) return { port: this.portD, bit: pin };

@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 import { AvrRunner, CLOCK_HZ } from "./avr-runner.ts";
+import { createDisplayDevice, type DisplayDevice } from "./display-device.ts";
+import type { DisplayConfig, DisplayState } from "./display-state.ts";
 import { NeoPixelDecoder } from "./neopixel.ts";
 import { PinMeter } from "./pin-meter.ts";
 import { PIN_COUNT, PinLevel } from "./pins.ts";
@@ -22,6 +24,8 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 const inputPins = new Map<number, boolean>();
 const inputAnalog = new Map<number, number>();
 
+let displayConfigs: DisplayConfig[] = [];
+let displays = new Map<string, DisplayDevice>();
 const neopixelConfig = new Map<string, NeopixelPartConfig>();
 let neopixelDecoders: Array<{ partId: string; pin: number; decoder: NeoPixelDecoder }> = [];
 
@@ -42,6 +46,21 @@ let lastFrame = 0;
 let serialOut: number[] = [];
 let lastStats = { at: 0, cycles: 0 };
 let speedPct = 0;
+
+/** Rebuilds the I2C devices for the current diagram, reusing unchanged ones unless `reset`. */
+function syncDisplays(reset = false): void {
+  const next = new Map<string, DisplayDevice>();
+  for (const config of displayConfigs) {
+    const existing = reset ? undefined : displays.get(config.partId);
+    if (existing && existing.kind === config.kind && existing.address === config.address) {
+      next.set(config.partId, existing);
+    } else {
+      next.set(config.partId, createDisplayDevice(config));
+    }
+  }
+  displays = next;
+  runner?.i2c.setDevices([...displays.values()]);
+}
 
 function createRunner(): void {
   if (!flash) return;
@@ -64,6 +83,7 @@ function createRunner(): void {
     }
   };
   runner.onSerialTx = (byte) => serialOut.push(byte);
+  syncDisplays(true);
   for (const [pin, high] of inputPins) runner.setPin(pin, high);
   for (const [pin, volts] of inputAnalog) runner.setAnalog(pin, volts);
   posted = null;
@@ -106,6 +126,17 @@ function flushFrame(force = false): void {
     const bytes = new Uint8Array(serialOut);
     serialOut = [];
     post({ type: "serial-tx", bytes }, [bytes.buffer]);
+  }
+  if (displays.size > 0) {
+    const states: DisplayState[] = [];
+    const transfer: Transferable[] = [];
+    for (const device of displays.values()) {
+      if (!device.consumeDirty()) continue;
+      const state = device.snapshot();
+      states.push(state);
+      transfer.push(state.kind === "lcd1602" ? state.characters.buffer : state.ram.buffer);
+    }
+    if (states.length > 0) post({ type: "displays", states }, transfer);
   }
   const frames: Array<{ partId: string; colors: Uint8Array }> = [];
   for (const part of neopixelDecoders) {
@@ -191,6 +222,13 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
         break;
       case "serial-rx":
         runner?.serialRx(message.bytes);
+        break;
+      case "display-config":
+        displayConfigs = message.configs;
+        if (runner) {
+          syncDisplays();
+          flushFrame(true);
+        }
         break;
     }
   } catch (error) {

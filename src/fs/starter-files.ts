@@ -597,6 +597,104 @@ export const STARTER_NIGHT_LIGHT_DIAGRAM = `{
 }
 `;
 
+/** LiquidCrystal_I2C Hello World; pairs with STARTER_LCD_HELLO_DIAGRAM. */
+export const STARTER_LCD_HELLO = `/*
+  I2C 16x2 LCD (PCF8574 backpack at 0x27).
+  embed-ide installs the LiquidCrystal_I2C library the first time you press Verify.
+  Then open the Simulator tab and press Run.
+*/
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+void setup() {
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print("Hello, I2C LCD!");
+  lcd.setCursor(0, 1);
+  lcd.print("embed-ide sim");
+  lcd.cursor();
+}
+
+void loop() {}
+`;
+
+/** Wokwi diagram.json for STARTER_LCD_HELLO: Uno with an I2C 16x2 LCD at 0x27. */
+export const STARTER_LCD_HELLO_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-lcd1602","id":"lcd1","top":-155,"left":-14,"attrs":{"pins":"i2c","address":"0x27"}}
+  ],
+  "connections": [
+    ["lcd1:GND","uno:GND.1","black",[]],
+    ["lcd1:VCC","uno:5V","red",[]],
+    ["lcd1:SDA","uno:A4","blue",[]],
+    ["lcd1:SCL","uno:A5","yellow",[]]
+  ]
+}
+`;
+
+/** Adafruit_SSD1306 Hello World; pairs with STARTER_OLED_HELLO_DIAGRAM. */
+export const STARTER_OLED_HELLO = `/*
+  I2C 128x64 OLED (SSD1306 at 0x3C).
+  embed-ide installs Adafruit SSD1306 and Adafruit GFX the first time you press Verify.
+  Then open the Simulator tab and press Run.
+*/
+
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+#include <Adafruit_GFX.h>
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+void setup() {
+  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(6, 2);
+  display.println("Hello, OLED!");
+  display.setTextSize(2);
+  display.setCursor(6, 20);
+  display.println("embed-ide");
+  display.setTextSize(1);
+  display.setCursor(6, 48);
+  display.println("SSD1306 128x64");
+  display.drawRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, SSD1306_WHITE);
+  display.display();
+}
+
+void loop() {}
+`;
+
+/** Wokwi diagram.json for STARTER_OLED_HELLO: Uno with an SSD1306 OLED at 0x3C. */
+export const STARTER_OLED_HELLO_DIAGRAM = `{
+  "version": 1,
+  "author": "embed-ide",
+  "editor": "wokwi",
+  "parts": [
+    {"type":"wokwi-arduino-uno","id":"uno","top":0,"left":0,"attrs":{}},
+    {"type":"wokwi-ssd1306","id":"oled1","top":-150,"left":40,"attrs":{"address":"0x3c"}}
+  ],
+  "connections": [
+    ["oled1:GND","uno:GND.1","black",[]],
+    ["oled1:VIN","uno:5V","red",[]],
+    ["oled1:DATA","uno:A4","blue",[]],
+    ["oled1:CLK","uno:A5","yellow",[]]
+  ]
+}
+`;
+
 export const STARTER_README = `# embed-ide Starter Workspace
 
 Built-in sketches ready to compile and flash over Web Serial:
@@ -610,6 +708,8 @@ Built-in sketches ready to compile and flash over Web Serial:
 - \`buzzer-melody/buzzer-melody.ino\` — passive buzzer plays a short melody with \`tone()\`.
 - \`night-light/night-light.ino\` — light sensor turns on an RGB LED when the room goes dark.
 - \`neopixel-rainbow/neopixel-rainbow.ino\` — 8-pixel NeoPixel ring on D6 showing a rainbow. The Adafruit NeoPixel library installs automatically on first Verify.
+- \`lcd-hello/lcd-hello.ino\` — I2C 16x2 LCD at 0x27. The LiquidCrystal_I2C library installs automatically on first Verify.
+- \`oled-hello/oled-hello.ino\` — I2C 128x64 SSD1306 OLED at 0x3C. Adafruit SSD1306 and Adafruit GFX install automatically on first Verify.
 
 Each simulator example folder includes its own \`diagram.json\`: open the sketch, click **Verify**, then open the Simulator tab and click **Run**.
 
@@ -637,6 +737,8 @@ export const STARTER_SIMULATOR_EXAMPLES = [
     sketch: STARTER_NEOPIXEL_RAINBOW,
     diagram: STARTER_NEOPIXEL_RAINBOW_DIAGRAM,
   },
+  { dir: "lcd-hello", sketch: STARTER_LCD_HELLO, diagram: STARTER_LCD_HELLO_DIAGRAM },
+  { dir: "oled-hello", sketch: STARTER_OLED_HELLO, diagram: STARTER_OLED_HELLO_DIAGRAM },
 ] as const;
 
 /** All built-in files, keyed by workspace path. */
