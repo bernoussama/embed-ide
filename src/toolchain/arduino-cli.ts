@@ -1,6 +1,12 @@
 import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle } from "unkernel/web";
 import { bindBuildAbort } from "../kernel/build-abort.ts";
+import {
+  buildCoreNoltoWarmupScript,
+  buildFastAvrCompileScript,
+  getFastAvrBoardConfig,
+  type FastAvrBoardConfig,
+} from "./avr-fast-build.ts";
 import type { PlatformIOLocalLibDep } from "./platformio.ts";
 
 export interface BoardPreset {
@@ -1441,6 +1447,7 @@ export function parseStageRemapTsv(raw: string): {
 
 export class ArduinoCliAdapter implements ToolchainAdapter {
   readonly id = "arduino-cli";
+  readonly #coreWarmups = new WeakMap<KernelHandle, Set<string>>();
 
   listBoardPresets(): readonly BoardPreset[] {
     return BOARD_PRESETS;
@@ -1448,6 +1455,19 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
 
   buildPathFor(projectKey: string, fqbn: string, envName?: string, sketchPath?: string): string {
     return buildPathForProject(projectKey, fqbn, envName, sketchPath);
+  }
+
+  #scheduleCoreWarmup(vm: KernelHandle, board: FastAvrBoardConfig): void {
+    const warmupScript = buildCoreNoltoWarmupScript(board);
+    if (!warmupScript) return;
+    let warmed = this.#coreWarmups.get(vm);
+    if (!warmed) {
+      warmed = new Set();
+      this.#coreWarmups.set(vm, warmed);
+    }
+    if (warmed.has(board.fqbn)) return;
+    warmed.add(board.fqbn);
+    void vm.exec("bash", ["-lc", warmupScript]).catch(() => undefined);
   }
 
   async compile(vm: KernelHandle, req: CompileRequest): Promise<CommandOutcome> {
@@ -1459,9 +1479,23 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
       req.platformio?.envName,
       req.sketchPath,
     );
-    const script = buildCompileScript(req, buildPath);
+    const fallbackScript = buildCompileScript(req, buildPath);
+    const fastBoard = req.platformio ? null : getFastAvrBoardConfig(req.fqbn);
+    const script = fastBoard
+      ? buildFastAvrCompileScript({
+          board: fastBoard,
+          guestSketchDir: resolveGuestSketchPath(req.sketchPath),
+          buildPath,
+          jobs: Math.max(1, req.cpus ?? 1),
+          verbose: req.verbose,
+          fallbackScript,
+        })
+      : fallbackScript;
 
     const exitCode = await runStreamingBash(vm, script, req.onLog, req.signal);
+    if (exitCode === 0 && fastBoard) {
+      this.#scheduleCoreWarmup(vm, fastBoard);
+    }
     let stagedFileMap: Record<string, string> | undefined;
     let hasRealSketchIno: boolean | undefined;
 
