@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { initTelemetry, normalizeBoardId, trackEvent } from "./umami.ts";
+import {
+  initTelemetry,
+  normalizeBoardId,
+  trackEvent,
+  trackEventOnce,
+  type SessionStorageLike,
+} from "./umami.ts";
 
 describe("umami telemetry", () => {
   afterEach(() => {
@@ -15,17 +21,66 @@ describe("umami telemetry", () => {
   });
 
   it("forwards events to window.umami.track and stays silent when missing or throwing", () => {
-    expect(() => trackEvent("build", { ok: true })).not.toThrow();
+    expect(() => trackEvent("app_opened")).not.toThrow();
 
     const track = vi.fn();
     (globalThis as { window?: unknown }).window = { umami: { track } };
-    trackEvent("build", { toolchain: "arduino", ok: true });
-    expect(track).toHaveBeenCalledWith("build", { toolchain: "arduino", ok: true });
+    trackEvent("verify_succeeded", { board: "arduino:avr:uno", seconds: 1 });
+    expect(track).toHaveBeenCalledWith("verify_succeeded", {
+      board: "arduino:avr:uno",
+      seconds: 1,
+    });
 
     track.mockImplementationOnce(() => {
       throw new Error("blocked");
     });
-    expect(() => trackEvent("flash", { ok: false })).not.toThrow();
+    expect(() => trackEvent("upload_failed", { ok: false })).not.toThrow();
+  });
+
+  it("tracks once-per-session events once and remembers them across reloads in the same session", () => {
+    const values = new Map<string, string>();
+    const storage: SessionStorageLike = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const tracker = vi.fn();
+
+    expect(trackEventOnce("vm_ready", { seconds: 7 }, { storage, tracker })).toBe(true);
+    expect(trackEventOnce("vm_ready", { seconds: 9 }, { storage, tracker })).toBe(false);
+    expect(tracker).toHaveBeenCalledTimes(1);
+    expect(tracker).toHaveBeenCalledWith("vm_ready", { seconds: 7 });
+
+    // A fresh page in the same tab shares the sessionStorage flag.
+    const trackerAfterReload = vi.fn();
+    expect(
+      trackEventOnce("vm_ready", { seconds: 4 }, { storage, tracker: trackerAfterReload }),
+    ).toBe(false);
+    expect(trackerAfterReload).not.toHaveBeenCalled();
+
+    expect(trackEventOnce("app_opened", undefined, { storage, tracker })).toBe(true);
+    expect(tracker).toHaveBeenLastCalledWith("app_opened", undefined);
+  });
+
+  it("falls back to in-memory dedupe when sessionStorage is unavailable or throws", () => {
+    const tracker = vi.fn();
+    const throwingStorage: SessionStorageLike = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    };
+
+    expect(
+      trackEventOnce("board_connected", { method: "usb" }, { storage: throwingStorage, tracker }),
+    ).toBe(true);
+    expect(
+      trackEventOnce("board_connected", { method: "usb" }, { storage: throwingStorage, tracker }),
+    ).toBe(false);
+    expect(tracker).toHaveBeenCalledTimes(1);
   });
 
   it("injects the Umami script once with COEP-safe crossOrigin='anonymous'", () => {

@@ -76,6 +76,27 @@ describe("resolveBindings", () => {
     ]);
   });
 
+  it("resolves a NeoPixel ring with its pixels attr (default 8)", () => {
+    const diagram = parseDiagram(
+      JSON.stringify({
+        parts: [
+          { type: "wokwi-arduino-uno", id: "uno" },
+          { type: "wokwi-led-ring", id: "ring", attrs: { pixels: "16" } },
+          { type: "wokwi-led-ring", id: "ring2", attrs: {} },
+          { type: "wokwi-led-ring", id: "floating" },
+        ],
+        connections: [
+          ["ring:DIN", "uno:6", "green"],
+          ["ring2:DIN", "uno:7", "green"],
+        ],
+      }),
+    );
+    expect(resolveBindings(diagram)).toEqual([
+      { kind: "neopixel", partId: "ring", pin: 6, pixels: 16 },
+      { kind: "neopixel", partId: "ring2", pin: 7, pixels: 8 },
+    ]);
+  });
+
   it("rejects invalid diagrams and picks the diagram.json next to the sketch, else the root one", () => {
     expect(() => parseDiagram("{}")).toThrow(/parts/);
     expect(findDiagramPath(["/a/diagram.json", "/diagram.json", "/a/a.ino"], "/a")).toBe(
@@ -161,6 +182,7 @@ it("the starter simulator demo wires its parts to the pins its sketch uses", () 
       { kind: "photoresistor", partId: "ldr1", pin: 14 },
       { kind: "potentiometer", partId: "pot1", pin: 15 },
       { kind: "buzzer", partId: "bz1", pin: 12 },
+      { kind: "neopixel", partId: "ring1", pin: 7, pixels: 8 },
     ]),
   );
 });
@@ -206,6 +228,40 @@ describe("servo, 7-segment and HC-SR04 bindings", () => {
         commonAnode: true,
       },
     ]);
+  });
+});
+
+it("binds I2C displays with their diagram addresses and wires added displays to A4/A5", () => {
+  const diagram = parseDiagram(
+    JSON.stringify({
+      parts: [
+        { type: "wokwi-arduino-uno", id: "uno" },
+        { type: "wokwi-lcd1602", id: "lcd1", attrs: { pins: "i2c" } },
+        { type: "wokwi-lcd1602", id: "parallel", attrs: { pins: "full" } },
+        { type: "wokwi-ssd1306", id: "oled1", attrs: { address: "0x3d" } },
+      ],
+      connections: [],
+    }),
+  );
+  expect(resolveBindings(diagram)).toEqual([
+    { kind: "lcd1602", partId: "lcd1", address: 0x27 },
+    { kind: "ssd1306", partId: "oled1", address: 0x3d },
+  ]);
+
+  const added = addPart(DEFAULT_DIAGRAM, "ssd1306", []);
+  expect(added.partId).toBe("oled1");
+  expect(
+    added.diagram.connections.filter((c) => c.from.startsWith("oled1:")).map((c) => [c.from, c.to]),
+  ).toEqual([
+    ["oled1:DATA", "uno:A4"],
+    ["oled1:CLK", "uno:A5"],
+    ["oled1:GND", "uno:GND.1"],
+    ["oled1:VIN", "uno:5V"],
+  ]);
+  expect(resolveBindings(added.diagram)).toContainEqual({
+    kind: "ssd1306",
+    partId: "oled1",
+    address: 0x3c,
   });
 });
 
