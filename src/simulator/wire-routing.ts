@@ -2,10 +2,14 @@
  * Orthogonal wire router for the simulator stage.
  *
  * Each wire leaves its pins through a short stub, then follows an A* path on a sparse Hanan grid
- * built from the expanded obstacle edges, lane offsets, stub ends and an outer boundary. Cost is
- * Manhattan length + a bend penalty + a large obstacle penalty + a reuse penalty for segments
- * already taken by earlier wires. Long wires are routed first; parallel runs prefer neighboring
- * 4 px lanes so they do not sit on top of each other. Wokwi route hints bypass the router.
+ * built from part edges, their clearance margins, lane offsets, stub ends and an outer boundary.
+ * Cost is Manhattan length + a bend penalty + a per-pixel cost inside a part's clearance margin
+ * + a prohibitive penalty for crossing a part body + a reuse penalty for segments already taken
+ * by earlier wires. Long wires are routed first; parallel runs prefer neighboring 4 px lanes so
+ * they do not sit on top of each other. Wokwi route hints fix the wire's first and last steps;
+ * the gap between them is routed like any other wire.
+ *
+ * All grid coordinates are quantized to 1/100 px so lookups match exactly.
  */
 
 export type WireSide = "top" | "right" | "bottom" | "left";
@@ -24,6 +28,11 @@ export interface WireRect {
 
 export interface WireEnd extends Point {
   side: WireSide;
+}
+
+/** A routing endpoint; `stub` overrides STUB_LENGTH (0 for the end of a hinted segment). */
+interface RouteEnd extends WireEnd {
+  stub?: number;
 }
 
 export interface WireRequest {
@@ -54,7 +63,10 @@ export const STUB_LENGTH = 14;
 const LANE_OFFSET = 4;
 const GRID_SPACING = 10;
 const BEND_PENALTY = 3 * GRID_SPACING;
-const OBSTACLE_PENALTY = 1_000_000;
+/** Crossing a part body: only taken when no other path exists. */
+const BODY_PENALTY = 1_000_000;
+/** Per pixel travelled inside a part's clearance margin: allowed when space is tight. */
+const MARGIN_COST_PER_PX = 20;
 const REUSE_PENALTY = 60;
 const OUTER_PADDING = 36;
 
@@ -72,18 +84,39 @@ const SIDE_DIR: Record<WireSide, Point> = {
   left: { x: -1, y: 0 },
 };
 
-function expand(rect: WireRect): ExpandedRect {
+/** Quantizes a coordinate so grid lines and lookups agree despite float noise. */
+function q(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function body(rect: WireRect): ExpandedRect {
   return {
-    left: rect.x - OBSTACLE_MARGIN,
-    top: rect.y - OBSTACLE_MARGIN,
-    right: rect.x + rect.width + OBSTACLE_MARGIN,
-    bottom: rect.y + rect.height + OBSTACLE_MARGIN,
+    left: q(rect.x),
+    top: q(rect.y),
+    right: q(rect.x + rect.width),
+    bottom: q(rect.y + rect.height),
   };
 }
 
-function stubEnd(end: WireEnd): Point {
+function expand(rect: WireRect): ExpandedRect {
+  return {
+    left: q(rect.x - OBSTACLE_MARGIN),
+    top: q(rect.y - OBSTACLE_MARGIN),
+    right: q(rect.x + rect.width + OBSTACLE_MARGIN),
+    bottom: q(rect.y + rect.height + OBSTACLE_MARGIN),
+  };
+}
+
+function stubEnd(end: RouteEnd): Point {
   const dir = SIDE_DIR[end.side];
-  return { x: end.x + dir.x * STUB_LENGTH, y: end.y + dir.y * STUB_LENGTH };
+  const length = end.stub ?? STUB_LENGTH;
+  return { x: q(end.x + dir.x * length), y: q(end.y + dir.y * length) };
+}
+
+function stepSide(step: RouteStep): WireSide {
+  if (step.dx > 0) return "right";
+  if (step.dx < 0) return "left";
+  return step.dy > 0 ? "bottom" : "top";
 }
 
 function insideInclusive(rect: ExpandedRect, p: Point): boolean {
@@ -160,42 +193,6 @@ function addSteps(points: Point[], start: Point, steps: readonly RouteStep[]): P
   return cur;
 }
 
-/** Applies parsed hints from both pins and joins the two ends with a single orthogonal elbow. */
-export function applyWokwiRoute(from: Point, to: Point, route: ParsedRoute): Point[] {
-  const points: Point[] = [{ x: from.x, y: from.y }];
-  const sourceEnd = addSteps(points, from, route.source);
-  const targetPoints: Point[] = [{ x: to.x, y: to.y }];
-  const targetEnd = addSteps(targetPoints, to, route.target);
-
-  const sameX = Math.abs(sourceEnd.x - targetEnd.x) < 1e-6;
-  const sameY = Math.abs(sourceEnd.y - targetEnd.y) < 1e-6;
-  if (!sameX || !sameY) {
-    let horizontalFirst = true;
-    const lastTarget = route.target.at(-1);
-    const lastSource = route.source.at(-1);
-    if (lastTarget) {
-      // Arriving vertically matches a vertical last target-side segment; otherwise arrive horizontally.
-      horizontalFirst = lastTarget.dx === 0;
-    } else if (lastSource) {
-      horizontalFirst = lastSource.dx !== 0;
-    }
-    const corner = horizontalFirst
-      ? { x: targetEnd.x, y: sourceEnd.y }
-      : { x: sourceEnd.x, y: targetEnd.y };
-    if (corner.x !== sourceEnd.x || corner.y !== sourceEnd.y) points.push(corner);
-  }
-  if (points.at(-1)!.x !== targetEnd.x || points.at(-1)!.y !== targetEnd.y) {
-    points.push({ x: targetEnd.x, y: targetEnd.y });
-  }
-  // Append the target-side polyline in reverse (targetEnd -> ... -> target pin).
-  for (let i = targetPoints.length - 2; i >= 0; i--) {
-    const p = targetPoints[i]!;
-    const last = points.at(-1)!;
-    if (last.x !== p.x || last.y !== p.y) points.push(p);
-  }
-  return simplify(points);
-}
-
 /** Removes duplicate and collinear interior points, optionally keeping specific indices. */
 function simplify(points: readonly Point[], keep = new Set<number>()): Point[] {
   const out: Array<{ p: Point; forced: boolean }> = [];
@@ -239,8 +236,11 @@ function lowerBound(values: readonly number[], target: number): number {
 
 function indexOfCoord(values: readonly number[], target: number): number {
   const i = lowerBound(values, target);
-  if (i >= values.length || Math.abs(values[i]! - target) > 1e-3) return -1;
-  return i;
+  // Check both neighbors of the insertion point: uniqueSorted may have kept the smaller twin.
+  for (const j of [i, i - 1]) {
+    if (j >= 0 && j < values.length && Math.abs(values[j]! - target) < 1e-6) return j;
+  }
+  return -1;
 }
 
 interface Grid {
@@ -248,9 +248,13 @@ interface Grid {
   ys: number[];
   nx: number;
   ny: number;
+  /** Per edge: 0 free, 1 inside a clearance margin, 2 inside a part body. */
   blockedH: Uint8Array;
   blockedV: Uint8Array;
 }
+
+const MARGIN = 1;
+const BODY = 2;
 
 function edgeKeyH(nx: number, ix: number, iy: number): number {
   return iy * (nx - 1) + ix;
@@ -261,14 +265,19 @@ function edgeKeyV(nx: number, ix: number, iy: number): number {
 }
 
 function buildGrid(
-  auto: readonly { fromEnd: WireEnd; toEnd: WireEnd }[],
+  auto: readonly { fromEnd: RouteEnd; toEnd: RouteEnd }[],
   expanded: readonly ExpandedRect[],
+  bodies: readonly ExpandedRect[],
 ): Grid {
   const xs: number[] = [];
   const ys: number[] = [];
   for (const rect of expanded) {
-    xs.push(rect.left, rect.left - LANE_OFFSET, rect.right, rect.right + LANE_OFFSET);
-    ys.push(rect.top, rect.top - LANE_OFFSET, rect.bottom, rect.bottom + LANE_OFFSET);
+    xs.push(rect.left, q(rect.left - LANE_OFFSET), rect.right, q(rect.right + LANE_OFFSET));
+    ys.push(rect.top, q(rect.top - LANE_OFFSET), rect.bottom, q(rect.bottom + LANE_OFFSET));
+  }
+  for (const rect of bodies) {
+    xs.push(rect.left, rect.right);
+    ys.push(rect.top, rect.bottom);
   }
   for (const wire of auto) {
     for (const end of [wire.fromEnd, wire.toEnd]) {
@@ -277,19 +286,19 @@ function buildGrid(
       ys.push(s.y);
       if (sideAxis(end.side) === 1) {
         // Vertical stub: parallel wires need horizontal lanes beside its x.
-        xs.push(s.x - LANE_OFFSET, s.x + LANE_OFFSET);
+        xs.push(q(s.x - LANE_OFFSET), q(s.x + LANE_OFFSET));
       } else {
         // Horizontal stub: parallel wires need vertical lanes above/below its y.
-        ys.push(s.y - LANE_OFFSET, s.y + LANE_OFFSET);
+        ys.push(q(s.y - LANE_OFFSET), q(s.y + LANE_OFFSET));
       }
     }
   }
-  const minX = Math.min(...xs) - OUTER_PADDING;
-  const maxX = Math.max(...xs) + OUTER_PADDING;
-  const minY = Math.min(...ys) - OUTER_PADDING;
-  const maxY = Math.max(...ys) + OUTER_PADDING;
-  xs.push(minX - LANE_OFFSET, minX, maxX, maxX + LANE_OFFSET);
-  ys.push(minY - LANE_OFFSET, minY, maxY, maxY + LANE_OFFSET);
+  const minX = q(Math.min(...xs) - OUTER_PADDING);
+  const maxX = q(Math.max(...xs) + OUTER_PADDING);
+  const minY = q(Math.min(...ys) - OUTER_PADDING);
+  const maxY = q(Math.max(...ys) + OUTER_PADDING);
+  xs.push(q(minX - LANE_OFFSET), minX, maxX, q(maxX + LANE_OFFSET));
+  ys.push(q(minY - LANE_OFFSET), minY, maxY, q(maxY + LANE_OFFSET));
 
   const gridXs = uniqueSorted(xs);
   const gridYs = uniqueSorted(ys);
@@ -298,21 +307,29 @@ function buildGrid(
   const blockedH = new Uint8Array(ny * Math.max(0, nx - 1));
   const blockedV = new Uint8Array(Math.max(0, ny - 1) * nx);
 
-  for (const rect of expanded) {
+  const mark = (rect: ExpandedRect, level: number) => {
     const xLeft = indexOfCoord(gridXs, rect.left);
     const xRight = indexOfCoord(gridXs, rect.right);
     const yTop = indexOfCoord(gridYs, rect.top);
     const yBottom = indexOfCoord(gridYs, rect.bottom);
-    if (xLeft < 0 || xRight < 0 || yTop < 0 || yBottom < 0) continue;
+    if (xLeft < 0 || xRight < 0 || yTop < 0 || yBottom < 0) return;
     // Horizontal edges crossing the rectangle interior.
     for (let iy = yTop + 1; iy < yBottom; iy++) {
-      for (let ix = xLeft; ix < xRight; ix++) blockedH[edgeKeyH(nx, ix, iy)] = 1;
+      for (let ix = xLeft; ix < xRight; ix++) {
+        const key = edgeKeyH(nx, ix, iy);
+        blockedH[key] = Math.max(blockedH[key]!, level);
+      }
     }
     // Vertical edges crossing the rectangle interior.
     for (let ix = xLeft + 1; ix < xRight; ix++) {
-      for (let iy = yTop; iy < yBottom; iy++) blockedV[edgeKeyV(nx, ix, iy)] = 1;
+      for (let iy = yTop; iy < yBottom; iy++) {
+        const key = edgeKeyV(nx, ix, iy);
+        blockedV[key] = Math.max(blockedV[key]!, level);
+      }
     }
-  }
+  };
+  for (const rect of expanded) mark(rect, MARGIN);
+  for (const rect of bodies) mark(rect, BODY);
   return { xs: gridXs, ys: gridYs, nx, ny, blockedH, blockedV };
 }
 
@@ -325,7 +342,7 @@ interface ExemptRange {
 
 /** Edges along a pin's stub ray that may pass through its own expanded obstacle margin. */
 function stubRayRange(
-  end: WireEnd,
+  end: RouteEnd,
   ownObstacle: ExpandedRect | undefined,
   grid: Grid,
 ): ExemptRange | null {
@@ -449,8 +466,8 @@ function heapPop(ctx: AStarContext): { state: number; cost: number } | null {
 
 function routeAutoWire(
   ctx: AStarContext,
-  fromEnd: WireEnd,
-  toEnd: WireEnd,
+  fromEnd: RouteEnd,
+  toEnd: RouteEnd,
   exempt: readonly ExemptRange[],
 ): Point[] {
   const { grid } = ctx;
@@ -461,10 +478,15 @@ function routeAutoWire(
   const startIy = indexOfCoord(ys, fromStub.y);
   const targetIx = indexOfCoord(xs, toStub.x);
   const targetIy = indexOfCoord(ys, toStub.y);
+  const points: Point[] = [{ x: fromEnd.x, y: fromEnd.y }, fromStub];
+  if (startIx < 0 || startIy < 0 || targetIx < 0 || targetIy < 0) {
+    // Should be unreachable: every stub end is a grid line. Keep the wire orthogonal anyway.
+    points.push({ x: toStub.x, y: fromStub.y }, toStub, { x: toEnd.x, y: toEnd.y });
+    return simplify(points);
+  }
   const startNode = startIy * nx + startIx;
   const targetNode = targetIy * nx + targetIx;
 
-  const points: Point[] = [{ x: fromEnd.x, y: fromEnd.y }, fromStub];
   if (startNode === targetNode) {
     points.push({ x: toEnd.x, y: toEnd.y });
     return simplify(points);
@@ -495,7 +517,7 @@ function routeAutoWire(
     nextIx: number,
     nextIy: number,
     length: number,
-    blocked: boolean,
+    blocked: number,
     used: boolean,
     edgeFixed: number,
     edgeIndex: number,
@@ -516,7 +538,7 @@ function routeAutoWire(
       cost += BEND_PENALTY * 4;
     }
     if (blocked && !isExempt(exempt, nextAxis, edgeFixed, edgeIndex)) {
-      cost += OBSTACLE_PENALTY;
+      cost += blocked === BODY ? BODY_PENALTY : MARGIN_COST_PER_PX * length;
     }
     if (used) cost += REUSE_PENALTY;
     if (cost < ctx.gScore[nextState]!) {
@@ -553,7 +575,7 @@ function routeAutoWire(
         ix - 1,
         iy,
         length,
-        blockedH[edgeIndex] === 1,
+        blockedH[edgeIndex]!,
         ctx.usedH[edgeIndex] === 1,
         iy,
         ix - 1,
@@ -569,7 +591,7 @@ function routeAutoWire(
         ix + 1,
         iy,
         length,
-        blockedH[edgeIndex] === 1,
+        blockedH[edgeIndex]!,
         ctx.usedH[edgeIndex] === 1,
         iy,
         ix,
@@ -585,7 +607,7 @@ function routeAutoWire(
         ix,
         iy - 1,
         length,
-        blockedV[edgeIndex] === 1,
+        blockedV[edgeIndex]!,
         ctx.usedV[edgeIndex] === 1,
         ix,
         iy - 1,
@@ -601,7 +623,7 @@ function routeAutoWire(
         ix,
         iy + 1,
         length,
-        blockedV[edgeIndex] === 1,
+        blockedV[edgeIndex]!,
         ctx.usedV[edgeIndex] === 1,
         ix,
         iy,
@@ -613,7 +635,7 @@ function routeAutoWire(
 
   if (goalState < 0) {
     // Should be unreachable thanks to the outer boundary; fall back to a simple elbow.
-    points.push({ x: toStub.x, y: toEnd.y }, { x: toEnd.x, y: toEnd.y });
+    points.push({ x: toStub.x, y: fromStub.y }, toStub, { x: toEnd.x, y: toEnd.y });
     return simplify(points);
   }
 
@@ -675,67 +697,87 @@ function findContainingObstacle(
 }
 
 /**
- * Routes each wire orthogonally around the part boxes. Hints replace auto-routing when valid.
- * Returns one polyline per request, in request order.
+ * Routes each wire orthogonally around the part boxes. Valid Wokwi hints fix the first steps from
+ * each pin; the rest of the wire is routed. Returns one polyline per request, in request order.
  */
 export function routeWires(
   requests: readonly WireRequest[],
   obstacles: readonly WireRect[],
 ): Point[][] {
   const expanded = obstacles.map(expand);
+  const bodies = obstacles.map(body);
   const out: Point[][] = Array.from({ length: requests.length }, () => []);
 
-  const auto: Array<{
+  // Each job routes fromEnd -> toEnd; `head`/`tail` are fixed hinted polylines around it.
+  const jobs: Array<{
     index: number;
-    from: WireEnd;
-    to: WireEnd;
-    fromEnd: WireEnd;
-    toEnd: WireEnd;
+    fromEnd: RouteEnd;
+    toEnd: RouteEnd;
+    head: Point[];
+    tail: Point[];
+    /** Real pins at the job's ends (not the end of a hinted segment), for stub exemptions. */
+    fromPin: boolean;
+    toPin: boolean;
   }> = [];
 
   for (let i = 0; i < requests.length; i++) {
     const request = requests[i]!;
     const parsed =
       request.route && request.route.length > 0 ? parseWokwiRoute(request.route) : null;
-    if (parsed) {
-      out[i] = applyWokwiRoute(request.from, request.to, parsed);
-      continue;
+    const head: Point[] = [{ x: request.from.x, y: request.from.y }];
+    const tail: Point[] = [{ x: request.to.x, y: request.to.y }];
+    let fromEnd: RouteEnd = request.from;
+    let toEnd: RouteEnd = request.to;
+    if (parsed && parsed.source.length > 0) {
+      const end = addSteps(head, request.from, parsed.source);
+      fromEnd = { x: q(end.x), y: q(end.y), side: stepSide(parsed.source.at(-1)!), stub: 0 };
     }
-    auto.push({
+    if (parsed && parsed.target.length > 0) {
+      const end = addSteps(tail, request.to, parsed.target);
+      toEnd = { x: q(end.x), y: q(end.y), side: stepSide(parsed.target.at(-1)!), stub: 0 };
+    }
+    tail.reverse();
+    jobs.push({
       index: i,
-      from: request.from,
-      to: request.to,
-      fromEnd: request.from,
-      toEnd: request.to,
+      fromEnd,
+      toEnd,
+      head,
+      tail,
+      fromPin: fromEnd === request.from,
+      toPin: toEnd === request.to,
     });
   }
-  if (auto.length === 0) return out;
+  if (jobs.length === 0) return out;
 
-  const grid = buildGrid(
-    auto.map((w) => ({ fromEnd: w.fromEnd, toEnd: w.toEnd })),
-    expanded,
-  );
+  const grid = buildGrid(jobs, expanded, bodies);
   const ctx = createAStarContext(grid);
 
   // Longest first: long wires get the straight paths, short ones bend around them.
-  const order = [...auto].sort((a, b) => {
-    const da = Math.abs(a.from.x - a.to.x) + Math.abs(a.from.y - a.to.y);
-    const db = Math.abs(b.from.x - b.to.x) + Math.abs(b.from.y - b.to.y);
+  const order = [...jobs].sort((a, b) => {
+    const da = Math.abs(a.fromEnd.x - a.toEnd.x) + Math.abs(a.fromEnd.y - a.toEnd.y);
+    const db = Math.abs(b.fromEnd.x - b.toEnd.x) + Math.abs(b.fromEnd.y - b.toEnd.y);
     return db - da || a.index - b.index;
   });
 
-  for (const wire of order) {
-    const fromRequest = requests[wire.index]!;
-    const fromObstacleIdx =
-      fromRequest.fromObstacle ?? findContainingObstacle(wire.from, expanded, obstacles);
-    const toObstacleIdx =
-      fromRequest.toObstacle ?? findContainingObstacle(wire.to, expanded, obstacles);
+  for (const job of order) {
+    const request = requests[job.index]!;
     const exempt: ExemptRange[] = [];
-    const fromRange = stubRayRange(wire.from, expanded[fromObstacleIdx ?? -1], grid);
-    if (fromRange) exempt.push(fromRange);
-    const toRange = stubRayRange(wire.to, expanded[toObstacleIdx ?? -1], grid);
-    if (toRange) exempt.push(toRange);
-    out[wire.index] = routeAutoWire(ctx, wire.from, wire.to, exempt);
+    if (job.fromPin) {
+      const own = request.fromObstacle ?? findContainingObstacle(request.from, expanded, obstacles);
+      const range = stubRayRange(job.fromEnd, expanded[own ?? -1], grid);
+      if (range) exempt.push(range);
+    }
+    if (job.toPin) {
+      const own = request.toObstacle ?? findContainingObstacle(request.to, expanded, obstacles);
+      const range = stubRayRange(job.toEnd, expanded[own ?? -1], grid);
+      if (range) exempt.push(range);
+    }
+    const middle = routeAutoWire(ctx, job.fromEnd, job.toEnd, exempt);
+    if (job.head.length === 1 && job.tail.length === 1) {
+      out[job.index] = middle;
+      continue;
+    }
+    out[job.index] = simplify([...job.head, ...middle.slice(1, -1), ...job.tail]);
   }
 
   return out;

@@ -313,7 +313,6 @@ export function SimulatorStage({
   const elements = useRef(new Map<string, WokwiElement>());
   const [layout, setLayout] = useState<Layout | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<PartNode>([]);
-  const [dragPositions, setDragPositions] = useState<Map<string, Point> | null>(null);
   const suppressClick = useRef(false);
   const latest = useRef({ diagram, onPin, onAnalog, onChange });
   latest.current = { diagram, onPin, onAnalog, onChange };
@@ -468,14 +467,16 @@ export function SimulatorStage({
   // Only part positions and connections affect routing; keep a string key so unrelated diagram
   // updates (pin levels, attrs, selection) reuse the routed paths.
   const connectionsKey = useMemo(() => JSON.stringify(diagram.connections), [diagram.connections]);
+  // Wires follow React Flow's live node positions (drags, keyboard moves, views that don't
+  // save the diagram), falling back to the diagram before nodes exist.
   const partPositions = useMemo(() => {
+    const live = new Map(nodes.map((n) => [n.id, n.position]));
     const positions = new Map<string, Point>();
     for (const part of diagram.parts) {
-      const dragged = dragPositions?.get(part.id);
-      positions.set(part.id, dragged ?? { x: part.left, y: part.top });
+      positions.set(part.id, live.get(part.id) ?? { x: part.left, y: part.top });
     }
     return positions;
-  }, [diagram.parts, dragPositions]);
+  }, [diagram.parts, nodes]);
   const positionsKey = useMemo(() => {
     let key = "";
     for (const [id, p] of partPositions) key += `${id}:${p.x.toFixed(2)},${p.y.toFixed(2)}|`;
@@ -509,6 +510,8 @@ export function SimulatorStage({
     }> = [];
     const requests: WireRequest[] = [];
     diagram.connections.forEach((connection, index) => {
+      // Wokwi hides wires with an empty color; they still connect pins electrically.
+      if (connection.color === "") return;
       const [source = "", sourcePin = ""] = connection.from.split(":");
       const [target = "", targetPin = ""] = connection.to.split(":");
       const sourcePart = layout.parts.get(source);
@@ -679,9 +682,6 @@ export function SimulatorStage({
           elevateNodesOnSelect={false}
           elevateEdgesOnSelect={false}
           onNodeDragStart={() => (suppressClick.current = true)}
-          onNodeDrag={(_, __, dragged) =>
-            setDragPositions(new Map(dragged.map((n) => [n.id, n.position])))
-          }
           onNodeDragStop={(_, __, dragged) => {
             setTimeout(() => (suppressClick.current = false), 0);
             const moved = dragged.reduce(
@@ -689,7 +689,6 @@ export function SimulatorStage({
               latest.current.diagram,
             );
             latest.current.onChange(moved);
-            setDragPositions(null);
           }}
           onNodesDelete={(deleted) =>
             latest.current.onChange(

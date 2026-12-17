@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  applyWokwiRoute,
   OBSTACLE_MARGIN,
   parseWokwiRoute,
   routeWires,
@@ -175,7 +174,7 @@ describe("wire-routing", () => {
     }
   });
 
-  it("parses Wokwi route hints and draws them instead of auto-routing", () => {
+  it("parses Wokwi route hints and keeps their steps at both ends", () => {
     expect(parseWokwiRoute(["v10", "h5", "*", "v-15", "h10"])).toEqual({
       source: [
         { dx: 0, dy: 10 },
@@ -200,16 +199,83 @@ describe("wire-routing", () => {
 
     const from = pinOn(A, "right", 20);
     const to = pinOn(B, "left", 20);
-    const hint = ["v10", "h5", "*", "v-15", "h10"];
-    const parsed = parseWokwiRoute(hint)!;
-    const expected = applyWokwiRoute(from, to, parsed);
-    expect(orthogonal(expected)).toBe(true);
-    expect(expected[0]).toEqual({ x: from.x, y: from.y });
-    expect(expected.at(-1)).toEqual({ x: to.x, y: to.y });
-    const [routed] = routeWires([{ from, to, route: hint }], obstacles);
-    expect(routed).toEqual(expected);
+    const [routed] = routeWires(
+      [{ from, to, route: ["v10", "h5", "*", "v-15", "h10"] }],
+      obstacles,
+    );
+    expect(orthogonal(routed!)).toBe(true);
+    // Hinted steps stay fixed: v10, h5 from the source; h10 then v-15 from the target.
+    for (const p of [
+      { x: from.x, y: from.y + 10 },
+      { x: from.x + 5, y: from.y + 10 },
+      { x: to.x + 10, y: to.y },
+      { x: to.x + 10, y: to.y - 15 },
+    ]) {
+      expect(passesThrough(routed!, p)).toBe(true);
+    }
+    expect(routed![0]).toEqual({ x: from.x, y: from.y });
+    expect(routed!.at(-1)).toEqual({ x: to.x, y: to.y });
   });
 
+  it("routes the gap between hinted ends around parts", () => {
+    const from = { x: 40, y: 20, side: "right" as const };
+    const to = { x: 220, y: 40, side: "left" as const };
+    const wall: WireRect = { x: 100, y: -10, width: 40, height: 90 };
+    const [routed] = routeWires([{ from, to, route: ["h10"] }], [wall]);
+    expect(orthogonal(routed!)).toBe(true);
+    expect(passesThrough(routed!, { x: 50, y: 20 })).toBe(true);
+    expect(crossesBody(routed!, wall)).toBe(false);
+  });
+});
+
+/** True when `p` lies on one of the polyline's axis-aligned segments. */
+function passesThrough(points: readonly Point[], p: Point): boolean {
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const onX = Math.min(a.x, b.x) - 1e-6 <= p.x && p.x <= Math.max(a.x, b.x) + 1e-6;
+    const onY = Math.min(a.y, b.y) - 1e-6 <= p.y && p.y <= Math.max(a.y, b.y) + 1e-6;
+    if (onX && onY && (Math.abs(a.x - b.x) < 1e-6 || Math.abs(a.y - b.y) < 1e-6)) return true;
+  }
+  return false;
+}
+
+/** True when the polyline enters the part body itself (margin excluded). */
+function crossesBody(points: readonly Point[], r: WireRect): boolean {
+  const body = { left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height };
+  for (let i = 1; i < points.length; i++) {
+    if (segmentHitsInterior(points[i - 1]!, points[i]!, body)) return true;
+  }
+  return false;
+}
+
+describe("routeWires edge cases", () => {
+  it("goes around a part even when a stub starts inside its margin", () => {
+    const part: WireRect = { x: 60, y: 0, width: 40, height: 60 };
+    const [routed] = routeWires(
+      [{ from: { x: 40, y: 20, side: "right" }, to: { x: 220, y: 40, side: "left" } }],
+      [part],
+    );
+    expect(orthogonal(routed!)).toBe(true);
+    expect(crossesBody(routed!, part)).toBe(false);
+  });
+
+  it("stays orthogonal and avoids parts at fractional positions", () => {
+    for (const offset of [0.3, 0.2, 0.1234]) {
+      const part: WireRect = { x: 32 + offset, y: 0, width: 40, height: 60 };
+      const [routed] = routeWires(
+        [
+          {
+            from: { x: 10 + offset, y: 20, side: "right" },
+            to: { x: 300, y: 16, side: "left" },
+          },
+        ],
+        [part],
+      );
+      expect(orthogonal(routed!)).toBe(true);
+      expect(crossesBody(routed!, part)).toBe(false);
+    }
+  });
   it("renders rounded orthogonal paths", () => {
     const d = wirePath([
       { x: 0, y: 0 },
