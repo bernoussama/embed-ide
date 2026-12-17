@@ -87,7 +87,7 @@ export function usePinGuide() {
 
 interface GuideProps {
   guide: ReturnType<typeof usePinGuide>;
-  tools: "unsupported" | "starting" | "failed" | "ready";
+  tools: "starting" | "failed" | "ready";
   inspector: "hardware" | "simulator" | "closed";
   building: boolean;
   failed: boolean;
@@ -101,7 +101,6 @@ type Step = {
   target:
     | "boot"
     | "settings"
-    | "compatibility"
     | "inspector"
     | "board"
     | "verify"
@@ -125,12 +124,6 @@ export function tourStep({
   simulatorLoaded,
   simulatorError,
 }: Omit<GuideProps, "guide"> & { phase: Phase }): Step {
-  if (tools === "unsupported")
-    return {
-      target: "compatibility",
-      clip: "unsupported",
-      text: "I’m Pin. You can edit here. To compile and run a sketch, open the IDE in a browser listed above.",
-    };
   if (tools === "failed")
     return {
       target: "settings",
@@ -262,24 +255,15 @@ function useTourPosition(target: Step["target"], pointing: boolean) {
       const box = control.getBoundingClientRect();
       // The fingertip extends past the SVG. Point down at the Build Output action.
       const fromAbove = target === "run-build";
-      const fromBelow = target === "compatibility";
-      const y = fromBelow
-        ? box.bottom + guide.offsetHeight / 2 + 9
-        : fromAbove
-          ? box.top - 56
-          : box.top + box.height / 2 + 8;
-      const x = fromBelow
-        ? box.left + box.width / 2 + guide.offsetWidth / 2
-        : fromAbove
-          ? box.left + box.width / 2
-          : box.left - 22;
+      const y = fromAbove ? box.top - 56 : box.top + box.height / 2 + 8;
+      const x = fromAbove ? box.left + box.width / 2 : box.left - 22;
       const top = Math.max(
         6,
         Math.min(window.innerHeight - guide.offsetHeight - 6, y - guide.offsetHeight / 2),
       );
       const left = Math.max(6, x - guide.offsetWidth);
       guide.style.transform = `translate(${left}px, ${top}px)`;
-      guide.dataset.direction = fromBelow ? "up" : fromAbove ? "down" : "right";
+      guide.dataset.direction = fromAbove ? "down" : "right";
     };
     const previous = guide.style.transform;
     position();
