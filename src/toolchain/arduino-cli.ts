@@ -588,6 +588,28 @@ const AVR_DATA_SHIM = [
   "export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr",
 ].join("\n");
 
+/**
+ * Shell that fills ESP32_PROPS with build-property overrides for ESP32 boards
+ * (empty for others). It skips the merged 4 MB flash image (postobjcopy.3,
+ * one esptool run of about 7 s in the VM): upload writes the bootloader,
+ * partitions and app images separately and nothing else reads it.
+ * merge-bin also rejects a bootloader that overlaps the partition table, so
+ * it still runs when the sketch in shell variable `sketchVar` brings its own
+ * bootloader.bin. The override is left out unless exactly one ESP32 core is
+ * installed and its hook is merge-bin.
+ */
+export function esp32BuildPropsSnippet(fqbn: string, sketchVar: string): string {
+  if (!fqbn.startsWith("esp32:esp32:")) return "ESP32_PROPS=()";
+  const hook = String.raw`^recipe\.hooks\.objcopy\.postobjcopy\.3\.pattern`;
+  return `ESP32_PROPS=()
+ESP32_PLATFORMS=(/opt/toolchains/arduino15/packages/esp32/hardware/esp32/*/platform.txt)
+if [ \${#ESP32_PLATFORMS[@]} -eq 1 ] && [ ! -f "\$${sketchVar}/bootloader.bin" ] &&
+  grep -q '${hook}_args=.* merge-bin ' "\${ESP32_PLATFORMS[0]}" &&
+  grep -q '${hook}=.*{recipe\\.hooks\\.objcopy\\.postobjcopy\\.3\\.pattern_args}' "\${ESP32_PLATFORMS[0]}"; then
+  ESP32_PROPS=(--build-property "recipe.hooks.objcopy.postobjcopy.3.pattern=true")
+fi`;
+}
+
 /** Environment and data dir for arduino-cli runs that target `fqbn`. */
 function toolchainSetup(fqbn: string): string {
   const setup = `${TOOLCHAIN_ENV}\n${TOOLCHAIN_DATA_SHIM}`;
@@ -1335,7 +1357,8 @@ PY
     PROP_ARGS+=(--build-property "recipe.c.combine.pattern=$COMBINE_PATTERN")
   fi
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${'${LIB_ARGS[@]+"${LIB_ARGS[@]}"}'} ${'${PROP_ARGS[@]+"${PROP_ARGS[@]}"}'} "$STAGE_SKETCH"
+${esp32BuildPropsSnippet(req.fqbn, "STAGE_SKETCH")}
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${'${LIB_ARGS[@]+"${LIB_ARGS[@]}"}'} ${'${PROP_ARGS[@]+"${PROP_ARGS[@]}"}'} ${'${ESP32_PROPS[@]+"${ESP32_PROPS[@]}"}'} "$STAGE_SKETCH"
 `;
 }
 
@@ -1362,7 +1385,8 @@ LIB_FLAG=""
 if [ -d /workspace/libraries ]; then
   LIB_FLAG="--libraries /workspace/libraries"
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} $LIB_FLAG "$SKETCH"
+${esp32BuildPropsSnippet(req.fqbn, "SKETCH")}
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} $LIB_FLAG ${'${ESP32_PROPS[@]+"${ESP32_PROPS[@]}"}'} "$SKETCH"
 `;
 }
 
