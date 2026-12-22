@@ -4,7 +4,7 @@ Write, build and flash Arduino sketches from a browser tab. Live at https://embe
 
 ![embed-ide editing the AVR blink example, with the Hardware panel open](docs/images/screenshot.png)
 
-<!-- demo video -->
+![Demo: open the Traffic light example, compile it (build sped up 8x), run it in the simulator and drag an LED while its wires follow](docs/images/demo.gif)
 
 ## What it is
 

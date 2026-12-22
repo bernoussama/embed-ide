@@ -21,17 +21,16 @@ Nothing here has been posted yet.
 - Stay online for 3–4 hours after each post and answer comments.
 - Read each subreddit's sidebar rules on the day. They weren't checked when this was written.
 
-## The GIF / video to record
+## The GIF and video
 
-30–60 s, desktop Chrome, 1280×800 or larger, no audio needed (Pin's voice is on by default: click Mute).
+Recorded on production on Dec 22 (29 s, 1280×800, no audio): start screen → Traffic light → Verify → simulator → drag an LED while its wires follow.
 
-1. Start screen → click **Traffic light** (or **Simulator demo**).
-2. Click **Verify** and let the build finish. Cut the wait if it's long, but don't fake the result.
-3. Open the **Simulator** tab and press run: LEDs cycle.
-4. Drag a part: the wires follow and route around the board.
-5. Optional second clip: **Upload** to a real Uno over Web Serial, with the board blinking on camera.
+- GIF for the Reddit post and the README: [docs/images/demo.gif](../images/demo.gif)
+- Video for X / Bluesky / Mastodon: [demo.mp4](demo.mp4)
 
-Use the GIF at the top of the Reddit post. Use the video for X / Bluesky / Mastodon.
+The build wait is sped up 8× and labelled on screen. The pointer is drawn in because the clicks were scripted. Nothing else is edited.
+
+Optional second clip, still to record by hand: **Upload** to a real Uno over Web Serial, with the board blinking on camera.
 
 ## r/arduino post
 
@@ -56,7 +55,7 @@ Use the GIF at the top of the Reddit post. Use the video for X / Bluesky / Masto
 > Limits:
 >
 > - Editing and compiling work in recent Chrome, Edge, Firefox and Safari. For uploading to a board I recommend desktop Chrome or Edge.
-> - The first build takes a while: simple Uno sketches took 15–25 s for me, examples with libraries can take over a minute. Later builds are faster.
+> - Builds are slow, because the compiler runs inside the VM. A simple Uno sketch took 15–25 s on my desktop and 30–45 s on a 2017 dual-core laptop. My OLED example, which needs libraries, took about 1 minute on the desktop and nearly 3 minutes on the laptop the first time. Later builds are faster.
 > - The simulator is alpha: AVR boards only, and some parts are missing.
 >
 > If you just got a starter kit, you can try your first sketches here before touching a breadboard. Feedback and bug reports are very welcome.
@@ -86,7 +85,7 @@ Use the GIF at the top of the Reddit post. Use the video for X / Bluesky / Masto
 > Known limits:
 >
 > - Editing and compiling need WebAssembly JSPI (Chrome/Edge 137+, Firefox 153+, Safari 27+). Without it you can still run the precompiled simulator examples. For uploading I recommend desktop Chrome or Edge.
-> - The first build is slow: 15–25 s for a simple Uno sketch, over a minute with libraries. Rebuilds are faster, and I'm working on it.
+> - The first build is slow: 15–25 s for a simple Uno sketch on a desktop, 30–45 s on a 2017 dual-core laptop. The OLED example, which needs libraries, took about 1 minute on the desktop and nearly 3 minutes on the laptop. Rebuilds are faster, and I'm working on it.
 > - ESP32 compiles but takes minutes per build in the VM, so it's experimental.
 >
 > Source: https://github.com/bernoussama/embed-ide
@@ -101,13 +100,24 @@ Use the GIF at the top of the Reddit post. Use the video for X / Bluesky / Masto
 
 Earlier runs on archbtw: Traffic light 20.7 s, NeoPixel rainbow 15.7 s, Buzzer melody 14.3 s, I2C OLED 64.9 s (first builds).
 
-The Uno run came after the ESP32 builds in the same VM, so it isn't a cold-start number. The "Built in" time shown in the IDE excludes installing an example's libraries beforehand.
+Fresh browser profile on Dec 22, i5-7200U laptop (2 cores, 4 threads, 7 GB RAM), single runs except where noted:
+
+| Step                                             | Time       |
+| ------------------------------------------------ | ---------- |
+| Page open to "Build tools ready"                 | ~14 s      |
+| Traffic light (Uno), first build (two runs)      | 33 s, 46 s |
+| Traffic light, rebuild, no changes               | 20 s       |
+| I2C OLED, first build, including library install | 164 s      |
+
+Another compile was running for part of these runs, so they may be a little high. The 33 s run had the machine to itself. With the laptop fully loaded, the same Traffic light build took 109–150 s, so close other heavy programs before demoing.
+
+The Dec 18 Uno run came after the ESP32 builds in the same VM, so it isn't a cold-start number. The "Built in" time shown in the IDE excludes installing an example's libraries beforehand.
 
 ## PR #54 (faster builds) and these posts
 
 PR #54 is open and not merged. If it gets merged before launch:
 
-- First builds with libraries got slower in its own measurements (I2C OLED 57.8 s → 93.1 s, NeoPixel 12.9 s → 15.4 s). That makes "over a minute with libraries" closer to a minute and a half.
+- First builds with libraries got slower in its own measurements (I2C OLED 57.8 s → 93.1 s, NeoPixel 12.9 s → 15.4 s). That makes "about 1 minute with libraries" on a desktop closer to a minute and a half.
 - Warm rebuilds get faster (OLED 28.7 s → 14.4 s), so "later builds are faster" still holds.
 - Its four Uno benchmarks used 7–18% more flash without LTO. Nano sizes weren't measured. It retries with LTO on overflow, but that path is untested in the browser.
 - It also changes ESP32 startup (`board details` 13.2 s → 6.0 s), but full ESP32 build times with it are unknown.
@@ -160,21 +170,21 @@ Facts to answer common questions. On HN, write replies yourself.
 
 ## Checks before posting
 
-Run these in a fresh incognito window on desktop Chrome, the morning of each post. Note the time from opening the page to "VM ready" separately from Verify-to-done.
+Run these in a fresh incognito window on desktop Chrome, the morning of each post. Ticked items passed on the date shown; repeat them on the day. Note the time from opening the page to "VM ready" separately from Verify-to-done.
 
-- [ ] https://embed-ide.bernoussama.com loads, the start screen shows, Pin's offer appears and "No thanks" closes it.
-- [ ] **Traffic light** → Verify succeeds. Note the time.
-- [ ] Verify again: rebuild is faster.
-- [ ] **I2C OLED** → Verify succeeds (first library build). Note the time, including the library install, and match the posts' "over a minute with libraries".
+- [x] (Dec 22) https://embed-ide.bernoussama.com loads, the start screen shows, Pin's offer appears and "No thanks" closes it.
+- [x] (Dec 22) **Traffic light** → Verify succeeds. Note the time.
+- [x] (Dec 22) Verify again: rebuild is faster.
+- [x] (Dec 22) **I2C OLED** → Verify succeeds (first library build). Note the time, including the library install, and match the posts' library build times.
 - [ ] **Blink on ESP32** in a fresh session → Verify succeeds, then Verify again unchanged. Note both times (Dec 18: 494 s and 280 s). If they're much faster, update the ESP32 wording in both posts.
-- [ ] A sketch with a deliberate error shows a readable error. The bug-report dialog opens and its text is editable.
-- [ ] Simulator: Traffic light runs, dragging a part keeps wires attached.
+- [x] (Dec 22) A sketch with a deliberate error shows a readable error. The bug-report dialog (Build tools settings → Report a problem) opens and its text is editable.
+- [x] (Dec 22) Simulator: Traffic light runs, dragging a part keeps wires attached.
 - [ ] Upload Blink to a real Uno over Web Serial.
-- [ ] Share link: click Share, open the link in another incognito window, the project loads.
+- [x] (Dec 22, second tab of the same incognito window) Share link: click Share, open the link in another incognito window, the project loads.
 - [ ] Firefox and Safari desktop: open the site, Verify Traffic light succeeds.
 - [ ] A browser without JSPI: the notice shows and "Try the simulator examples anyway" works.
 - [ ] Android Chrome and iOS Safari: open Traffic light, try Verify and Run in the simulator.
-- [ ] Cost: in DevTools, note bytes transferred for a fresh page load, an Uno Verify and an ESP32 Verify. Check R2 read operations in the Cloudflare dashboard and set a billing alert. Egress is free, but R2 charges for reads past the free allowance ([pricing](https://developers.cloudflare.com/r2/pricing/)).
+- [ ] Cost: in DevTools, note bytes transferred for a fresh page load, an Uno Verify and an ESP32 Verify. Check R2 read operations in the Cloudflare dashboard. Alerts are set: an email at 5M R2 reads in a month, and budget emails at $10, $20, $50 and $100. Egress is free, but R2 charges for reads past the free allowance ([pricing](https://developers.cloudflare.com/r2/pricing/)).
 - [ ] The GitHub README matches the posts (browser list, boards) and links back to the site.
 - [ ] PR #54 (faster builds) is either still unmerged, or the build times above were measured with it merged.
-- [ ] Umami is receiving events. During launch, compare `app_opened` with `vm_ready` and `verify_failed` to catch boot or build failures (there's no separate error reporting).
+- [ ] Umami is receiving events. During launch, compare `app_opened` with `vm_ready` and `verify_failed` to catch boot or build failures. Once #57 is merged and deployed, `vm_failed` shows boots that failed with an error, and the stage they reached.
