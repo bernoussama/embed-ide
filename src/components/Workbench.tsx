@@ -3054,7 +3054,7 @@ export function Workbench() {
     />
   );
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-chrome text-ui text-fg">
+    <div className="flex h-dvh flex-col overflow-hidden bg-chrome text-ui text-fg">
       {showStart ? (
         <StartScreen
           onPick={(option) => void handleStartOption(option)}
@@ -3203,7 +3203,7 @@ export function Workbench() {
                 className="mr-1 flex h-7 items-center gap-1.5 rounded-ctl px-1.5 text-ui font-semibold text-fg-bright hover:bg-hover"
               >
                 <ChipIcon size={16} className="text-accent-fg" />
-                <span>embed-ide</span>
+                <span className="whitespace-nowrap">embed-ide</span>
               </button>
 
               <IconButton

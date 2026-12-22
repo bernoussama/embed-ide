@@ -84,6 +84,16 @@ body {
   font-size: var(--text-ui);
 }
 
+/* iOS zooms the whole page into a focused field whose text is smaller than 16px.
+   Only iOS supports -webkit-touch-callout. */
+@supports (-webkit-touch-callout: none) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 ::selection {
   background-color: var(--color-list-active);
 }
