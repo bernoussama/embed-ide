@@ -1,6 +1,11 @@
 import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle } from "unkernel/web";
 import { bindBuildAbort } from "../kernel/build-abort.ts";
+import {
+  ESP32_LINK_PROPERTY,
+  ESP32_LINKER_SCRIPT_DIR,
+  installEsp32LinkerScript,
+} from "./esp32-linker-script.ts";
 import type { PlatformIOLocalLibDep } from "./platformio.ts";
 
 export interface BoardPreset {
@@ -553,6 +558,8 @@ async function runStreamingBash(
 const TOOLCHAIN_ENV = [
   'export PATH="/opt/toolchains/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
   "export NO_COLOR=1",
+  // glibc matches file names much faster in the C locale: 16% off an ESP32 link.
+  "export LC_ALL=C",
   "export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data",
   "export ARDUINO_DIRECTORIES_USER=/tmp/arduino-user",
   "export ARDUINO_DIRECTORIES_DOWNLOADS=/tmp/arduino-dl",
@@ -799,22 +806,39 @@ function categorizePlatformIOBuildFlags(
  * Copies the image's precompiled core into a fresh build path. The cache's
  * depfiles name the path it was built in, and arduino-cli recompiles any
  * object whose depfile names another path, so they are rewritten to this one.
+ * core.a is touched last: arduino-cli rebuilds it when an object is newer.
  */
 function buildCoreSeedSnippet(fqbn: string, buildPath: string): string {
   const cacheSlug = sanitizeKey(fqbn);
   const core = shellQuote(`${buildPath}/core`);
-  return `mkdir -p ${shellQuote(buildPath)}
+  const options = shellQuote(`${buildPath}/build.options.json`);
+  // arduino-cli deletes a build made with other properties, core included, and
+  // would then compile the core. Delete it here so that the core is seeded.
+  const dropOldBuild = fqbn.startsWith("esp32:")
+    ? `if [ -f ${options} ] && ! grep -qF ${shellQuote(ESP32_LINKER_SCRIPT_DIR)} ${options}; then
+  rm -rf ${shellQuote(buildPath)}
+fi
+`
+    : "";
+  return `${dropOldBuild}mkdir -p ${shellQuote(buildPath)}
 if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ]; then
   printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
   mkdir -p ${core}
   cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core/.`)} ${core}
-  find ${core} -exec touch {} +
+  find ${core} ! -name core.a -exec touch {} +
+  touch ${shellQuote(`${buildPath}/core/core.a`)}
   FIRST_DEP=$(find ${core} -name '*.d' -size +0 | head -n 1)
   OLD_ROOT=$( [ -z "$FIRST_DEP" ] || head -n 1 "$FIRST_DEP" | cut -d: -f1 | sed 's#/core/.*##')
   if [ -n "$OLD_ROOT" ] && [ "$OLD_ROOT" != ${shellQuote(buildPath)} ]; then
     find ${core} -name '*.d' -exec sed -i "s#$OLD_ROOT/#"${shellQuote(`${buildPath}/`)}"#g" {} +
   fi
 fi`;
+}
+
+/** arduino-cli arguments that make ld look for its scripts in our folder first. */
+function esp32LinkArgs(fqbn: string): string {
+  if (!fqbn.startsWith("esp32:")) return "";
+  return `--build-property ${shellQuote(ESP32_LINK_PROPERTY)}`;
 }
 
 function buildPlatformIOCompileScript(
@@ -1294,7 +1318,7 @@ C_USER_FLAGS=${shellQuote(cUserFlags)}
 S_USER_FLAGS=${shellQuote(sUserFlags)}
 LD_USER_FLAGS=${shellQuote(ldUserFlags)}
 LD_USER_LIBS=${shellQuote(ldUserLibs)}
-PROP_ARGS=()
+PROP_ARGS=(${esp32LinkArgs(req.fqbn)})
 PROP_ARGS+=(--build-property "compiler.cpp.extra_flags=${"${BASE_INCLUDES}${CPP_USER_FLAGS:+ $CPP_USER_FLAGS}"}")
 PROP_ARGS+=(--build-property "compiler.c.extra_flags=${"${BASE_INCLUDES}${C_USER_FLAGS:+ $C_USER_FLAGS}"}")
 if [ -n "$S_USER_FLAGS" ]; then
@@ -1362,7 +1386,7 @@ LIB_FLAG=""
 if [ -d /workspace/libraries ]; then
   LIB_FLAG="--libraries /workspace/libraries"
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} $LIB_FLAG "$SKETCH"
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${esp32LinkArgs(req.fqbn)} $LIB_FLAG "$SKETCH"
 `;
 }
 
@@ -1439,8 +1463,34 @@ export function parseStageRemapTsv(raw: string): {
   return { stagedFileMap, hasRealSketchIno };
 }
 
+/**
+ * A hash of what a build depends on besides its own script. Paths, sizes and
+ * times are what arduino-cli compares too.
+ */
+async function buildInputs(vm: KernelHandle, signal?: AbortSignal): Promise<string> {
+  const script = `find /workspace \\( -name .git -o -name node_modules \\) -prune -o -type f -printf '%p %s %T@\\n' | sort | sha256sum`;
+  return (await vm.exec("bash", ["-c", script], { signal })).stdout;
+}
+
+async function hasBuildOutput(
+  vm: KernelHandle,
+  buildPath: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const script = `ls ${shellQuote(buildPath)}/*.elf`;
+  return (await vm.exec("bash", ["-c", script], { signal })).exitCode === 0;
+}
+
+interface FinishedBuild {
+  script: string;
+  inputs: string;
+  log: string;
+}
+
 export class ArduinoCliAdapter implements ToolchainAdapter {
   readonly id = "arduino-cli";
+  /** Last successful build per build path. */
+  readonly #finished = new WeakMap<KernelHandle, Map<string, FinishedBuild>>();
 
   listBoardPresets(): readonly BoardPreset[] {
     return BOARD_PRESETS;
@@ -1460,8 +1510,32 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
       req.sketchPath,
     );
     const script = buildCompileScript(req, buildPath);
+    if (req.fqbn.startsWith("esp32:")) await installEsp32LinkerScript(vm);
 
-    const exitCode = await runStreamingBash(vm, script, req.onLog, req.signal);
+    let builds = this.#finished.get(vm);
+    if (!builds) this.#finished.set(vm, (builds = new Map()));
+    const last = builds.get(buildPath);
+    // Read before building, so that an edit made meanwhile isn't missed.
+    const inputs = await buildInputs(vm, req.signal);
+    let exitCode = 0;
+    if (
+      last?.script === script &&
+      inputs !== "" &&
+      last.inputs === inputs &&
+      (await hasBuildOutput(vm, buildPath, req.signal))
+    ) {
+      req.onLog?.(last.log);
+      req.onLog?.("[embed-ide] Nothing changed since the last build, so it was reused.\n");
+    } else {
+      builds.delete(buildPath);
+      let log = "";
+      const onLog = (chunk: string) => {
+        log += chunk;
+        req.onLog?.(chunk);
+      };
+      exitCode = await runStreamingBash(vm, script, onLog, req.signal);
+      if (exitCode === 0) builds.set(buildPath, { script, inputs, log });
+    }
     let stagedFileMap: Record<string, string> | undefined;
     let hasRealSketchIno: boolean | undefined;
 

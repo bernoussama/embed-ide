@@ -134,6 +134,11 @@ describe("ArduinoCliAdapter board resolution", () => {
       buildPathForProject("starter", "esp32:esp32:esp32"),
     );
     expect(esp32Script).not.toContain("arduino-data-avr");
+    // The quotes inside the property split it into two linker arguments.
+    expect(esp32Script).toContain(
+      `--build-property 'compiler.c.elf.cmd={compiler.prefix}g++" "-L/tmp/embed-ide/ld/{build.mcu}'`,
+    );
+    expect(compileScript).not.toContain("--build-property");
   });
 
   it("strips ANSI escape sequences from compiler logs", () => {
@@ -425,6 +430,50 @@ describe("ArduinoCliAdapter board resolution", () => {
     ]);
   });
 
+  it("reuses a successful build until its script, its files or its output change", async () => {
+    let files = "a";
+    let output = 0;
+    let exitCode = 0;
+    const spawn = vi.fn(async () => ({
+      stdout: new Blob(["Sketch uses 924 bytes"]).stream(),
+      stderr: new Blob([]).stream(),
+      kill: vi.fn(),
+      ended: Promise.resolve({ type: "exit", code: exitCode }),
+    }));
+    const exec = vi.fn(async (_cmd: string, args: string[]) =>
+      args[1]!.startsWith("find /workspace")
+        ? { exitCode: 0, stdout: files }
+        : { exitCode: output, stdout: "" },
+    );
+    const vm = { spawn, exec } as unknown as KernelHandle;
+    const adapter = new ArduinoCliAdapter();
+    const compile = async (cpus = 1) => {
+      let log = "";
+      const { exitCode } = await adapter.compile(vm, {
+        projectKey: "proj",
+        sketchPath: "/blink",
+        fqbn: "arduino:avr:uno",
+        cpus,
+        onLog: (chunk) => (log += chunk),
+      });
+      return { exitCode, log, builds: spawn.mock.calls.length };
+    };
+
+    exitCode = 1;
+    expect(await compile()).toMatchObject({ exitCode: 1, builds: 1 });
+    exitCode = 0;
+    expect(await compile()).toMatchObject({ exitCode: 0, builds: 2 });
+    const reused = await compile();
+    expect(reused).toMatchObject({ exitCode: 0, builds: 2 });
+    expect(reused.log).toContain("Sketch uses 924 bytes[embed-ide] Nothing changed");
+
+    files = "b";
+    expect(await compile()).toMatchObject({ builds: 3 });
+    expect(await compile(2)).toMatchObject({ builds: 4 });
+    output = 1;
+    expect(await compile(2)).toMatchObject({ builds: 5 });
+  });
+
   it("aborts compile mid-execution and kills the spawned bash process", async () => {
     const controller = new AbortController();
     let resolveEnded!: (end: { type: "exit"; code: number } | { type: "closed" }) => void;
@@ -462,7 +511,7 @@ describe("ArduinoCliAdapter board resolution", () => {
 
     const vm = {
       spawn: vi.fn(async () => proc),
-      exec: vi.fn(),
+      exec: vi.fn(async () => ({ exitCode: 0, stdout: "files" })),
     } as unknown as KernelHandle;
 
     const adapter = new ArduinoCliAdapter();
@@ -481,6 +530,7 @@ describe("ArduinoCliAdapter board resolution", () => {
 
     await expect(compilePromise).rejects.toSatisfy(isBuildAbortError);
     expect(killMock).toHaveBeenCalledWith("SIGTERM");
-    expect(vm.exec).not.toHaveBeenCalled();
+    // Only the look at the workspace before the build.
+    expect(vm.exec).toHaveBeenCalledTimes(1);
   });
 });
