@@ -15,6 +15,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Boots the real VM from the public images, so it needs the network. Separate from `ci` so that
+  # an image or network outage can't block a deploy.
+  e2e:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version: "26"
+      - run: vp exec playwright install --with-deps --no-shell chromium
+      - run: vp run test:e2e
   ci:
     runs-on: ubuntu-latest
     env:

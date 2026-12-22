@@ -623,7 +623,7 @@ export class DevicePortManager {
             ? ` On Linux, the browser may also lack permission to open the board: ${LINUX_BOARD_ACCESS_URL}`
             : "";
           throw new Error(
-            `Host OS already claimed this USB serial interface (${msg}). Use Web Serial instead, or detach the host driver to use Direct USB.${linuxHint}`,
+            `Host OS already claimed this USB serial interface (${msg}). Click Connect… instead, or detach the host driver first.${linuxHint}`,
           );
         }
         throw err;
@@ -659,11 +659,11 @@ export class DevicePortManager {
         const bridge = identifyUsbBridge(usbInfo);
         if (bridge?.kernelDriver === "cdc_acm") {
           throw new Error(
-            `${bridge.chipName} uses native USB CDC-ACM / ch343, not a bundled USB-UART driver. Connect with Web Serial (/dev/ttyACM0) instead.`,
+            `${bridge.chipName} uses native USB CDC-ACM / ch343, not a bundled USB-UART driver. Click Connect… instead.`,
           );
         }
         throw new Error(
-          `USB device attached to unkernel, but no /dev/ttyUSB* driver bound within ${this.#ttyProbeTimeoutMs}ms (built-in drivers: ch341, cp210x, ftdi_sio, pl2303). Try Web Serial if the host OS already exposes a serial port.`,
+          `USB device attached to unkernel, but no /dev/ttyUSB* driver bound within ${this.#ttyProbeTimeoutMs}ms (built-in drivers: ch341, cp210x, ftdi_sio, pl2303). Try Connect… if the host OS already exposes a serial port.`,
         );
       }
 

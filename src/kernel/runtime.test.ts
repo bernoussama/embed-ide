@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   DEFAULT_PROD_IMAGES_BASE_URL,
+  describeBootError,
   EmbeddedKernelRuntime,
   resolveImageAssetUrl,
   type BrowserCapabilities,
@@ -124,6 +125,22 @@ describe("kernel lifecycle", () => {
     expect(runtime.vm).toBeNull();
     expect(runtime.state.status).toBe("error");
     vi.unstubAllGlobals();
+  });
+});
+
+describe("describeBootError", () => {
+  it.each([
+    "distro: Failed to fetch",
+    "distro: NetworkError when attempting to fetch resource.",
+    "distro: Load failed",
+    "distro: https://images.example/distros/debian.erofs: HTTP 503",
+  ])("says what to do when a download fails: %s", (message) => {
+    expect(describeBootError(message)).toMatch(/Check your connection.*retry/);
+    expect(describeBootError(message)).toContain(message);
+  });
+
+  it("leaves other boot errors unchanged", () => {
+    expect(describeBootError("Kernel exited during boot")).toBe("Kernel exited during boot");
   });
 });
 

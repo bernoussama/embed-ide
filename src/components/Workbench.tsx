@@ -3063,18 +3063,15 @@ export function Workbench() {
           onOpenZip={() => zipInputRef.current?.click()}
           recent={recentProjects}
           notice={statusNotice}
+          toolsError={vmProblem}
+          onRetryTools={() => void rebootVm(machineSettings)}
           status={
             caps && !caps.support.ok ? (
               <span>
                 This browser can&apos;t run the build tools ({caps.support.problems.join(", ")}).
                 Use Chrome/Edge 137+, Firefox 153+, or Safari 27+.
               </span>
-            ) : vmProblem ? (
-              <span className="flex items-center gap-1.5 text-err">
-                <StatusDot tone="err" />
-                {vmProblem}
-              </span>
-            ) : vmDeferred ? null : runtimeState.status === "ready" ? (
+            ) : vmProblem || vmDeferred ? null : runtimeState.status === "ready" ? (
               <span className="flex items-center gap-1.5">
                 <StatusDot tone="ok" />
                 Build tools ready

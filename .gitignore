@@ -16,3 +16,4 @@ public/toolchains/
 .agents/skills/launch-video/
 .claude/skills/launch-video
 .vitest/
+test-results/

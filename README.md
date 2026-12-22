@@ -15,18 +15,21 @@ Board presets: Arduino Uno, Arduino Nano (ATmega328P), ESP32 Dev Module, ESP32-S
 ### Requirements
 
 - Editing and compiling need a browser with WebAssembly JSPI: Chrome/Edge 137+, Firefox 153+ or Safari 27+, as the app's own warning states.
-- Flashing a board needs Web Serial or WebUSB, which only desktop Chromium-based browsers provide, over HTTPS or localhost.
+- Uploading to a board needs Web Serial or WebUSB, over HTTPS or localhost. Use desktop Chrome or Edge. Firefox has Web Serial too, but uploading from it is untested. Safari has neither.
 - On Linux, the browser also needs permission to open the board. See the section below.
 
 ## Quick start (Arduino)
 
-1. Open https://embed-ide.bernoussama.com and wait for the Linux VM to finish booting.
-2. Pick a project. The editor opens with a starter sketch. To use your own, click **Open Folder**, or the **+** button (New project) and choose **Arduino sketch**.
-3. In the Hardware panel on the right, choose your board from the board list.
-4. Click **Verify** to compile. The first build downloads the toolchain image, so it takes a while. Output appears in the bottom panel.
-5. Plug in the board and click **Web Serial** (uses the host OS serial driver) or **Direct USB** (passes the raw USB device to the Linux drivers above; use it for CH340, CP210x, FTDI and PL2303 boards).
-6. Click **Build & Flash**.
-7. Click **Serial Monitor** to read and send serial data. Click **Disconnect** when done.
+1. Open https://embed-ide.bernoussama.com. The Linux VM boots in the background, usually in 10 to 30 seconds.
+2. Pick an example such as **Traffic light**, click **Blank sketch**, or open your own project with **Open Folder** or **Open .zip**.
+3. In the Hardware panel on the right, check the board and click **Change** if it isn't yours.
+4. Click **Verify** to compile. Output appears in the bottom panel. The first build is the slowest: up to a minute or so for a simple Uno sketch, longer with libraries, and several minutes for ESP32.
+5. No board? For the Uno examples, click **Run in Simulator** after a successful build. The simulator is alpha and runs AVR boards only.
+6. With a board, plug it in and click **Connect…** (Web Serial, uses your OS's serial driver). If your OS has no driver for it, click **Without driver…** (WebUSB, uses the Linux drivers above; for CH340, CP210x, FTDI and PL2303 boards).
+7. Click **Upload**.
+8. Open the **Serial Monitor** tab to read and send serial data. Click **Disconnect** when done.
+
+If the build tools fail to start, click **Retry**. The browser has to reach `embed-ide-images.bernoussama.com`, so check content blockers and firewalls.
 
 ## Linux: allow the browser to open your board
 
@@ -49,14 +52,14 @@ EOF
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=tty --subsystem-match=usb
 ```
 
-Unplug and replug the board afterwards. Alternatively, add yourself to the group that owns serial ports (`uucp` on Arch, `dialout` on Debian and Ubuntu) and log in again; that covers **Web Serial** only, not **Direct USB**.
+Unplug and replug the board afterwards. Alternatively, add yourself to the group that owns serial ports (`uucp` on Arch, `dialout` on Debian and Ubuntu) and log in again; that covers **Connect…** only, not **Without driver…**.
 
 ## Rust on the Waveshare RP2040-Zero
 
 Rust support is newer than the Arduino flow. Saving UF2 files to the board drive is experimental: it has only been tested against a simulated drive, not real hardware. **Download UF2** is the fallback.
 
 1. In the IDE, choose **New project**, select **Rust**, and create a Waveshare RP2040-Zero project. The starter blinks the onboard RGB LED on GPIO16.
-2. Click **Build & Flash**. The first build can take several minutes.
+2. Click **Save UF2…**. The first build can take several minutes.
 3. Hold **BOOT** while plugging in the board. In the save dialog, choose the **RPI-RP2** drive and save the UF2. The board restarts after the copy. [Waveshare RP2040-Zero guide](https://www.waveshare.com/wiki/RP2040-Zero)
 
 If the browser cannot save directly to the drive, choose **Download UF2** in the dialog and copy the file to **RPI-RP2**.
@@ -67,12 +70,18 @@ For local development, run `pnpm build:toolchain:rust` to create the Rust image 
 
 ## Development
 
+You need Node 24.20 or newer and pnpm 10 or newer (pnpm 9 stops with "packages field missing or empty").
+
 ```sh
 pnpm install
-pnpm dev
+pnpm dev             # http://localhost:5173
 pnpm test
 pnpm run typecheck
 ```
+
+`pnpm dev` reads the Linux and toolchain images from the public bucket, so you don't need to build them. An image you build into `public/` is used instead. Set `VITE_IMAGES_BASE_URL` to use another host.
+
+`pnpm test:e2e` boots the VM in Chromium, then compiles and simulates an example. Run `pnpm exec playwright install chromium` once first.
 
 ## License
 

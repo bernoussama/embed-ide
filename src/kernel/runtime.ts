@@ -2,6 +2,7 @@ import type { DiskSpec, KernelHandle, Mount, SupportReport } from "unkernel/web"
 import type { WorkspaceBackend } from "../fs/workspace.ts";
 import { RP2040_RUST_ASSET } from "../toolchain/rp2040-rust.ts";
 import type { DownloadBytesProgress } from "./boot-progress.ts";
+import { DEFAULT_PROD_IMAGES_BASE_URL } from "./image-base-url.ts";
 import { resolveMachineSettings, type MachineSettings } from "./machine-settings.ts";
 
 let unkernelPromise: Promise<typeof import("unkernel/web")> | null = null;
@@ -10,7 +11,7 @@ function loadUnkernel(): Promise<typeof import("unkernel/web")> {
   return (unkernelPromise ??= import("unkernel/web"));
 }
 
-export const DEFAULT_PROD_IMAGES_BASE_URL = "https://embed-ide-images.bernoussama.com";
+export { DEFAULT_PROD_IMAGES_BASE_URL };
 
 export function resolveImageAssetUrl(
   assetPath: string,
@@ -26,6 +27,13 @@ export function resolveImageAssetUrl(
     return `${DEFAULT_PROD_IMAGES_BASE_URL}${normalizedPath}`;
   }
   return normalizedPath;
+}
+
+/** Adds what to do about it when a boot failed because an image could not be downloaded. */
+export function describeBootError(message: string): string {
+  // Chrome, Firefox and Safari wording for a failed fetch, plus unkernel's HTTP status errors.
+  if (!/Failed to fetch|NetworkError|Load failed|HTTP \d{3}/.test(message)) return message;
+  return `Could not download the Linux images. Check your connection and any content blocker, then retry. (${message})`;
 }
 
 export type RuntimeStatus = "idle" | "booting" | "ready" | "error";
@@ -319,7 +327,7 @@ export class EmbeddedKernelRuntime {
       return vm;
     } catch (err) {
       if (vm) await vm.stop({ code: 1, reason: "Boot failed" }).catch(() => undefined);
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = describeBootError(err instanceof Error ? err.message : String(err));
       if (generation === this.#generation) {
         this.#setState({
           status: "error",

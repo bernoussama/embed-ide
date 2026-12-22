@@ -22,6 +22,8 @@ export function StartScreen({
   onOpenZip,
   recent,
   notice,
+  toolsError,
+  onRetryTools,
   status,
 }: {
   onPick: (option: StartOption) => void;
@@ -31,6 +33,9 @@ export function StartScreen({
   recent: readonly RecentProject[];
   /** Result of the last action, e.g. why an import failed or that it is saving. */
   notice?: string | null;
+  /** Why the build tools failed to start; shown at the top because nothing compiles without them. */
+  toolsError?: string | null;
+  onRetryTools: () => void;
   /** Build tools state, shown at the bottom. */
   status?: ReactNode;
 }) {
@@ -69,6 +74,12 @@ export function StartScreen({
           {notice && (
             <div role="status">
               <Callout>{notice}</Callout>
+            </div>
+          )}
+          {toolsError && (
+            <div role="alert" className="grid justify-items-start gap-2">
+              <Callout tone="err">{toolsError}</Callout>
+              <Button onClick={onRetryTools}>Retry</Button>
             </div>
           )}
           <div>

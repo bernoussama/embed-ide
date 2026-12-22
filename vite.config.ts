@@ -7,6 +7,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, lazyPlugins } from "vite-plus";
+import { DEFAULT_PROD_IMAGES_BASE_URL } from "./src/kernel/image-base-url.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -55,6 +56,9 @@ const CLOUDFLARE_STATIC_HEADERS = [
   "",
 ].join("\n");
 
+/** Large files served from public/ or, when absent there, from the public image bucket. */
+const IMAGE_PATH = /^\/(distros|toolchains|tools)\//;
+
 function setIsolationHeaders(res: ServerResponse): void {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
@@ -67,7 +71,7 @@ function handleRangeAsset(
   next: () => void,
 ): void {
   const urlPath = (req.url ?? "/").split("?")[0] ?? "/";
-  if (!urlPath.startsWith("/distros/") && !urlPath.startsWith("/toolchains/")) {
+  if (!IMAGE_PATH.test(urlPath)) {
     next();
     return;
   }
@@ -82,7 +86,7 @@ function handleRangeAsset(
   }
 
   const relative = path.posix.normalize(decoded).replace(/^\/+/, "");
-  if (relative.startsWith("..")) {
+  if (!IMAGE_PATH.test(`/${relative}`)) {
     res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", ...ISOLATION_HEADERS });
     res.end("Forbidden\n");
     return;
@@ -90,8 +94,14 @@ function handleRangeAsset(
 
   const filePath = path.join(publicDir, relative);
   if (!existsSync(filePath)) {
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", ...ISOLATION_HEADERS });
-    res.end(`Missing asset: ${decoded}\n`);
+    // A fresh clone has no local images (they are large and gitignored), so read the public ones.
+    // Images built into public/ take precedence.
+    res.writeHead(302, {
+      ...ISOLATION_HEADERS,
+      Location: `${DEFAULT_PROD_IMAGES_BASE_URL}${encodeURI(`/${relative}`)}`,
+      "Cache-Control": "no-store",
+    });
+    res.end();
     return;
   }
 
