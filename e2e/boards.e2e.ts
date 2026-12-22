@@ -26,10 +26,11 @@ test("ESP32 Blink compiles, and an unchanged sketch isn't compiled again", async
 });
 
 test("the RP2040-Zero Rust starter compiles to a UF2 file", async ({ page }) => {
-  test.setTimeout(8 * 60_000);
+  // Under a minute with the build cache image, a quarter of an hour without it.
+  test.setTimeout(22 * 60_000);
   const verify = await openFromStartScreen(page, /^Rust on RP2040-Zero/);
   await verify.click();
   await expect(page.getByText(/Built rp2040-zero-blink\.uf2|Build FAILED/)).toContainText("Built", {
-    timeout: 7 * 60_000,
+    timeout: 20 * 60_000,
   });
 });

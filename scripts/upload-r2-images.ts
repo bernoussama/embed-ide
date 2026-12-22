@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { BUILD_CACHE_ASSET } from "../src/toolchain/build-cache.ts";
 import { RP2040_RUST_ASSET } from "../src/toolchain/rp2040-rust.ts";
 
 const BUCKET_NAME = "embed-ide-images";
@@ -15,6 +16,11 @@ interface ImageAssetSpec {
 const RUST_ASSET: ImageAssetSpec = {
   localPath: path.resolve(`public${RP2040_RUST_ASSET}`),
   key: RP2040_RUST_ASSET.slice(1),
+};
+
+const BUILD_CACHE: ImageAssetSpec = {
+  localPath: path.resolve(`public${BUILD_CACHE_ASSET}`),
+  key: BUILD_CACHE_ASSET.slice(1),
 };
 
 const ASSETS: readonly ImageAssetSpec[] = [
@@ -91,7 +97,12 @@ async function main() {
   }
 
   const pending: Array<{ spec: ImageAssetSpec; size: number }> = [];
-  for (const spec of args.includes("--rust-only") ? [RUST_ASSET] : ASSETS) {
+  const selected = args.includes("--rust-only")
+    ? [RUST_ASSET]
+    : args.includes("--cache-only")
+      ? [BUILD_CACHE]
+      : ASSETS;
+  for (const spec of selected) {
     const st = await stat(spec.localPath);
     if (skipExisting && (await checkExistingRemoteSize(baseUrl, spec.key, st.size))) {
       console.log(`[deploy:images] Skipping ${spec.key} (already uploaded with size ${st.size})`);

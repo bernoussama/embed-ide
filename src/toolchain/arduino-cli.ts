@@ -1,6 +1,7 @@
 import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle } from "unkernel/web";
 import { bindBuildAbort } from "../kernel/build-abort.ts";
+import { BUILD_CACHE_DIR, boardCacheDir } from "./build-cache.ts";
 import {
   ESP32_LINK_PROPERTY,
   ESP32_LINKER_SCRIPT_DIR,
@@ -821,10 +822,12 @@ fi
 `
     : "";
   return `${dropOldBuild}mkdir -p ${shellQuote(buildPath)}
-if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)} ]; then
+CORE_CACHE=${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)}
+[ -d "$CORE_CACHE" ] || CORE_CACHE=${shellQuote(`${BUILD_CACHE_DIR}/${cacheSlug}/core`)}
+if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d "$CORE_CACHE" ]; then
   printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
   mkdir -p ${core}
-  cp -r ${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core/.`)} ${core}
+  cp -r "$CORE_CACHE/." ${core}
   find ${core} ! -name core.a -exec touch {} +
   touch ${shellQuote(`${buildPath}/core/core.a`)}
   FIRST_DEP=$(find ${core} -name '*.d' -size +0 | head -n 1)
@@ -839,6 +842,17 @@ fi`;
 function esp32LinkArgs(fqbn: string): string {
   if (!fqbn.startsWith("esp32:")) return "";
   return `--build-property ${shellQuote(ESP32_LINK_PROPERTY)}`;
+}
+
+/**
+ * C++ flags that make g++ use our precompiled Arduino.h, which it checks against
+ * the build's own flags first. Without that file, or when it doesn't fit, g++
+ * reads the real header. `-fpch-preprocess` also lets arduino-cli's preprocessor
+ * passes use it.
+ */
+function esp32CppFlags(fqbn: string): string {
+  if (!fqbn.startsWith("esp32:")) return "";
+  return `-I${boardCacheDir(fqbn)}/pch -fpch-preprocess`;
 }
 
 function buildPlatformIOCompileScript(
@@ -883,7 +897,12 @@ function buildPlatformIOCompileScript(
 
   const categorized = categorizePlatformIOBuildFlags(pio.buildFlags ?? [], guestProjectDir);
   const cUserFlags = categorized.cFlags.map(formatArduinoPropertyArg).join(" ");
-  const cppUserFlags = categorized.cppFlags.map(formatArduinoPropertyArg).join(" ");
+  const cppUserFlags = [
+    ...categorized.cppFlags.map(formatArduinoPropertyArg),
+    esp32CppFlags(req.fqbn),
+  ]
+    .join(" ")
+    .trim();
   const sUserFlags = categorized.sFlags.map(formatArduinoPropertyArg).join(" ");
   const ldUserFlags = categorized.ldFlags.map(formatArduinoPropertyArg).join(" ");
   const ldUserLibs = categorized.ldLibs.map(formatArduinoPropertyArg).join(" ");
@@ -1370,6 +1389,10 @@ export function buildCompileScript(req: CompileRequest, buildPath: string): stri
   const jobs = Math.max(1, req.cpus ?? 1);
   const verboseFlag = req.verbose ? " -v" : "";
   const guestSketch = resolveGuestSketchPath(req.sketchPath);
+  const cppFlags = esp32CppFlags(req.fqbn);
+  const esp32CppArgs = cppFlags
+    ? `--build-property ${shellQuote(`compiler.cpp.extra_flags=${cppFlags}`)}`
+    : "";
 
   return `
 set -eu
@@ -1386,7 +1409,7 @@ LIB_FLAG=""
 if [ -d /workspace/libraries ]; then
   LIB_FLAG="--libraries /workspace/libraries"
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${esp32LinkArgs(req.fqbn)} $LIB_FLAG "$SKETCH"
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${esp32LinkArgs(req.fqbn)} ${esp32CppArgs} $LIB_FLAG "$SKETCH"
 `;
 }
 

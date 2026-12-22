@@ -138,6 +138,9 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(esp32Script).toContain(
       `--build-property 'compiler.c.elf.cmd={compiler.prefix}g++" "-L/tmp/embed-ide/ld/{build.mcu}'`,
     );
+    expect(esp32Script).toContain(
+      "--build-property 'compiler.cpp.extra_flags=-I/opt/build-cache/esp32_esp32_esp32/pch -fpch-preprocess'",
+    );
     expect(compileScript).not.toContain("--build-property");
   });
 
@@ -298,6 +301,7 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(compileScript).toContain(`'-DAPP_TITLE="Hello PIO"'`);
     expect(compileScript).toContain("-I/workspace/extra_inc");
     expect(compileScript).toContain("-std=gnu++17");
+    expect(compileScript).toContain("-I/opt/build-cache/esp32_esp32_esp32/pch -fpch-preprocess'");
     expect(compileScript).toContain("-std=gnu11");
     expect(compileScript).toContain("-Wl,-Map=out.map");
     expect(compileScript).toContain("-L/workspace/vendor");
