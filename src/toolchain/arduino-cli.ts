@@ -887,19 +887,21 @@ fi`;
 /**
  * Persists a freshly compiled non-LTO core (e.g. for boards without an image
  * core-cache like Arduino Nano) so subsequent sketches reuse it without
- * recompiling the AVR core.
+ * recompiling the AVR core. Best-effort: the build has already succeeded, so a
+ * failed save must not fail the script under `set -e`.
  */
 function buildSaveNoLtoCoreSnippet(fqbn: string, buildPath: string): string {
   const cacheSlug = sanitizeKey(fqbn);
   const targetDir = `/var/cache/embed-ide/core-cache-nolto/${cacheSlug}/core`;
   const imageDir = `/opt/toolchains/core-cache/${cacheSlug}/core`;
   return `if [ ! -f ${shellQuote(`${targetDir}/core.a`)} ] && [ ! -f ${shellQuote(`${imageDir}/core.a`)} ] && [ -f ${shellQuote(`${buildPath}/core/core.a`)} ]; then
-  mkdir -p ${shellQuote(`/var/cache/embed-ide/core-cache-nolto/${cacheSlug}`)}
   TMP_CORE=${shellQuote(`/var/cache/embed-ide/core-cache-nolto/${cacheSlug}/core.tmp.$$`)}
-  rm -rf "$TMP_CORE"
-  if cp -r ${shellQuote(`${buildPath}/core`)} "$TMP_CORE"; then
-    mv "$TMP_CORE" ${shellQuote(targetDir)} 2>/dev/null || rm -rf "$TMP_CORE"
-  fi
+  {
+    mkdir -p ${shellQuote(`/var/cache/embed-ide/core-cache-nolto/${cacheSlug}`)} &&
+    rm -rf "$TMP_CORE" &&
+    cp -r ${shellQuote(`${buildPath}/core`)} "$TMP_CORE" &&
+    mv "$TMP_CORE" ${shellQuote(targetDir)}
+  } || rm -rf "$TMP_CORE" || true
 fi`;
 }
 

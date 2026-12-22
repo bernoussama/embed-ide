@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { KernelHandle } from "unkernel/web";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
@@ -586,5 +590,46 @@ describe("ArduinoCliAdapter board resolution", () => {
     });
     expect(syntaxErr.exitCode).toBe(1);
     expect(scripts).toHaveLength(5);
+  });
+
+  it("treats saving the non-LTO core as best-effort without hiding compiler failures", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "embed-ide-core-save-"));
+    try {
+      const buildPath = "/var/cache/embed-ide/proj-nano";
+      const script = buildCompileScript(
+        { projectKey: "proj", sketchPath: "/blink", fqbn: "arduino:avr:nano" },
+        buildPath,
+      ).replace(/\/(?:opt\/toolchains|var\/cache|workspace|tmp)(?=\/)/g, (dir) => root + dir);
+      const cacheRoot = path.join(root, "var/cache/embed-ide/core-cache-nolto");
+      const cli = path.join(root, "opt/toolchains/bin/arduino-cli");
+      mkdirSync(path.dirname(cli), { recursive: true });
+      mkdirSync(path.join(root, "workspace/blink"), { recursive: true });
+      mkdirSync(path.join(root, "tmp"));
+      mkdirSync(path.dirname(cacheRoot), { recursive: true });
+      writeFileSync(path.join(root, "workspace/blink/blink.ino"), "");
+      writeFileSync(
+        cli,
+        `#!/bin/sh\nmkdir -p '${root}${buildPath}/core'\n: > '${root}${buildPath}/core/core.a'\nexit "$FAKE_CLI_EXIT"\n`,
+      );
+      chmodSync(cli, 0o755);
+      const run = (cliExit: number) =>
+        spawnSync("bash", ["-c", script], {
+          env: { ...process.env, FAKE_CLI_EXIT: String(cliExit) },
+          encoding: "utf8",
+        });
+
+      // A regular file where the cache directory belongs makes mkdir fail.
+      writeFileSync(cacheRoot, "");
+      const unsaved = run(0);
+      expect(unsaved.stderr).toContain("mkdir");
+      expect(unsaved.status).toBe(0);
+      expect(run(3).status).toBe(3);
+
+      rmSync(cacheRoot);
+      expect(run(0).status).toBe(0);
+      expect(existsSync(path.join(cacheRoot, "arduino_avr_nano/core/core.a"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
