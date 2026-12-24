@@ -452,6 +452,7 @@ export function Workbench() {
   const [reportContext, setReportContext] = useState<IssueReportInput | null>(null);
   const [rebootingVm, setRebootingVm] = useState(false);
   const vmBootStartedAtRef = useRef<number | null>(null);
+  const vmBootStageRef = useRef("");
   const [needsLocalReconnect, setNeedsLocalReconnect] = useState(false);
   const [workspace, setWorkspace] = useState<EditableWorkspace>(() => {
     const hint = initialHintRef.current;
@@ -1493,13 +1494,19 @@ export function Workbench() {
   }, []);
 
   useEffect(() => {
-    if (runtimeState.status !== "ready") return;
+    if (runtimeState.status === "booting") vmBootStageRef.current = runtimeState.stageLabel;
+    if (runtimeState.status !== "ready" && runtimeState.status !== "error") return;
     const startedAt = vmBootStartedAtRef.current;
     if (startedAt === null) return;
     vmBootStartedAtRef.current = null;
     const seconds = Math.max(0, Math.round((performance.now() - startedAt) / 1000));
-    trackEventOnce("vm_ready", { seconds });
-  }, [runtimeState.status]);
+    if (runtimeState.status === "ready") {
+      trackEventOnce("vm_ready", { seconds });
+    } else {
+      // The stage is one of our own labels. The error message stays out: it can contain file paths.
+      trackEventOnce("vm_failed", { seconds, stage: vmBootStageRef.current });
+    }
+  }, [runtimeState.status, runtimeState.stageLabel]);
 
   const handleApplyMachineSettings = async (next: MachineSettings) => {
     saveMachineSettings(next);
