@@ -463,6 +463,7 @@ describe("ArduinoCliAdapter board resolution", () => {
 
   it("reuses a successful build until its script, its files or its output change", async () => {
     let files = "a";
+    let filesAfterCache: string | undefined;
     let output = 0;
     let exitCode = 0;
     const spawn = vi.fn(async () => ({
@@ -471,11 +472,11 @@ describe("ArduinoCliAdapter board resolution", () => {
       kill: vi.fn(),
       ended: Promise.resolve({ type: "exit", code: exitCode }),
     }));
-    const exec = vi.fn(async (_cmd: string, args: string[]) =>
-      args[1]!.startsWith("find /workspace")
-        ? { exitCode: 0, stdout: files }
-        : { exitCode: output, stdout: "" },
-    );
+    const exec = vi.fn(async (_cmd: string, args: string[]) => {
+      if (args[1]!.startsWith("find /workspace")) return { exitCode: 0, stdout: files };
+      if (args[1]!.startsWith("sleep")) return { exitCode: 0, stdout: filesAfterCache ?? files };
+      return { exitCode: output, stdout: "" };
+    });
     const vm = { spawn, exec } as unknown as KernelHandle;
     const adapter = new ArduinoCliAdapter();
     const compile = async (cpus = 1) => {
@@ -503,6 +504,10 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(await compile(2)).toMatchObject({ builds: 4 });
     output = 1;
     expect(await compile(2)).toMatchObject({ builds: 5 });
+    output = 0;
+    // An edit that the VM's file cache hides from the first look.
+    filesAfterCache = "c";
+    expect(await compile(2)).toMatchObject({ builds: 6 });
   });
 
   it("aborts compile mid-execution and kills the spawned bash process", async () => {

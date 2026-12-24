@@ -1595,10 +1595,15 @@ export function parseStageRemapTsv(raw: string): {
 
 /**
  * A hash of what a build depends on besides its own script. Paths, sizes and
- * times are what arduino-cli compares too.
+ * times are what arduino-cli compares too. The VM keeps those for up to a second,
+ * which can hide an edit; `fresh` waits that out.
  */
-async function buildInputs(vm: KernelHandle, signal?: AbortSignal): Promise<string> {
-  const script = `find /workspace \\( -name .git -o -name node_modules \\) -prune -o -type f -printf '%p %s %T@\\n' | sort | sha256sum`;
+async function buildInputs(
+  vm: KernelHandle,
+  signal?: AbortSignal,
+  { fresh = false } = {},
+): Promise<string> {
+  const script = `${fresh ? "sleep 1.1; " : ""}find /workspace \\( -name .git -o -name node_modules \\) -prune -o -type f -printf '%p %s %T@\\n' | sort | sha256sum`;
   return (await vm.exec("bash", ["-c", script], { signal })).stdout;
 }
 
@@ -1652,7 +1657,8 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
       last?.script === script &&
       inputs !== "" &&
       last.inputs === inputs &&
-      (await hasBuildOutput(vm, buildPath, req.signal))
+      (await hasBuildOutput(vm, buildPath, req.signal)) &&
+      (await buildInputs(vm, req.signal, { fresh: true })) === inputs
     ) {
       req.onLog?.(last.log);
       req.onLog?.("[embed-ide] Nothing changed since the last build, so it was reused.\n");
