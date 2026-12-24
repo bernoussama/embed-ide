@@ -325,7 +325,7 @@ export function BottomDrawer({
                 ? "Simulator running. Serial output from the sketch appears here."
                 : boardConnected
                   ? `Board attached on ${boardPortPath ?? "/dev/ttyACM0"}. Click Start Monitor to stream serial output.`
-                  : "Connect an Arduino or ESP32 board over Web Serial or Direct USB to use the Serial Monitor.")}
+                  : "Connect a board in the Hardware panel to use the Serial Monitor.")}
             <div ref={serialEndRef} />
           </pre>
           <form onSubmit={(e) => void submitSerial(e)} className={inputBarClass}>

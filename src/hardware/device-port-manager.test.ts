@@ -385,7 +385,7 @@ describe("DevicePortManager", () => {
         usbVendorId: 0x1a86,
         usbProductId: 0x7523,
       }),
-    ).rejects.toThrow(/Web Serial/);
+    ).rejects.toThrow(/Click Connect…/);
 
     const usbDetach = vi.fn(async () => {});
     const { vm: timeoutVm } = createMockKernelForSerial({
@@ -402,7 +402,7 @@ describe("DevicePortManager", () => {
         new FakeUsbBackend({ vendorId: 0x2341, productId: 0x0043 }),
         { usbVendorId: 0x2341, usbProductId: 0x0043 },
       ),
-    ).rejects.toThrow(/CDC-ACM.*Web Serial/);
+    ).rejects.toThrow(/CDC-ACM.*Click Connect…/);
     expect(usbDetach).toHaveBeenCalledWith(1);
 
     await expect(
