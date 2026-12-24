@@ -868,7 +868,11 @@ function categorizePlatformIOBuildFlags(
  * names another path, so they are rewritten to this one.
  * core.a is touched last: arduino-cli rebuilds it when an object is newer.
  */
-function buildCoreSeedSnippet(fqbn: string, buildPath: string, disableLto = false): string {
+function buildCoreSeedSnippet(
+  fqbn: string,
+  buildPath: string,
+  { disableLto = false, useBuildCache = true } = {},
+): string {
   const cacheSlug = sanitizeKey(fqbn);
   const core = shellQuote(`${buildPath}/core`);
   const options = shellQuote(`${buildPath}/build.options.json`);
@@ -884,7 +888,7 @@ function buildCoreSeedSnippet(fqbn: string, buildPath: string, disableLto = fals
         ]
       : []),
     `/opt/toolchains/core-cache/${cacheSlug}/core`,
-    `${BUILD_CACHE_DIR}/${cacheSlug}/core`,
+    ...(useBuildCache ? [`${BUILD_CACHE_DIR}/${cacheSlug}/core`] : []),
   ];
   const findSource = candidates
     .map(
@@ -994,6 +998,10 @@ function buildPlatformIOCompileScript(
   const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, pio.envName, req.sketchPath);
 
   const categorized = categorizePlatformIOBuildFlags(pio.buildFlags ?? [], guestProjectDir);
+  // The build cache's cores have default flags, and arduino-cli doesn't notice.
+  const changesCore = [...categorized.cFlags, ...categorized.cppFlags, ...categorized.sFlags].some(
+    (flag) => !/^-[IW]/.test(flag),
+  );
   const cUserFlags = categorized.cFlags.map(formatArduinoPropertyArg).join(" ");
   const cppUserFlags = [
     ...categorized.cppFlags.map(formatArduinoPropertyArg),
@@ -1054,7 +1062,7 @@ fi`
   return `
 set -eu
 ${toolchainSetup(req.fqbn)}
-${buildCoreSeedSnippet(req.fqbn, buildPath)}
+${buildCoreSeedSnippet(req.fqbn, buildPath, { useBuildCache: !changesCore })}
 PIO_SRC_DIR=${shellQuote(guestSrcDir)}
 PIO_INCLUDE_DIR=${shellQuote(guestIncludeDir)}
 if [ ! -d "$PIO_SRC_DIR" ]; then
@@ -1502,7 +1510,7 @@ export function buildCompileScript(
   return `
 set -eu
 ${toolchainSetup(req.fqbn)}
-${buildCoreSeedSnippet(req.fqbn, buildPath, disableLto)}
+${buildCoreSeedSnippet(req.fqbn, buildPath, { disableLto })}
 ${arduinoSketchPaths(guestSketch, buildPath)}
 if [ "$SKETCH" != "$ORIGINAL_SKETCH" ]; then
   rm -rf "$SKETCH"
@@ -1608,12 +1616,16 @@ async function buildInputs(
   return (await vm.exec("bash", ["-c", script], { signal })).stdout;
 }
 
-async function hasBuildOutput(
+/**
+ * Whether the last build's result is there and `buildInputs` covers it: the
+ * compiler's dependency files must not name anything in node_modules.
+ */
+async function hasReusableOutput(
   vm: KernelHandle,
   buildPath: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const script = `ls ${shellQuote(buildPath)}/*.elf`;
+  const script = `ls ${shellQuote(buildPath)}/*.elf && ! grep -rqF --include='*.d' --exclude-dir=core /node_modules/ ${shellQuote(buildPath)}`;
   return (await vm.exec("bash", ["-c", script], { signal })).exitCode === 0;
 }
 
@@ -1656,11 +1668,11 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
     let exitCode = 0;
     const mayReuse =
       last?.script === script &&
-      // A build that uses node_modules can change without `inputs` changing.
+      // For what dependency files leave out, such as libraries passed to the linker.
       !script.includes("node_modules") &&
       inputs !== "" &&
       last.inputs === inputs &&
-      (await hasBuildOutput(vm, buildPath, req.signal));
+      (await hasReusableOutput(vm, buildPath, req.signal));
     if (mayReuse) inputs = await buildInputs(vm, req.signal, { fresh: true });
     if (mayReuse && last.inputs === inputs) {
       req.onLog?.(last.log);

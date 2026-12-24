@@ -512,6 +512,29 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(await compile(2)).toMatchObject({ builds: 6 });
   });
 
+  it("seeds a core from the build cache only for builds with default compile flags", () => {
+    const script = (buildFlags: string[]) =>
+      buildCompileScript(
+        {
+          projectKey: "proj",
+          sketchPath: "/fw",
+          fqbn: "esp32:esp32:esp32s3",
+          platformio: {
+            envName: "s3",
+            projectDir: "/fw",
+            srcDir: "src",
+            includeDir: "include",
+            libDir: "lib",
+            buildFlags,
+          },
+        },
+        "/build",
+      );
+    const cachedCore = "/opt/build-cache/esp32_esp32_esp32s3/core";
+    expect(script(["-Ivendor", "-Wall"])).toContain(cachedCore);
+    expect(script(["-DARDUINO_USB_CDC_ON_BOOT=1"])).not.toContain(cachedCore);
+  });
+
   it("always builds a project that compiles files from node_modules", async () => {
     const spawn = vi.fn(async () => ({
       stdout: new Blob([]).stream(),

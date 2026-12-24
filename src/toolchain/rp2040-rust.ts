@@ -104,8 +104,7 @@ fi
 # Start with the starter's crates compiled. Cargo compiles again what doesn't match.
 if [ ! -e "$target_dir" ] && [ -d "$target_cache" ]; then
   rm -rf "$target_dir.seed"
-  cp -a "$target_cache" "$target_dir.seed"
-  mv "$target_dir.seed" "$target_dir"
+  { cp -a "$target_cache" "$target_dir.seed" && mv "$target_dir.seed" "$target_dir"; } || rm -rf "$target_dir.seed"
 fi
 mkdir -p "$target_dir"
 printf 'target=%s\\n' "$target_dir"`,
