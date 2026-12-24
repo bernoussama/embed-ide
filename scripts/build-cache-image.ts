@@ -4,7 +4,8 @@
  *
  * It builds the starter projects with the app's own build code in the same VM,
  * so flags and paths match. Needs Docker and the images in public/. Finished
- * parts in tmp/build-cache are kept, so a stopped run continues where it was.
+ * parts in tmp/build-cache/<image name> are kept, so a stopped run continues
+ * where it was and a new image name starts from nothing.
  *
  *   node scripts/build-cache-image.ts
  */
@@ -27,7 +28,7 @@ import { buildRp2040Rust, RP2040_RUST_ASSET } from "../src/toolchain/rp2040-rust
 const CPUS = 4;
 const ESP32_BOARDS = ["esp32:esp32:esp32", "esp32:esp32:esp32s3", "esp32:esp32:esp32c3"];
 const TOOLCHAIN_ASSET = "/toolchains/arduino-avr-esp32.erofs";
-const stage = path.resolve("tmp/build-cache");
+const stage = path.resolve("tmp/build-cache", path.basename(BUILD_CACHE_ASSET, ".erofs"));
 
 const log = (text: string) => void process.stdout.write(text);
 
@@ -108,7 +109,9 @@ async function buildEsp32(fqbn: string): Promise<void> {
       onLog: log,
     });
     if (build.exitCode !== 0) throw new Error(`The ${fqbn} build failed.`);
-    await save(vm, `${build.buildPath}/core`, `${cacheDir}/core`);
+    if (!isSaved(`${cacheDir}/core`)) {
+      await save(vm, `${build.buildPath}/core`, `${cacheDir}/core`);
+    }
 
     // Reuse the sketch's own compile command, so that g++ accepts the result.
     // The wrapper is for when Arduino.h is included again, which reads the file.

@@ -1596,7 +1596,8 @@ export function parseStageRemapTsv(raw: string): {
 /**
  * A hash of what a build depends on besides its own script. Paths, sizes and
  * times are what arduino-cli compares too. The VM keeps those for up to a second,
- * which can hide an edit; `fresh` waits that out.
+ * which can hide an edit; `fresh` waits that out. node_modules is left out: 10,000
+ * files take a minute to list.
  */
 async function buildInputs(
   vm: KernelHandle,
@@ -1651,15 +1652,17 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
     if (!builds) this.#finished.set(vm, (builds = new Map()));
     const last = builds.get(buildPath);
     // Read before building, so that an edit made meanwhile isn't missed.
-    const inputs = await buildInputs(vm, req.signal);
+    let inputs = await buildInputs(vm, req.signal);
     let exitCode = 0;
-    if (
+    const mayReuse =
       last?.script === script &&
+      // A build that uses node_modules can change without `inputs` changing.
+      !script.includes("node_modules") &&
       inputs !== "" &&
       last.inputs === inputs &&
-      (await hasBuildOutput(vm, buildPath, req.signal)) &&
-      (await buildInputs(vm, req.signal, { fresh: true })) === inputs
-    ) {
+      (await hasBuildOutput(vm, buildPath, req.signal));
+    if (mayReuse) inputs = await buildInputs(vm, req.signal, { fresh: true });
+    if (mayReuse && last.inputs === inputs) {
       req.onLog?.(last.log);
       req.onLog?.("[embed-ide] Nothing changed since the last build, so it was reused.\n");
     } else {

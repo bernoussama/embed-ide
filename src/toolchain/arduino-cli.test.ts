@@ -508,6 +508,43 @@ describe("ArduinoCliAdapter board resolution", () => {
     // An edit that the VM's file cache hides from the first look.
     filesAfterCache = "c";
     expect(await compile(2)).toMatchObject({ builds: 6 });
+    files = "c";
+    expect(await compile(2)).toMatchObject({ builds: 6 });
+  });
+
+  it("always builds a project that compiles files from node_modules", async () => {
+    const spawn = vi.fn(async () => ({
+      stdout: new Blob([]).stream(),
+      stderr: new Blob([]).stream(),
+      kill: vi.fn(),
+      ended: Promise.resolve({ type: "exit", code: 0 }),
+    }));
+    const vm = {
+      spawn,
+      exec: vi.fn(async () => ({ exitCode: 0, stdout: "same" })),
+    } as unknown as KernelHandle;
+    const adapter = new ArduinoCliAdapter();
+    const compile = (buildFlags: string[]) =>
+      adapter.compile(vm, {
+        projectKey: "proj",
+        sketchPath: "/fw",
+        fqbn: "arduino:avr:uno",
+        platformio: {
+          envName: "uno",
+          projectDir: "/fw",
+          srcDir: "src",
+          includeDir: "include",
+          libDir: "lib",
+          buildFlags,
+        },
+      });
+
+    await compile(["-Ivendor/driver"]);
+    await compile(["-Ivendor/driver"]);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    await compile(["-Inode_modules/driver"]);
+    await compile(["-Inode_modules/driver"]);
+    expect(spawn).toHaveBeenCalledTimes(3);
   });
 
   it("aborts compile mid-execution and kills the spawned bash process", async () => {
