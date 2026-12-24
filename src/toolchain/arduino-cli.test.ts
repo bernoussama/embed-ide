@@ -156,6 +156,21 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(esp32Script).not.toContain("compiler.c.elf.flags");
   });
 
+  it("skips the merged ESP32 flash image but leaves AVR builds alone", () => {
+    const skip = "recipe.hooks.objcopy.postobjcopy.3.pattern=true";
+    const esp32Script = buildCompileScript(
+      { projectKey: "starter", sketchPath: "/blink-esp32", fqbn: "esp32:esp32:esp32", cpus: 2 },
+      "/build",
+    );
+    expect(esp32Script).toContain(skip);
+    expect(esp32Script).toMatch(/arduino-cli compile .*"\$\{ESP32_PROPS\[@\]\}"/);
+    const avrScript = buildCompileScript(
+      { projectKey: "starter", sketchPath: "/blink-avr", fqbn: "arduino:avr:uno", cpus: 2 },
+      "/build",
+    );
+    expect(avrScript).not.toContain(skip);
+  });
+
   it("strips ANSI escape sequences from compiler logs", () => {
     const colored =
       "\u001b[92mUsed platform\u001b[0m \u001b[93marduino:avr\u001b[0m \u001b[90m1.8.8\u001b[0m";
