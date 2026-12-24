@@ -19,7 +19,7 @@ export function SimulatorExamplesPage({ onBack }: { onBack: () => void }) {
   };
 
   return (
-    <div className="flex h-screen flex-col bg-chrome text-ui text-fg">
+    <div className="flex h-dvh flex-col bg-chrome text-ui text-fg">
       <header className="flex h-10 shrink-0 items-center gap-2 px-2.5">
         <span className="flex items-center gap-1.5 text-ui font-semibold text-fg-bright">
           <ChipIcon size={16} className="text-accent-fg" />

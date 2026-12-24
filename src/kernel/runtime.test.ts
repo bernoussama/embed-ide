@@ -55,7 +55,7 @@ describe("kernel lifecycle", () => {
     vi.unstubAllGlobals();
   });
 
-  it("tracks streaming download progress and opens the Rust disk optionally", async () => {
+  it("tracks streaming download progress and opens the Rust and build cache disks optionally", async () => {
     const started = deferred<void>();
     const kernel = deferred<unknown>();
     let options: {
@@ -84,10 +84,10 @@ describe("kernel lifecycle", () => {
     await started.promise;
     await vi.waitFor(() => expect(options).not.toBeNull());
     expect(fetchSpy).not.toHaveBeenCalled();
-    const rustDisk = options!.disks.find(
-      (disk) => disk.kind === "http" && disk.url?.includes("rp2040-rust"),
-    );
-    expect(rustDisk).toMatchObject({ optional: true, readOnly: true });
+    for (const name of ["rp2040-rust", "build-cache"]) {
+      const disk = options!.disks.find((d) => d.kind === "http" && d.url?.includes(name));
+      expect(disk).toMatchObject({ optional: true, readOnly: true });
+    }
 
     options!.onProgress({
       stage: "download",

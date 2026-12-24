@@ -34,7 +34,7 @@ export function BrowserNotice({ kind }: { kind: BrowserNoticeKind }) {
 /** Full-page message for browsers without WebAssembly JSPI. */
 export function UnsupportedBrowserPage({ onTrySimulator }: { onTrySimulator: () => void }) {
   return (
-    <main className="grid h-screen place-items-center bg-chrome p-4 text-ui text-fg">
+    <main className="grid h-dvh place-items-center bg-chrome p-4 text-ui text-fg">
       <Panel className="w-full max-w-md p-6">
         <h1 className="text-lg font-semibold text-fg-bright">
           This browser can&apos;t run the editor

@@ -81,7 +81,9 @@ pnpm run typecheck
 
 `pnpm dev` reads the Linux and toolchain images from the public bucket, so you don't need to build them. An image you build into `public/` is used instead. Set `VITE_IMAGES_BASE_URL` to use another host.
 
-`pnpm test:e2e` boots the VM in Chromium, then compiles and simulates an example. Run `pnpm exec playwright install chromium` once first.
+First builds are faster with the optional build cache image, which holds compiled ESP32 cores, precompiled `Arduino.h` headers and the Rust starter's compiled crates. With the other images in `public/`, `pnpm build:toolchain:cache` makes it and `pnpm deploy:images --cache-only` publishes it. It must match the toolchain images, so when you change one of those, build it again under a new name (`BUILD_CACHE_ASSET` in `src/toolchain/build-cache.ts`).
+
+`pnpm test:e2e` boots the VM in Chromium, then compiles and simulates an example. Run `pnpm exec playwright install chromium` once first. CI also runs it in WebKit and phone emulation, and builds the ESP32 and Rust starters; `pnpm exec playwright test -c e2e` runs everything, takes much longer and also needs `pnpm exec playwright install webkit`.
 
 ## License
 

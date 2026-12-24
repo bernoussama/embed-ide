@@ -20,14 +20,24 @@ jobs:
   e2e:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: first run, browser: chromium, args: --project=chromium first-run }
+          - { name: Safari, browser: webkit, args: --project=safari --project=iphone }
+          - { name: Android, browser: chromium, args: --project=android }
+          - { name: ESP32, browser: chromium, args: --project=chromium -g ESP32 }
+          - { name: Rust, browser: chromium, args: --project=chromium -g Rust }
+    name: e2e (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v6
       - uses: voidzero-dev/setup-vp@v1.22.0
         with:
           node-version: "26"
-      - run: vp exec playwright install --with-deps --no-shell chromium
-      - run: vp run test:e2e
+      - run: vp exec playwright install --with-deps --no-shell ${{ matrix.browser }}
+      - run: vp exec playwright test -c e2e ${{ matrix.args }}
   ci:
     runs-on: ubuntu-latest
     env:

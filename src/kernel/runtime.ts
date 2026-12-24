@@ -1,5 +1,6 @@
 import type { DiskSpec, KernelHandle, Mount, SupportReport } from "unkernel/web";
 import type { WorkspaceBackend } from "../fs/workspace.ts";
+import { BUILD_CACHE_ASSET, BUILD_CACHE_DIR, BUILD_CACHE_LABEL } from "../toolchain/build-cache.ts";
 import { RP2040_RUST_ASSET } from "../toolchain/rp2040-rust.ts";
 import type { DownloadBytesProgress } from "./boot-progress.ts";
 import { DEFAULT_PROD_IMAGES_BASE_URL } from "./image-base-url.ts";
@@ -242,6 +243,13 @@ export class EmbeddedKernelRuntime {
         dataDiskSpec,
         toolchainDiskSpec,
         { kind: "http", url: rustUrl, readOnly: true, prefetch: false, optional: true },
+        {
+          kind: "http",
+          url: resolveImageAssetUrl(BUILD_CACHE_ASSET, imageUrlOptions),
+          readOnly: true,
+          prefetch: false,
+          optional: true,
+        },
       ];
       checkCurrent();
       vm = await createKernel({
@@ -353,10 +361,13 @@ export class EmbeddedKernelRuntime {
            [ -e "$b" ] || continue
            dev=/dev/\${b##*/}
            lbl=$(sudo dd if="$dev" bs=8 skip=136 count=2 2>/dev/null | tr -d '\\0' || true)
-           if [ "$lbl" = "embedtc" ]; then
-             FOUND="$dev"
-             break
-           fi
+           case "$lbl" in
+             embedtc) FOUND="$dev" ;;
+             ${BUILD_CACHE_LABEL})
+               sudo mkdir -p ${BUILD_CACHE_DIR}
+               sudo mount -t erofs -o ro "$dev" ${BUILD_CACHE_DIR} || true
+               ;;
+           esac
          done
          if [ -z "$FOUND" ]; then
            echo "Could not locate embedtc toolchain block device" >&2

@@ -1,6 +1,12 @@
 import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle } from "unkernel/web";
 import { bindBuildAbort } from "../kernel/build-abort.ts";
+import { BUILD_CACHE_DIR, boardCacheDir } from "./build-cache.ts";
+import {
+  ESP32_LINK_PROPERTY,
+  ESP32_LINKER_SCRIPT_DIR,
+  installEsp32LinkerScript,
+} from "./esp32-linker-script.ts";
 import type { PlatformIOLocalLibDep } from "./platformio.ts";
 
 export interface BoardPreset {
@@ -553,6 +559,8 @@ async function runStreamingBash(
 const TOOLCHAIN_ENV = [
   'export PATH="/opt/toolchains/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"',
   "export NO_COLOR=1",
+  // glibc matches file names much faster in the C locale: 16% off an ESP32 link.
+  "export LC_ALL=C",
   "export ARDUINO_DIRECTORIES_USER=/tmp/arduino-user",
   "export ARDUINO_DIRECTORIES_DOWNLOADS=/tmp/arduino-dl",
   "export ARDUINO_UPDATER_ENABLE_NOTIFICATION=false",
@@ -595,6 +603,28 @@ function buildDataDirShim(dataDir: string, packages: readonly string[] | "all"):
   ].join("\n");
 }
 
+/**
+ * Shell that fills ESP32_PROPS with build-property overrides for ESP32 boards
+ * (empty for others). It skips the merged 4 MB flash image (postobjcopy.3,
+ * one esptool run of about 7 s in the VM): upload writes the bootloader,
+ * partitions and app images separately and nothing else reads it.
+ * merge-bin also rejects a bootloader that overlaps the partition table, so
+ * it still runs when the sketch in shell variable `sketchVar` brings its own
+ * bootloader.bin. The override is left out unless exactly one ESP32 core is
+ * installed and its hook is merge-bin.
+ */
+export function esp32BuildPropsSnippet(fqbn: string, sketchVar: string): string {
+  if (!fqbn.startsWith("esp32:esp32:")) return "ESP32_PROPS=()";
+  const hook = String.raw`^recipe\.hooks\.objcopy\.postobjcopy\.3\.pattern`;
+  return `ESP32_PROPS=()
+ESP32_PLATFORMS=(/opt/toolchains/arduino15/packages/esp32/hardware/esp32/*/platform.txt)
+if [ \${#ESP32_PLATFORMS[@]} -eq 1 ] && [ ! -f "\$${sketchVar}/bootloader.bin" ] &&
+  grep -q '${hook}_args=.* merge-bin ' "\${ESP32_PLATFORMS[0]}" &&
+  grep -q '${hook}=.*{recipe\\.hooks\\.objcopy\\.postobjcopy\\.3\\.pattern_args}' "\${ESP32_PLATFORMS[0]}"; then
+  ESP32_PROPS=(--build-property "recipe.hooks.objcopy.postobjcopy.3.pattern=true")
+fi`;
+}
+
 /** Environment and minimal data dir for arduino-cli runs that target `fqbn`. */
 function toolchainSetup(fqbn: string): string {
   if (fqbn.startsWith("arduino:avr:")) {
@@ -616,26 +646,19 @@ export function isAvrFlashOverflow(logText: string): boolean {
   return /Sketch too big|overflowed by|will not fit in region/i.test(logText);
 }
 
+const AVR_NO_LTO_LINK_FLAGS = "-Os -g -Wl,--gc-sections";
+
 const AVR_NO_LTO_BUILD_PROPERTIES: readonly string[] = [
   "compiler.c.flags=-c -g -Os {compiler.warning_flags} -std=gnu11 -ffunction-sections -fdata-sections -MMD",
   "compiler.cpp.flags=-c -g -Os {compiler.warning_flags} -std=gnu++11 -fpermissive -fno-exceptions -ffunction-sections -fdata-sections -fno-threadsafe-statics -Wno-error=narrowing -MMD",
   "compiler.S.flags=-c -g -x assembler-with-cpp -MMD",
-  "compiler.c.elf.flags={compiler.warning_flags} -Os -g -Wl,--gc-sections",
+  `compiler.c.elf.flags={compiler.warning_flags} ${AVR_NO_LTO_LINK_FLAGS}`,
 ];
 
 function buildAvrNoLtoPropertyArgs(): string {
   return AVR_NO_LTO_BUILD_PROPERTIES.map((prop) => `--build-property ${shellQuote(prop)}`).join(
     " ",
   );
-}
-
-export interface CompileScriptOptions {
-  /** Skip seeding pre-compiled core cache when already seeded in this VM session. */
-  skipCoreSeed?: boolean;
-  /** Override whether AVR `-flto` is disabled (defaults to `isAvrNoLtoFqbn(req.fqbn)` for non-PlatformIO builds). */
-  disableLto?: boolean;
-  /** Remove any existing `buildPath/core` before seeding (used when retrying with LTO after flash overflow). */
-  forceReseedCore?: boolean;
 }
 
 function resolveGuestSketchPath(sketchPath: string): string {
@@ -843,38 +866,50 @@ function categorizePlatformIOBuildFlags(
  * Copies a precompiled core into a fresh build path. The cache's depfiles name
  * the path it was built in, and arduino-cli recompiles any object whose depfile
  * names another path, so they are rewritten to this one.
+ * core.a is touched last: arduino-cli rebuilds it when an object is newer.
  */
 function buildCoreSeedSnippet(
   fqbn: string,
   buildPath: string,
-  options?: { disableLto?: boolean; forceReseedCore?: boolean },
+  { disableLto = false, useBuildCache = true } = {},
 ): string {
   const cacheSlug = sanitizeKey(fqbn);
   const core = shellQuote(`${buildPath}/core`);
-  const candidates = options?.disableLto
-    ? [
-        `/var/cache/embed-ide/core-cache-nolto/${cacheSlug}/core`,
-        `/opt/toolchains/core-cache/${cacheSlug}/core-nolto`,
-        `/opt/toolchains/core-cache/${cacheSlug}/core`,
-      ]
-    : [`/opt/toolchains/core-cache/${cacheSlug}/core`];
+  const options = shellQuote(`${buildPath}/build.options.json`);
+  // arduino-cli deletes a build made with other properties, core included, and
+  // would then compile the core. Delete it here so that the core is seeded.
+  const ownProperty = fqbn.startsWith("esp32:") ? ESP32_LINKER_SCRIPT_DIR : AVR_NO_LTO_LINK_FLAGS;
+  const hasOwnProperty = fqbn.startsWith("esp32:") || disableLto;
+  const candidates = [
+    ...(disableLto
+      ? [
+          `/var/cache/embed-ide/core-cache-nolto/${cacheSlug}/core`,
+          `/opt/toolchains/core-cache/${cacheSlug}/core-nolto`,
+        ]
+      : []),
+    `/opt/toolchains/core-cache/${cacheSlug}/core`,
+    ...(useBuildCache ? [`${BUILD_CACHE_DIR}/${cacheSlug}/core`] : []),
+  ];
   const findSource = candidates
     .map(
       (dir) =>
         `  if [ -z "$CORE_SRC" ] && [ -f ${shellQuote(`${dir}/core.a`)} ]; then CORE_SRC=${shellQuote(dir)}; fi`,
     )
     .join("\n");
-  const clearBeforeSeed = options?.forceReseedCore ? `rm -rf ${core}\n` : "";
 
-  return `mkdir -p ${shellQuote(buildPath)}
-${clearBeforeSeed}if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ]; then
+  return `if [ -f ${options} ] && ${hasOwnProperty ? "! " : ""}grep -qF -e ${shellQuote(ownProperty)} ${options}; then
+  rm -rf ${shellQuote(buildPath)}
+fi
+mkdir -p ${shellQuote(buildPath)}
+if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ]; then
   CORE_SRC=""
 ${findSource}
   if [ -n "$CORE_SRC" ]; then
     printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
     mkdir -p ${core}
     cp -r "$CORE_SRC/." ${core}
-    find ${core} -exec touch {} +
+    find ${core} ! -name core.a -exec touch {} +
+    touch ${shellQuote(`${buildPath}/core/core.a`)}
     FIRST_DEP=$(find ${core} -name '*.d' -size +0 | head -n 1)
     OLD_ROOT=$( [ -z "$FIRST_DEP" ] || head -n 1 "$FIRST_DEP" | cut -d: -f1 | sed 's#/core/.*##')
     if [ -n "$OLD_ROOT" ] && [ "$OLD_ROOT" != ${shellQuote(buildPath)} ]; then
@@ -882,6 +917,23 @@ ${findSource}
     fi
   fi
 fi`;
+}
+
+/** arduino-cli arguments that make ld look for its scripts in our folder first. */
+function esp32LinkArgs(fqbn: string): string {
+  if (!fqbn.startsWith("esp32:")) return "";
+  return `--build-property ${shellQuote(ESP32_LINK_PROPERTY)}`;
+}
+
+/**
+ * C++ flags that make g++ use our precompiled Arduino.h, which it checks against
+ * the build's own flags first. Without that file, or when it doesn't fit, g++
+ * reads the real header. `-fpch-preprocess` also lets arduino-cli's preprocessor
+ * passes use it.
+ */
+function esp32CppFlags(fqbn: string): string {
+  if (!fqbn.startsWith("esp32:")) return "";
+  return `-I${boardCacheDir(fqbn)}/pch -fpch-preprocess`;
 }
 
 /**
@@ -909,7 +961,6 @@ function buildPlatformIOCompileScript(
   req: CompileRequest,
   buildPath: string,
   pio: PlatformIOCompileOptions,
-  options?: CompileScriptOptions,
 ): string {
   const jobs = Math.max(1, req.cpus ?? 1);
   const verboseFlag = req.verbose ? " -v" : "";
@@ -947,8 +998,17 @@ function buildPlatformIOCompileScript(
   const stageRoot = stageDirForPlatformIO(req.projectKey, req.fqbn, pio.envName, req.sketchPath);
 
   const categorized = categorizePlatformIOBuildFlags(pio.buildFlags ?? [], guestProjectDir);
+  // The build cache's cores have default flags, and arduino-cli doesn't notice.
+  const changesCore = [...categorized.cFlags, ...categorized.cppFlags, ...categorized.sFlags].some(
+    (flag) => !/^-[IW]/.test(flag),
+  );
   const cUserFlags = categorized.cFlags.map(formatArduinoPropertyArg).join(" ");
-  const cppUserFlags = categorized.cppFlags.map(formatArduinoPropertyArg).join(" ");
+  const cppUserFlags = [
+    ...categorized.cppFlags.map(formatArduinoPropertyArg),
+    esp32CppFlags(req.fqbn),
+  ]
+    .join(" ")
+    .trim();
   const sUserFlags = categorized.sFlags.map(formatArduinoPropertyArg).join(" ");
   const ldUserFlags = categorized.ldFlags.map(formatArduinoPropertyArg).join(" ");
   const ldUserLibs = categorized.ldLibs.map(formatArduinoPropertyArg).join(" ");
@@ -1002,7 +1062,7 @@ fi`
   return `
 set -eu
 ${toolchainSetup(req.fqbn)}
-${options?.skipCoreSeed ? `mkdir -p ${shellQuote(buildPath)}` : buildCoreSeedSnippet(req.fqbn, buildPath, options)}
+${buildCoreSeedSnippet(req.fqbn, buildPath, { useBuildCache: !changesCore })}
 PIO_SRC_DIR=${shellQuote(guestSrcDir)}
 PIO_INCLUDE_DIR=${shellQuote(guestIncludeDir)}
 if [ ! -d "$PIO_SRC_DIR" ]; then
@@ -1383,7 +1443,7 @@ C_USER_FLAGS=${shellQuote(cUserFlags)}
 S_USER_FLAGS=${shellQuote(sUserFlags)}
 LD_USER_FLAGS=${shellQuote(ldUserFlags)}
 LD_USER_LIBS=${shellQuote(ldUserLibs)}
-PROP_ARGS=()
+PROP_ARGS=(${esp32LinkArgs(req.fqbn)})
 PROP_ARGS+=(--build-property "compiler.cpp.extra_flags=${"${BASE_INCLUDES}${CPP_USER_FLAGS:+ $CPP_USER_FLAGS}"}")
 PROP_ARGS+=(--build-property "compiler.c.extra_flags=${"${BASE_INCLUDES}${C_USER_FLAGS:+ $C_USER_FLAGS}"}")
 if [ -n "$S_USER_FLAGS" ]; then
@@ -1424,35 +1484,33 @@ PY
     PROP_ARGS+=(--build-property "recipe.c.combine.pattern=$COMBINE_PATTERN")
   fi
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${'${LIB_ARGS[@]+"${LIB_ARGS[@]}"}'} ${'${PROP_ARGS[@]+"${PROP_ARGS[@]}"}'} "$STAGE_SKETCH"
+${esp32BuildPropsSnippet(req.fqbn, "STAGE_SKETCH")}
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${'${LIB_ARGS[@]+"${LIB_ARGS[@]}"}'} ${'${PROP_ARGS[@]+"${PROP_ARGS[@]}"}'} ${'${ESP32_PROPS[@]+"${ESP32_PROPS[@]}"}'} "$STAGE_SKETCH"
 `;
 }
 
 export function buildCompileScript(
   req: CompileRequest,
   buildPath: string,
-  options?: CompileScriptOptions,
+  { disableLto = isAvrNoLtoFqbn(req.fqbn) }: { disableLto?: boolean } = {},
 ): string {
   if (req.platformio) {
-    return buildPlatformIOCompileScript(req, buildPath, req.platformio, options);
+    return buildPlatformIOCompileScript(req, buildPath, req.platformio);
   }
   const jobs = Math.max(1, req.cpus ?? 1);
   const verboseFlag = req.verbose ? " -v" : "";
   const guestSketch = resolveGuestSketchPath(req.sketchPath);
-  const disableLto = options?.disableLto ?? isAvrNoLtoFqbn(req.fqbn);
-  const noLtoArgs = disableLto ? ` ${buildAvrNoLtoPropertyArgs()}` : "";
-  const coreSeed = options?.skipCoreSeed
-    ? `mkdir -p ${shellQuote(buildPath)}`
-    : buildCoreSeedSnippet(req.fqbn, buildPath, {
-        disableLto,
-        forceReseedCore: options?.forceReseedCore,
-      });
-  const saveCore = disableLto ? `\n${buildSaveNoLtoCoreSnippet(req.fqbn, buildPath)}` : "";
+  const cppFlags = esp32CppFlags(req.fqbn);
+  const esp32CppArgs = cppFlags
+    ? `--build-property ${shellQuote(`compiler.cpp.extra_flags=${cppFlags}`)}`
+    : "";
+  const noLtoArgs = disableLto ? buildAvrNoLtoPropertyArgs() : "";
+  const saveCore = disableLto ? buildSaveNoLtoCoreSnippet(req.fqbn, buildPath) : "";
 
   return `
 set -eu
 ${toolchainSetup(req.fqbn)}
-${coreSeed}
+${buildCoreSeedSnippet(req.fqbn, buildPath, { disableLto })}
 ${arduinoSketchPaths(guestSketch, buildPath)}
 if [ "$SKETCH" != "$ORIGINAL_SKETCH" ]; then
   rm -rf "$SKETCH"
@@ -1464,7 +1522,9 @@ LIB_FLAG=""
 if [ -d /workspace/libraries ]; then
   LIB_FLAG="--libraries /workspace/libraries"
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} $LIB_FLAG${noLtoArgs} "$SKETCH"${saveCore}
+${esp32BuildPropsSnippet(req.fqbn, "SKETCH")}
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${esp32LinkArgs(req.fqbn)} ${esp32CppArgs} ${noLtoArgs} $LIB_FLAG ${'${ESP32_PROPS[@]+"${ESP32_PROPS[@]}"}'} "$SKETCH"
+${saveCore}
 `;
 }
 
@@ -1541,9 +1601,44 @@ export function parseStageRemapTsv(raw: string): {
   return { stagedFileMap, hasRealSketchIno };
 }
 
+/**
+ * A hash of what a build depends on besides its own script. Paths, sizes and
+ * times are what arduino-cli compares too. The VM keeps those for up to a second,
+ * which can hide an edit; `fresh` waits that out. node_modules is left out: 10,000
+ * files take a minute to list.
+ */
+async function buildInputs(
+  vm: KernelHandle,
+  signal?: AbortSignal,
+  { fresh = false } = {},
+): Promise<string> {
+  const script = `${fresh ? "sleep 1.1; " : ""}find /workspace \\( -name .git -o -name node_modules \\) -prune -o -type f -printf '%p %s %T@\\n' | sort | sha256sum`;
+  return (await vm.exec("bash", ["-c", script], { signal })).stdout;
+}
+
+/**
+ * Whether the last build's result is there and `buildInputs` covers it: the
+ * compiler's dependency files must not name anything in node_modules.
+ */
+async function hasReusableOutput(
+  vm: KernelHandle,
+  buildPath: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const script = `ls ${shellQuote(buildPath)}/*.elf && ! grep -rqF --include='*.d' --exclude-dir=core /node_modules/ ${shellQuote(buildPath)}`;
+  return (await vm.exec("bash", ["-c", script], { signal })).exitCode === 0;
+}
+
+interface FinishedBuild {
+  script: string;
+  inputs: string;
+  log: string;
+}
+
 export class ArduinoCliAdapter implements ToolchainAdapter {
   readonly id = "arduino-cli";
-  readonly #seededBuildPaths = new WeakMap<KernelHandle, Set<string>>();
+  /** Last successful build per build path. */
+  readonly #finished = new WeakMap<KernelHandle, Map<string, FinishedBuild>>();
 
   listBoardPresets(): readonly BoardPreset[] {
     return BOARD_PRESETS;
@@ -1551,15 +1646,6 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
 
   buildPathFor(projectKey: string, fqbn: string, envName?: string, sketchPath?: string): string {
     return buildPathForProject(projectKey, fqbn, envName, sketchPath);
-  }
-
-  #getSeededSet(vm: KernelHandle): Set<string> {
-    let seeded = this.#seededBuildPaths.get(vm);
-    if (!seeded) {
-      seeded = new Set();
-      this.#seededBuildPaths.set(vm, seeded);
-    }
-    return seeded;
   }
 
   async compile(vm: KernelHandle, req: CompileRequest): Promise<CommandOutcome> {
@@ -1571,34 +1657,45 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
       req.platformio?.envName,
       req.sketchPath,
     );
-    const seeded = this.#getSeededSet(vm);
-    const useNoLto = !req.platformio && isAvrNoLtoFqbn(req.fqbn);
-    const script = buildCompileScript(req, buildPath, {
-      skipCoreSeed: seeded.has(buildPath),
-      disableLto: useNoLto,
-    });
+    const script = buildCompileScript(req, buildPath);
+    if (req.fqbn.startsWith("esp32:")) await installEsp32LinkerScript(vm);
 
-    let capturedLog = "";
-    const onLog = useNoLto
-      ? (chunk: string) => {
-          capturedLog += chunk;
-          req.onLog?.(chunk);
-        }
-      : req.onLog;
-
-    let exitCode = await runStreamingBash(vm, script, onLog, req.signal);
-    if (exitCode !== 0 && useNoLto && isAvrFlashOverflow(capturedLog)) {
-      seeded.delete(buildPath);
-      req.onLog?.("\n[embed-ide] Sketch exceeded flash limit without LTO; retrying with LTO...\n");
-      const ltoScript = buildCompileScript(req, buildPath, {
-        skipCoreSeed: false,
-        disableLto: false,
-        forceReseedCore: true,
-      });
-      exitCode = await runStreamingBash(vm, ltoScript, req.onLog, req.signal);
-    }
-    if (exitCode === 0) {
-      seeded.add(buildPath);
+    let builds = this.#finished.get(vm);
+    if (!builds) this.#finished.set(vm, (builds = new Map()));
+    const last = builds.get(buildPath);
+    // Read before building, so that an edit made meanwhile isn't missed.
+    let inputs = await buildInputs(vm, req.signal);
+    let exitCode = 0;
+    const mayReuse =
+      last?.script === script &&
+      // For what dependency files leave out, such as libraries passed to the linker.
+      !script.includes("node_modules") &&
+      inputs !== "" &&
+      last.inputs === inputs &&
+      (await hasReusableOutput(vm, buildPath, req.signal));
+    if (mayReuse) inputs = await buildInputs(vm, req.signal, { fresh: true });
+    if (mayReuse && last.inputs === inputs) {
+      req.onLog?.(last.log);
+      req.onLog?.("[embed-ide] Nothing changed since the last build, so it was reused.\n");
+    } else {
+      builds.delete(buildPath);
+      let log = "";
+      const onLog = (chunk: string) => {
+        log += chunk;
+        req.onLog?.(chunk);
+      };
+      exitCode = await runStreamingBash(vm, script, onLog, req.signal);
+      if (
+        exitCode !== 0 &&
+        !req.platformio &&
+        isAvrNoLtoFqbn(req.fqbn) &&
+        isAvrFlashOverflow(log)
+      ) {
+        onLog("\n[embed-ide] Sketch exceeded flash limit without LTO; retrying with LTO...\n");
+        const ltoScript = buildCompileScript(req, buildPath, { disableLto: false });
+        exitCode = await runStreamingBash(vm, ltoScript, onLog, req.signal);
+      }
+      if (exitCode === 0) builds.set(buildPath, { script, inputs, log });
     }
     let stagedFileMap: Record<string, string> | undefined;
     let hasRealSketchIno: boolean | undefined;

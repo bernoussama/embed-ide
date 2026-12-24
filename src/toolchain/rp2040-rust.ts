@@ -2,6 +2,7 @@ import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle } from "unkernel/web";
 import { bindBuildAbort } from "../kernel/build-abort.ts";
 import { shellQuote } from "../lsp/paths.ts";
+import { RUST_TARGET_CACHE_DIR } from "./build-cache.ts";
 import { prepareCargoDependencies } from "./cargo-dependencies.ts";
 
 export const RP2040_ZERO_BOARD = { fqbn: "rp2040-zero", name: "Waveshare RP2040-Zero" };
@@ -14,7 +15,7 @@ export const RP2040_RUST_CACHE_ROOT = "/var/cache/embed-ide/rp2040-rust";
 export const RP2040_RUST_CARGO_HOME = `${RP2040_RUST_CACHE_ROOT}/cargo-home`;
 export const RP2040_RUST_TARGET_DIR = `${RP2040_RUST_CACHE_ROOT}/target`;
 const FALLBACK_TARGET_DIR = "/tmp/embed-ide-rp2040-target";
-const MIN_NEW_TARGET_FREE_KB = 128 * 1024;
+const MIN_NEW_TARGET_FREE_KB = 256 * 1024;
 const MIN_EXISTING_TARGET_FREE_KB = 32 * 1024;
 const TOOLCHAIN_DIR = RP2040_RUST_DIR;
 const CARGO_HOME = RP2040_RUST_CARGO_HOME;
@@ -64,6 +65,7 @@ cache_root=${shellQuote(RP2040_RUST_CACHE_ROOT)}
 cargo_home=${shellQuote(CARGO_HOME)}
 target_dir=${shellQuote(RP2040_RUST_TARGET_DIR)}
 fallback_target_dir=${shellQuote(FALLBACK_TARGET_DIR)}
+target_cache=${shellQuote(RUST_TARGET_CACHE_DIR)}
 if ! mountpoint -q "$dir"; then
   for b in /sys/class/block/wd*; do
     [ -e "$b" ] || continue
@@ -95,12 +97,17 @@ if [ -d "$cargo_home/vendor" ]; then
 fi
 avail_kb=$(df -Pk "$cache_root" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
 if [ "\${avail_kb:-0}" -ge ${MIN_NEW_TARGET_FREE_KB} ] || { [ -d "$target_dir" ] && [ "\${avail_kb:-0}" -ge ${MIN_EXISTING_TARGET_FREE_KB} ]; }; then
-  mkdir -p "$target_dir"
-  printf 'target=%s\\n' "$target_dir"
+  :
 else
-  mkdir -p "$fallback_target_dir"
-  printf 'target=%s\\n' "$fallback_target_dir"
-fi`,
+  target_dir=$fallback_target_dir
+fi
+# Start with the starter's crates compiled. Cargo compiles again what doesn't match.
+if [ ! -e "$target_dir" ] && [ -d "$target_cache" ]; then
+  rm -rf "$target_dir.seed"
+  { cp -a "$target_cache" "$target_dir.seed" && mv "$target_dir.seed" "$target_dir"; } || rm -rf "$target_dir.seed"
+fi
+mkdir -p "$target_dir"
+printf 'target=%s\\n' "$target_dir"`,
     ],
     { signal },
   );
