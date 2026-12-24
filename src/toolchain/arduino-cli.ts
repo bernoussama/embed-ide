@@ -561,45 +561,82 @@ const TOOLCHAIN_ENV = [
   "export NO_COLOR=1",
   // glibc matches file names much faster in the C locale: 16% off an ESP32 link.
   "export LC_ALL=C",
-  "export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data",
   "export ARDUINO_DIRECTORIES_USER=/tmp/arduino-user",
   "export ARDUINO_DIRECTORIES_DOWNLOADS=/tmp/arduino-dl",
   "export ARDUINO_UPDATER_ENABLE_NOTIFICATION=false",
   "export ARDUINO_METRICS_ENABLED=false",
 ].join("\n");
 
-const TOOLCHAIN_DATA_SHIM = [
-  "mkdir -p /tmp/arduino-data /tmp/arduino-user /tmp/arduino-dl",
-  "for f in /opt/toolchains/arduino15/*; do",
-  '  [ -e "$f" ] || continue',
-  '  ln -sfn "$f" "/tmp/arduino-data/$(basename "$f")"',
-  "done",
-  "if [ ! -e /tmp/arduino-data/library_index.json ]; then",
-  "  printf '{\"libraries\":[]}\\n' > /tmp/arduino-data/library_index.json",
-  "fi",
-].join("\n");
-
 /**
- * AVR builds get a data dir with only the arduino and builtin packages, so
- * arduino-cli doesn't load the ESP32 platform (about 5 s on every run).
+ * Builds a minimal offline ARDUINO_DIRECTORIES_DATA shim with only the packages
+ * needed for `fqbn` and empty package/library JSON indexes. Skipping the 2.5 MB
+ * package_index.json + package_esp32_index.json and unrelated platforms cuts
+ * arduino-cli startup by ~3-4 s on every run.
  */
-const AVR_DATA_SHIM = [
-  "mkdir -p /tmp/arduino-data-avr/packages",
-  "for f in /opt/toolchains/arduino15/*; do",
-  '  [ -e "$f" ] && [ "$(basename "$f")" != packages ] || continue',
-  '  ln -sfn "$f" "/tmp/arduino-data-avr/$(basename "$f")"',
-  "done",
-  "for p in arduino builtin; do",
-  '  ln -sfn "/opt/toolchains/arduino15/packages/$p" "/tmp/arduino-data-avr/packages/$p"',
-  "done",
-  "ln -sfn /tmp/arduino-data/library_index.json /tmp/arduino-data-avr/library_index.json",
-  "export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr",
-].join("\n");
+function buildDataDirShim(dataDir: string, packages: readonly string[] | "all"): string {
+  const readyMarker = `${dataDir}/.embed-ide-ready`;
+  const packageLinks =
+    packages === "all"
+      ? [
+          "  for p in /opt/toolchains/arduino15/packages/*; do",
+          '    [ -e "$p" ] || continue',
+          `    ln -sfn "$p" "${dataDir}/packages/$(basename "$p")"`,
+          "  done",
+        ]
+      : [
+          `  for p in ${packages.join(" ")}; do`,
+          '    [ -e "/opt/toolchains/arduino15/packages/$p" ] || continue',
+          `    ln -sfn "/opt/toolchains/arduino15/packages/$p" "${dataDir}/packages/$p"`,
+          "  done",
+        ];
 
-/** Environment and data dir for arduino-cli runs that target `fqbn`. */
+  return [
+    `export ARDUINO_DIRECTORIES_DATA=${dataDir}`,
+    `if [ ! -f ${readyMarker} ]; then`,
+    `  mkdir -p ${dataDir}/packages /tmp/arduino-user /tmp/arduino-dl`,
+    `  [ -e /opt/toolchains/arduino15/inventory.yaml ] && ln -sfn /opt/toolchains/arduino15/inventory.yaml ${dataDir}/inventory.yaml`,
+    ...packageLinks,
+    `  printf '{"libraries":[]}\\n' > ${dataDir}/library_index.json`,
+    `  printf '{"packages":[]}\\n' > ${dataDir}/package_index.json`,
+    `  : > ${readyMarker}`,
+    "fi",
+  ].join("\n");
+}
+
+/** Environment and minimal data dir for arduino-cli runs that target `fqbn`. */
 function toolchainSetup(fqbn: string): string {
-  const setup = `${TOOLCHAIN_ENV}\n${TOOLCHAIN_DATA_SHIM}`;
-  return fqbn.startsWith("arduino:avr:") ? `${setup}\n${AVR_DATA_SHIM}` : setup;
+  if (fqbn.startsWith("arduino:avr:")) {
+    return `${TOOLCHAIN_ENV}\n${buildDataDirShim("/tmp/arduino-data-avr", ["arduino", "builtin"])}`;
+  }
+  if (fqbn.startsWith("esp32:esp32:")) {
+    return `${TOOLCHAIN_ENV}\n${buildDataDirShim("/tmp/arduino-data-esp32", ["esp32", "builtin"])}`;
+  }
+  return `${TOOLCHAIN_ENV}\n${buildDataDirShim("/tmp/arduino-data", "all")}`;
+}
+
+/** AVR boards that skip `-flto` / `-fuse-linker-plugin` by default (with automatic LTO retry on flash overflow). */
+export function isAvrNoLtoFqbn(fqbn: string): boolean {
+  return /^arduino:avr:(?:uno|nano)(?::|$)/.test(fqbn);
+}
+
+/** Detects AVR flash-capacity overflow errors from avr-ld or arduino-cli size check. */
+export function isAvrFlashOverflow(logText: string): boolean {
+  return /Sketch too big|overflowed by|will not fit in region/i.test(logText);
+}
+
+const AVR_NO_LTO_LINK_FLAGS = "-Os -g -Wl,--gc-sections";
+
+const AVR_NO_LTO_BUILD_PROPERTIES: readonly string[] = [
+  "compiler.c.flags=-c -g -Os {compiler.warning_flags} -std=gnu11 -ffunction-sections -fdata-sections -MMD",
+  "compiler.cpp.flags=-c -g -Os {compiler.warning_flags} -std=gnu++11 -fpermissive -fno-exceptions -ffunction-sections -fdata-sections -fno-threadsafe-statics -Wno-error=narrowing -MMD",
+  "compiler.S.flags=-c -g -x assembler-with-cpp -MMD",
+  `compiler.c.elf.flags={compiler.warning_flags} ${AVR_NO_LTO_LINK_FLAGS}`,
+];
+
+function buildAvrNoLtoPropertyArgs(): string {
+  return AVR_NO_LTO_BUILD_PROPERTIES.map((prop) => `--build-property ${shellQuote(prop)}`).join(
+    " ",
+  );
 }
 
 function resolveGuestSketchPath(sketchPath: string): string {
@@ -804,36 +841,54 @@ function categorizePlatformIOBuildFlags(
 }
 
 /**
- * Copies the image's precompiled core into a fresh build path. The cache's
- * depfiles name the path it was built in, and arduino-cli recompiles any
- * object whose depfile names another path, so they are rewritten to this one.
+ * Copies a precompiled core into a fresh build path. The cache's depfiles name
+ * the path it was built in, and arduino-cli recompiles any object whose depfile
+ * names another path, so they are rewritten to this one.
  * core.a is touched last: arduino-cli rebuilds it when an object is newer.
  */
-function buildCoreSeedSnippet(fqbn: string, buildPath: string): string {
+function buildCoreSeedSnippet(fqbn: string, buildPath: string, disableLto = false): string {
   const cacheSlug = sanitizeKey(fqbn);
   const core = shellQuote(`${buildPath}/core`);
   const options = shellQuote(`${buildPath}/build.options.json`);
   // arduino-cli deletes a build made with other properties, core included, and
   // would then compile the core. Delete it here so that the core is seeded.
-  const dropOldBuild = fqbn.startsWith("esp32:")
-    ? `if [ -f ${options} ] && ! grep -qF ${shellQuote(ESP32_LINKER_SCRIPT_DIR)} ${options}; then
+  const ownProperty = fqbn.startsWith("esp32:") ? ESP32_LINKER_SCRIPT_DIR : AVR_NO_LTO_LINK_FLAGS;
+  const hasOwnProperty = fqbn.startsWith("esp32:") || disableLto;
+  const candidates = [
+    ...(disableLto
+      ? [
+          `/var/cache/embed-ide/core-cache-nolto/${cacheSlug}/core`,
+          `/opt/toolchains/core-cache/${cacheSlug}/core-nolto`,
+        ]
+      : []),
+    `/opt/toolchains/core-cache/${cacheSlug}/core`,
+    `${BUILD_CACHE_DIR}/${cacheSlug}/core`,
+  ];
+  const findSource = candidates
+    .map(
+      (dir) =>
+        `  if [ -z "$CORE_SRC" ] && [ -f ${shellQuote(`${dir}/core.a`)} ]; then CORE_SRC=${shellQuote(dir)}; fi`,
+    )
+    .join("\n");
+
+  return `if [ -f ${options} ] && ${hasOwnProperty ? "! " : ""}grep -qF -e ${shellQuote(ownProperty)} ${options}; then
   rm -rf ${shellQuote(buildPath)}
 fi
-`
-    : "";
-  return `${dropOldBuild}mkdir -p ${shellQuote(buildPath)}
-CORE_CACHE=${shellQuote(`/opt/toolchains/core-cache/${cacheSlug}/core`)}
-[ -d "$CORE_CACHE" ] || CORE_CACHE=${shellQuote(`${BUILD_CACHE_DIR}/${cacheSlug}/core`)}
-if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ] && [ -d "$CORE_CACHE" ]; then
-  printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
-  mkdir -p ${core}
-  cp -r "$CORE_CACHE/." ${core}
-  find ${core} ! -name core.a -exec touch {} +
-  touch ${shellQuote(`${buildPath}/core/core.a`)}
-  FIRST_DEP=$(find ${core} -name '*.d' -size +0 | head -n 1)
-  OLD_ROOT=$( [ -z "$FIRST_DEP" ] || head -n 1 "$FIRST_DEP" | cut -d: -f1 | sed 's#/core/.*##')
-  if [ -n "$OLD_ROOT" ] && [ "$OLD_ROOT" != ${shellQuote(buildPath)} ]; then
-    find ${core} -name '*.d' -exec sed -i "s#$OLD_ROOT/#"${shellQuote(`${buildPath}/`)}"#g" {} +
+mkdir -p ${shellQuote(buildPath)}
+if [ ! -f ${shellQuote(`${buildPath}/core/core.a`)} ]; then
+  CORE_SRC=""
+${findSource}
+  if [ -n "$CORE_SRC" ]; then
+    printf '%s\\n' ${shellQuote(`[embed-ide] Seeding pre-compiled core cache for ${fqbn}...`)}
+    mkdir -p ${core}
+    cp -r "$CORE_SRC/." ${core}
+    find ${core} ! -name core.a -exec touch {} +
+    touch ${shellQuote(`${buildPath}/core/core.a`)}
+    FIRST_DEP=$(find ${core} -name '*.d' -size +0 | head -n 1)
+    OLD_ROOT=$( [ -z "$FIRST_DEP" ] || head -n 1 "$FIRST_DEP" | cut -d: -f1 | sed 's#/core/.*##')
+    if [ -n "$OLD_ROOT" ] && [ "$OLD_ROOT" != ${shellQuote(buildPath)} ]; then
+      find ${core} -name '*.d' -exec sed -i "s#$OLD_ROOT/#"${shellQuote(`${buildPath}/`)}"#g" {} +
+    fi
   fi
 fi`;
 }
@@ -853,6 +908,27 @@ function esp32LinkArgs(fqbn: string): string {
 function esp32CppFlags(fqbn: string): string {
   if (!fqbn.startsWith("esp32:")) return "";
   return `-I${boardCacheDir(fqbn)}/pch -fpch-preprocess`;
+}
+
+/**
+ * Persists a freshly compiled non-LTO core (e.g. for boards without an image
+ * core-cache like Arduino Nano) so subsequent sketches reuse it without
+ * recompiling the AVR core. Best-effort: the build has already succeeded, so a
+ * failed save must not fail the script under `set -e`.
+ */
+function buildSaveNoLtoCoreSnippet(fqbn: string, buildPath: string): string {
+  const cacheSlug = sanitizeKey(fqbn);
+  const targetDir = `/var/cache/embed-ide/core-cache-nolto/${cacheSlug}/core`;
+  const imageDir = `/opt/toolchains/core-cache/${cacheSlug}/core`;
+  return `if [ ! -f ${shellQuote(`${targetDir}/core.a`)} ] && [ ! -f ${shellQuote(`${imageDir}/core.a`)} ] && [ -f ${shellQuote(`${buildPath}/core/core.a`)} ]; then
+  TMP_CORE=${shellQuote(`/var/cache/embed-ide/core-cache-nolto/${cacheSlug}/core.tmp.$$`)}
+  {
+    mkdir -p ${shellQuote(`/var/cache/embed-ide/core-cache-nolto/${cacheSlug}`)} &&
+    rm -rf "$TMP_CORE" &&
+    cp -r ${shellQuote(`${buildPath}/core`)} "$TMP_CORE" &&
+    mv "$TMP_CORE" ${shellQuote(targetDir)}
+  } || rm -rf "$TMP_CORE" || true
+fi`;
 }
 
 function buildPlatformIOCompileScript(
@@ -1382,7 +1458,11 @@ fi
 `;
 }
 
-export function buildCompileScript(req: CompileRequest, buildPath: string): string {
+export function buildCompileScript(
+  req: CompileRequest,
+  buildPath: string,
+  { disableLto = isAvrNoLtoFqbn(req.fqbn) }: { disableLto?: boolean } = {},
+): string {
   if (req.platformio) {
     return buildPlatformIOCompileScript(req, buildPath, req.platformio);
   }
@@ -1393,11 +1473,13 @@ export function buildCompileScript(req: CompileRequest, buildPath: string): stri
   const esp32CppArgs = cppFlags
     ? `--build-property ${shellQuote(`compiler.cpp.extra_flags=${cppFlags}`)}`
     : "";
+  const noLtoArgs = disableLto ? buildAvrNoLtoPropertyArgs() : "";
+  const saveCore = disableLto ? buildSaveNoLtoCoreSnippet(req.fqbn, buildPath) : "";
 
   return `
 set -eu
 ${toolchainSetup(req.fqbn)}
-${buildCoreSeedSnippet(req.fqbn, buildPath)}
+${buildCoreSeedSnippet(req.fqbn, buildPath, disableLto)}
 ${arduinoSketchPaths(guestSketch, buildPath)}
 if [ "$SKETCH" != "$ORIGINAL_SKETCH" ]; then
   rm -rf "$SKETCH"
@@ -1409,7 +1491,8 @@ LIB_FLAG=""
 if [ -d /workspace/libraries ]; then
   LIB_FLAG="--libraries /workspace/libraries"
 fi
-/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${esp32LinkArgs(req.fqbn)} ${esp32CppArgs} $LIB_FLAG "$SKETCH"
+/opt/toolchains/bin/arduino-cli compile${verboseFlag} -j ${jobs} --fqbn ${shellQuote(req.fqbn)} --no-color --build-path ${shellQuote(buildPath)} ${esp32LinkArgs(req.fqbn)} ${esp32CppArgs} ${noLtoArgs} $LIB_FLAG "$SKETCH"
+${saveCore}
 `;
 }
 
@@ -1557,6 +1640,16 @@ export class ArduinoCliAdapter implements ToolchainAdapter {
         req.onLog?.(chunk);
       };
       exitCode = await runStreamingBash(vm, script, onLog, req.signal);
+      if (
+        exitCode !== 0 &&
+        !req.platformio &&
+        isAvrNoLtoFqbn(req.fqbn) &&
+        isAvrFlashOverflow(log)
+      ) {
+        onLog("\n[embed-ide] Sketch exceeded flash limit without LTO; retrying with LTO...\n");
+        const ltoScript = buildCompileScript(req, buildPath, { disableLto: false });
+        exitCode = await runStreamingBash(vm, ltoScript, onLog, req.signal);
+      }
       if (exitCode === 0) builds.set(buildPath, { script, inputs, log });
     }
     let stagedFileMap: Record<string, string> | undefined;

@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { KernelHandle } from "unkernel/web";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { isBuildAbortError } from "../kernel/build-abort.ts";
@@ -9,6 +13,8 @@ import {
   formatArduinoPropertyArg,
   formatSketchYaml,
   inferBoardFromUsbInfo,
+  isAvrFlashOverflow,
+  isAvrNoLtoFqbn,
   parseArduinoMemoryUsage,
   parseCompilerProblems,
   parseSketchYamlFqbn,
@@ -110,7 +116,7 @@ describe("ArduinoCliAdapter board resolution", () => {
     ).toEqual({ fqbn: "esp32:esp32:esp32s3", source: "default" });
   });
 
-  it("generates offline compile and upload scripts with /tmp/arduino-data shim", () => {
+  it("generates offline compile and upload scripts with minimal per-family data shims", () => {
     const buildPath = buildPathForProject("starter", "arduino:avr:uno");
     const compileScript = buildCompileScript(
       {
@@ -121,18 +127,23 @@ describe("ArduinoCliAdapter board resolution", () => {
       },
       buildPath,
     );
-    expect(compileScript).toContain("ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data");
+    expect(compileScript).toContain("export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr");
     expect(compileScript).toContain("ARDUINO_UPDATER_ENABLE_NOTIFICATION=false");
     expect(compileScript).toContain("ARDUINO_METRICS_ENABLED=false");
     expect(compileScript).toContain("NO_COLOR=1");
-    expect(compileScript).toContain("/tmp/arduino-data/library_index.json");
-    expect(compileScript).toContain("export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr");
+    expect(compileScript).toContain("/tmp/arduino-data-avr/library_index.json");
+    expect(compileScript).toContain("/tmp/arduino-data-avr/package_index.json");
     expect(compileScript).toContain("arduino-cli compile -j 4 --fqbn 'arduino:avr:uno' --no-color");
+    expect(compileScript).toContain(
+      "compiler.c.elf.flags={compiler.warning_flags} -Os -g -Wl,--gc-sections",
+    );
+    expect(compileScript).not.toContain("-flto");
 
     const esp32Script = buildCompileScript(
       { projectKey: "starter", sketchPath: "/blink-esp32", fqbn: "esp32:esp32:esp32", cpus: 4 },
       buildPathForProject("starter", "esp32:esp32:esp32"),
     );
+    expect(esp32Script).toContain("export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-esp32");
     expect(esp32Script).not.toContain("arduino-data-avr");
     // The quotes inside the property split it into two linker arguments.
     expect(esp32Script).toContain(
@@ -141,7 +152,8 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(esp32Script).toContain(
       "--build-property 'compiler.cpp.extra_flags=-I/opt/build-cache/esp32_esp32_esp32/pch -fpch-preprocess'",
     );
-    expect(compileScript).not.toContain("--build-property");
+    expect(compileScript).not.toContain("compiler.cpp.extra_flags");
+    expect(esp32Script).not.toContain("compiler.c.elf.flags");
   });
 
   it("strips ANSI escape sequences from compiler logs", () => {
@@ -150,7 +162,7 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(stripAnsi(colored)).toBe("Used platform arduino:avr 1.8.8");
   });
 
-  it("generates offline upload script with /tmp/arduino-data shim", () => {
+  it("generates offline upload script with minimal data shim", () => {
     const buildPath = buildPathForProject("starter", "arduino:avr:uno");
 
     const uploadScript = buildUploadScript(
@@ -162,10 +174,10 @@ describe("ArduinoCliAdapter board resolution", () => {
       },
       buildPath,
     );
-    expect(uploadScript).toContain("ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data");
+    expect(uploadScript).toContain("export ARDUINO_DIRECTORIES_DATA=/tmp/arduino-data-avr");
     expect(uploadScript).toContain("ARDUINO_UPDATER_ENABLE_NOTIFICATION=false");
     expect(uploadScript).toContain("ARDUINO_METRICS_ENABLED=false");
-    expect(uploadScript).toContain("/tmp/arduino-data/library_index.json");
+    expect(uploadScript).toContain("/tmp/arduino-data-avr/library_index.json");
     expect(uploadScript).toContain("arduino-cli upload --fqbn 'arduino:avr:uno' -p '/dev/ttyACM0'");
   });
 
@@ -536,5 +548,122 @@ describe("ArduinoCliAdapter board resolution", () => {
     expect(killMock).toHaveBeenCalledWith("SIGTERM");
     // Only the look at the workspace before the build.
     expect(vm.exec).toHaveBeenCalledTimes(1);
+  });
+
+  it("identifies Uno/Nano non-LTO targets and AVR flash overflow errors", () => {
+    expect(isAvrNoLtoFqbn("arduino:avr:uno")).toBe(true);
+    expect(isAvrNoLtoFqbn("arduino:avr:nano")).toBe(true);
+    expect(isAvrNoLtoFqbn("arduino:avr:nano:cpu=atmega328old")).toBe(true);
+    expect(isAvrNoLtoFqbn("arduino:avr:mega")).toBe(false);
+    expect(isAvrNoLtoFqbn("esp32:esp32:esp32")).toBe(false);
+
+    expect(isAvrFlashOverflow("Sketch too big; see https://support.arduino.cc/")).toBe(true);
+    expect(isAvrFlashOverflow("region `text' overflowed by 412 bytes")).toBe(true);
+    expect(isAvrFlashOverflow("section `.text' will not fit in region `text'")).toBe(true);
+    expect(isAvrFlashOverflow("error: expected ';' before '}' token")).toBe(false);
+  });
+
+  it("retries with LTO on flash overflow only, and reuses the result", async () => {
+    const scripts: string[] = [];
+    const responses: Array<{ code: number; stderr?: string }> = [
+      { code: 1, stderr: "region `text' overflowed by 256 bytes\n" },
+      { code: 0 },
+      { code: 1, stderr: "sketch.ino:1:1: error: expected ';'\n" },
+    ];
+
+    const makeStream = (text?: string) =>
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          if (text) c.enqueue(new TextEncoder().encode(text));
+          c.close();
+        },
+      });
+
+    const vm = {
+      spawn: vi.fn(async (_cmd: string, args: string[]) => {
+        scripts.push(args[1] ?? "");
+        const next = responses.shift() ?? { code: 0 };
+        return {
+          pid: 1,
+          exitCode: next.code,
+          version: 1,
+          features: 0,
+          stdin: new WritableStream(),
+          stdout: makeStream(),
+          stderr: makeStream(next.stderr),
+          kill: vi.fn(),
+          close: vi.fn(async () => {}),
+          ended: Promise.resolve({ type: "exit" as const, code: next.code }),
+        };
+      }),
+      exec: vi.fn(async () => ({ exitCode: 0, stdout: "files" })),
+    } as unknown as KernelHandle;
+
+    const adapter = new ArduinoCliAdapter();
+
+    const logs: string[] = [];
+    const big = {
+      projectKey: "proj",
+      sketchPath: "/big-sketch",
+      fqbn: "arduino:avr:nano",
+      onLog: (chunk: string) => logs.push(chunk),
+    };
+    expect((await adapter.compile(vm, big)).exitCode).toBe(0);
+    expect(scripts).toHaveLength(2);
+    expect(scripts[0]).toContain("--build-property 'compiler.c.elf.flags=");
+    expect(scripts[1]).not.toContain("--build-property");
+    expect(logs.join("")).toContain("retrying with LTO");
+
+    expect((await adapter.compile(vm, big)).exitCode).toBe(0);
+    expect(scripts).toHaveLength(2);
+
+    const syntaxErr = await adapter.compile(vm, {
+      projectKey: "proj",
+      sketchPath: "/broken",
+      fqbn: "arduino:avr:uno",
+    });
+    expect(syntaxErr.exitCode).toBe(1);
+    expect(scripts).toHaveLength(3);
+  });
+
+  it("treats saving the non-LTO core as best-effort without hiding compiler failures", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "embed-ide-core-save-"));
+    try {
+      const buildPath = "/var/cache/embed-ide/proj-nano";
+      const script = buildCompileScript(
+        { projectKey: "proj", sketchPath: "/blink", fqbn: "arduino:avr:nano" },
+        buildPath,
+      ).replace(/\/(?:opt\/toolchains|var\/cache|workspace|tmp)(?=\/)/g, (dir) => root + dir);
+      const cacheRoot = path.join(root, "var/cache/embed-ide/core-cache-nolto");
+      const cli = path.join(root, "opt/toolchains/bin/arduino-cli");
+      mkdirSync(path.dirname(cli), { recursive: true });
+      mkdirSync(path.join(root, "workspace/blink"), { recursive: true });
+      mkdirSync(path.join(root, "tmp"));
+      mkdirSync(path.dirname(cacheRoot), { recursive: true });
+      writeFileSync(path.join(root, "workspace/blink/blink.ino"), "");
+      writeFileSync(
+        cli,
+        `#!/bin/sh\nmkdir -p '${root}${buildPath}/core'\n: > '${root}${buildPath}/core/core.a'\nexit "$FAKE_CLI_EXIT"\n`,
+      );
+      chmodSync(cli, 0o755);
+      const run = (cliExit: number) =>
+        spawnSync("bash", ["-c", script], {
+          env: { ...process.env, FAKE_CLI_EXIT: String(cliExit) },
+          encoding: "utf8",
+        });
+
+      // A regular file where the cache directory belongs makes mkdir fail.
+      writeFileSync(cacheRoot, "");
+      const unsaved = run(0);
+      expect(unsaved.stderr).toContain("mkdir");
+      expect(unsaved.status).toBe(0);
+      expect(run(3).status).toBe(3);
+
+      rmSync(cacheRoot);
+      expect(run(0).status).toBe(0);
+      expect(existsSync(path.join(cacheRoot, "arduino_avr_nano/core/core.a"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
