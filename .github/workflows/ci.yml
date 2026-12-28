@@ -15,10 +15,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skip heavy VM e2e jobs on docs-only PRs while still running `ci` (format, lint, unit tests, build).
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      e2e: ${{ steps.filter.outputs.e2e }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          changed=$(gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --jq '.[].filename')
+          if echo "$changed" | grep -qvE '^(README\.md|AGENTS\.md|LICENSE|skills-lock\.json|docs/|\.agents/|\.claude/|scripts/)'; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Boots the real VM from the public images, so it needs the network. Separate from `ci` so that
   # an image or network outage can't block a deploy.
   e2e:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -26,7 +47,8 @@ jobs:
       matrix:
         include:
           - { name: first run, browser: chromium, args: --project=chromium first-run }
-          - { name: Safari, browser: webkit, args: --project=safari --project=iphone }
+          - { name: Safari, browser: webkit, args: --project=safari }
+          - { name: iPhone, browser: webkit, args: --project=iphone }
           - { name: Android, browser: chromium, args: --project=android }
           - { name: ESP32, browser: chromium, args: --project=chromium -g ESP32 }
           - { name: Rust, browser: chromium, args: --project=chromium -g Rust }
@@ -36,7 +58,17 @@ jobs:
       - uses: voidzero-dev/setup-vp@v1.22.0
         with:
           node-version: "26"
-      - run: vp exec playwright install --with-deps --no-shell ${{ matrix.browser }}
+          cache: true
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ matrix.browser }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: vp exec playwright install --no-shell ${{ matrix.browser }}
+      - if: matrix.browser == 'webkit'
+        run: vp exec playwright install-deps webkit
       - run: vp exec playwright test -c e2e ${{ matrix.args }}
   ci:
     runs-on: ubuntu-latest
@@ -47,6 +79,7 @@ jobs:
       - uses: voidzero-dev/setup-vp@v1.22.0
         with:
           node-version: "26"
+          cache: true
       - run: vp check
       - run: vp test run
       - if: github.ref != 'refs/heads/staging'
