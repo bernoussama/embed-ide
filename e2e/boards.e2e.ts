@@ -3,6 +3,12 @@ import { expect, test, type Page } from "@playwright/test";
 const BOOT_TIMEOUT_MS = 90_000;
 
 async function openFromStartScreen(page: Page, name: RegExp) {
+  if (process.env.CI) {
+    // Dedicated 4-vCPU CI runners default to half (2 CPUs); use all 4 for heavy board compiles.
+    await page.addInitScript(() => {
+      localStorage.setItem("embed-ide:unkernel-settings:v1", JSON.stringify({ cpus: 4 }));
+    });
+  }
   await page.goto("/");
   await page.getByRole("button", { name }).click();
   const verify = page.getByRole("button", { name: "Verify", exact: true });
