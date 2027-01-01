@@ -87,4 +87,4 @@ First builds are faster with the optional build cache image, which holds compile
 
 ## License
 
-embed-ide is MIT licensed. The bundled unkernel kernel and busybox are GPL-2.0-only. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+The embed-ide source code is [MIT licensed](LICENSE). Bundled third-party components keep their own licenses; the unkernel kernel and busybox, for example, are GPL-2.0-only. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
