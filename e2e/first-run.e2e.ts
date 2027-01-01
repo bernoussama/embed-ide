@@ -25,7 +25,8 @@ test("a fresh checkout boots, compiles an example and runs it in the simulator",
 test("a failed image download explains itself and Retry recovers", async ({ page }) => {
   await page.route("**/distros/**", (route) => route.abort("internetdisconnected"));
   await page.goto("/");
-  const alert = page.getByRole("alert");
+  // Monaco adds its own empty alert regions, so match the one with the error.
+  const alert = page.getByRole("alert").filter({ hasText: "Check your connection" }).first();
   await expect(alert).toContainText("Check your connection", { timeout: BOOT_TIMEOUT_MS });
 
   await page.unroute("**/distros/**");

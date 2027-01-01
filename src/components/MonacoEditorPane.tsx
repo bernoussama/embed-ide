@@ -1,11 +1,12 @@
 import type { EditorTab } from "../editor/document-session.ts";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
 import type { KernelHandle } from "unkernel/web";
 import { Button, cx, IconButton } from "../ui/primitives.tsx";
 import {
   CheckIcon,
   ChevronRightIcon,
+  ChipIcon,
   CloseIcon,
   fileExtensionBadge,
   SaveIcon,
@@ -44,6 +45,15 @@ interface MonacoEditorPaneProps {
   showRunActions: boolean;
   uploadLabel?: string;
   uploadDisabledReason?: string | null;
+  /** Welcome page shown as the first tab, over the editor, while it is open. */
+  welcome?: WelcomeTab | null;
+}
+
+export interface WelcomeTab {
+  active: boolean;
+  onSelect: () => void;
+  onClose: () => void;
+  content: ReactNode;
 }
 
 // Local floppy-disk glyph; icons.tsx has no save icon.
@@ -164,7 +174,9 @@ export function MonacoEditorPane({
   showRunActions,
   uploadLabel = "Upload",
   uploadDisabledReason,
+  welcome,
 }: MonacoEditorPaneProps) {
+  const welcomeActive = welcome?.active === true;
   const [tabMenu, setTabMenu] = useState<{ path: string; x: number; y: number } | null>(null);
   const closeTabMenu = useCallback(() => setTabMenu(null), []);
   // Resolved on each render so actions use the tab's current content.
@@ -177,13 +189,42 @@ export function MonacoEditorPane({
       {/* 35px tab strip with editor actions on the right */}
       <div className="flex h-[35px] shrink-0 items-stretch justify-between border-b border-border bg-chrome/40">
         <div className="flex min-w-0 items-stretch overflow-x-auto">
-          {tabs.length === 0 ? (
+          {welcome && (
+            <div
+              className={cx(
+                "group relative flex h-[35px] shrink-0 items-center gap-1.5 border-r border-border px-3 text-ui",
+                welcomeActive ? "bg-card text-fg-bright" : "text-fg-muted hover:text-fg",
+              )}
+            >
+              {welcomeActive && <span className="absolute inset-x-0 top-0 h-px bg-accent" />}
+              <button
+                type="button"
+                onClick={welcome.onSelect}
+                className="flex items-center gap-1.5"
+              >
+                <ChipIcon size={13} className="text-accent-fg" />
+                <span>Welcome</span>
+              </button>
+              <button
+                type="button"
+                onClick={welcome.onClose}
+                className={cx(
+                  "rounded-ctl p-0.5 text-fg-muted hover:bg-white/10 hover:text-fg-bright",
+                  !welcomeActive && "opacity-0 group-hover:opacity-100",
+                )}
+                aria-label="Close Welcome"
+              >
+                <CloseIcon size={12} />
+              </button>
+            </div>
+          )}
+          {tabs.length === 0 && !welcome ? (
             <span className="flex items-center px-3 text-xs text-fg-muted">
               Select a file from the explorer
             </span>
           ) : (
             tabs.map((tab) => {
-              const isActive = tab.path === activePath;
+              const isActive = !welcomeActive && tab.path === activePath;
               const isDirty = tab.content !== tab.savedContent;
               const badge = fileExtensionBadge(tab.name);
               return (
@@ -234,7 +275,7 @@ export function MonacoEditorPane({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5 px-2">
+        <div className={cx("flex shrink-0 items-center gap-0.5 px-2", welcomeActive && "hidden")}>
           {activeTab && activeTab.content !== activeTab.savedContent && (
             <IconButton
               label="Save active file (Ctrl/⌘S)"
@@ -297,55 +338,62 @@ export function MonacoEditorPane({
         />
       )}
 
-      {/* 22px breadcrumbs */}
-      <div className="flex h-[22px] shrink-0 items-center gap-1 border-b border-border px-3 text-xs text-fg-muted">
-        <span className="truncate">{workspaceLabel}</span>
-        {breadcrumbSegments.map((seg, idx) => (
-          <span key={`${seg}-${idx}`} className="flex items-center gap-1">
-            <ChevronRightIcon size={12} className="opacity-60" />
-            <span className={idx === breadcrumbSegments.length - 1 ? "text-fg" : undefined}>
-              {seg}
-            </span>
-          </span>
-        ))}
-      </div>
-
-      {activeTab?.externalConflict && (
-        <div className="flex items-center justify-between gap-3 border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
-          <span>
-            <strong>{activeTab.path}</strong> changed on disk while you have unsaved edits.
-          </span>
-          <div className="flex items-center gap-2">
-            <Button variant="primary" onClick={() => onResolveConflict(activeTab.path, "reload")}>
-              Reload from disk
-            </Button>
-            <Button onClick={() => onResolveConflict(activeTab.path, "keep")}>Keep mine</Button>
-          </div>
-        </div>
-      )}
-
-      <div className="relative min-h-0 flex-1">
-        <Suspense fallback={<InstantCodeFallback tab={activeTab} />}>
-          <MonacoCanvas
-            tabs={tabs}
-            activePath={activePath}
-            hasActiveTab={activeTab !== null}
-            arduinoProjectDir={arduinoProjectDir}
-            cppProject={cppProject}
-            getSourceAccess={getSourceAccess}
-            getKernel={getKernel}
-            getTargetFamily={getTargetFamily}
-            onStatus={onStatus}
-            onChangeContent={onChangeContent}
-            onSaveFile={onSaveFile}
-            onCursorChange={onCursorChange}
-          />
-        </Suspense>
-        {!activeTab && (
-          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-ui text-fg-muted">
-            <span>Open a file in the Explorer or press ⌘P to open a sketch file.</span>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {welcomeActive && (
+          <div className="absolute inset-0 z-10 flex min-h-0 flex-col bg-card">
+            {welcome.content}
           </div>
         )}
+        {/* 22px breadcrumbs */}
+        <div className="flex h-[22px] shrink-0 items-center gap-1 border-b border-border px-3 text-xs text-fg-muted">
+          <span className="truncate">{workspaceLabel}</span>
+          {breadcrumbSegments.map((seg, idx) => (
+            <span key={`${seg}-${idx}`} className="flex items-center gap-1">
+              <ChevronRightIcon size={12} className="opacity-60" />
+              <span className={idx === breadcrumbSegments.length - 1 ? "text-fg" : undefined}>
+                {seg}
+              </span>
+            </span>
+          ))}
+        </div>
+
+        {activeTab?.externalConflict && (
+          <div className="flex items-center justify-between gap-3 border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-fg">
+            <span>
+              <strong>{activeTab.path}</strong> changed on disk while you have unsaved edits.
+            </span>
+            <div className="flex items-center gap-2">
+              <Button variant="primary" onClick={() => onResolveConflict(activeTab.path, "reload")}>
+                Reload from disk
+              </Button>
+              <Button onClick={() => onResolveConflict(activeTab.path, "keep")}>Keep mine</Button>
+            </div>
+          </div>
+        )}
+
+        <div className="relative min-h-0 flex-1">
+          <Suspense fallback={<InstantCodeFallback tab={activeTab} />}>
+            <MonacoCanvas
+              tabs={tabs}
+              activePath={activePath}
+              hasActiveTab={activeTab !== null}
+              arduinoProjectDir={arduinoProjectDir}
+              cppProject={cppProject}
+              getSourceAccess={getSourceAccess}
+              getKernel={getKernel}
+              getTargetFamily={getTargetFamily}
+              onStatus={onStatus}
+              onChangeContent={onChangeContent}
+              onSaveFile={onSaveFile}
+              onCursorChange={onCursorChange}
+            />
+          </Suspense>
+          {!activeTab && (
+            <div className="flex h-full flex-col items-center justify-center gap-1.5 text-ui text-fg-muted">
+              <span>Open a file in the Explorer or press ⌘P to open a sketch file.</span>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
