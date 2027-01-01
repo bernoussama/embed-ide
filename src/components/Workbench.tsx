@@ -472,6 +472,11 @@ export function Workbench() {
       parseShareHash(window.location.hash) === null &&
       shouldShowStartScreen(initialHintRef.current ?? null),
   );
+  // Desktop shows the start screen as a Welcome editor tab; closing the tab removes it.
+  const [welcomeOpen, setWelcomeOpen] = useState(showStart);
+  useEffect(() => {
+    if (showStart) setWelcomeOpen(true);
+  }, [showStart]);
   // Example path whose tour starts once its board resolves (set by Pin's offer).
   const [pendingTour, setPendingTour] = useState<string | null>(null);
   // Lets the start screen offer "back to the examples" only after someone has used them.
@@ -1642,6 +1647,7 @@ export function Workbench() {
       const paths = [...imported.keys()];
       await refreshTreeAndOpenTabs(workspace, paths);
       if (paths[0]) {
+        setShowStart(false);
         await openFile(paths[0]);
       }
       setStatusNotice(
@@ -1808,8 +1814,10 @@ export function Workbench() {
         }
         return configRevisionRef.current;
       } catch (error) {
-        if (error instanceof DocumentConflict && workspaceRef.current === workspace)
+        if (error instanceof DocumentConflict && workspaceRef.current === workspace) {
+          setShowStart(false);
           setActivePath(error.path);
+        }
         throw error;
       }
     },
@@ -1845,6 +1853,7 @@ export function Workbench() {
     saveWorkspaceSessionHint({ kind: "local", name: handle.name });
     setNeedsLocalReconnect(false);
     setRecentRecord({ id: "last-workspace", name: handle.name, handle, updatedAt: Date.now() });
+    setShowStart(false);
     setWorkspace(project);
     trackEvent("project_created", { kind: options.kind });
     setStatusNotice(
@@ -2656,6 +2665,7 @@ export function Workbench() {
   const handleSelectProblem = useCallback(
     (problem: CompilerProblem) => {
       if (allFilePaths.includes(problem.file)) {
+        setShowStart(false);
         void openFile(problem.file);
       } else {
         setStatusNotice(`Outside workspace: ${problem.file}:${problem.line}`);
@@ -2781,7 +2791,8 @@ export function Workbench() {
   // Global VS Code keyboard shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showStart) return;
+      // Phones show the start screen alone; on desktop it is a tab and the layout still responds.
+      if (showStart && isNarrow) return;
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === "Escape" && quickOpen) {
         e.preventDefault();
@@ -2810,7 +2821,7 @@ export function Workbench() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [buildBlockedReason, handleBuild, isBusy, isVmReady, quickOpen, showStart]);
+  }, [buildBlockedReason, handleBuild, isBusy, isNarrow, isVmReady, quickOpen, showStart]);
 
   // Ctrl/⌘+U uploads, as in Arduino IDE. Capture phase so it wins over Monaco's
   // Cursor Undo binding and the browser's view-source shortcut.
@@ -2920,12 +2931,13 @@ export function Workbench() {
       workspaceLabel={workspace.label}
       entries={tree}
       openTabs={tabs}
-      activePath={activePath}
+      activePath={showStart && !isNarrow ? null : activePath}
       hasDirectoryPicker={Boolean(caps?.hasDirectoryPicker)}
       onOpenFolder={() => void handleOpenLocalFolder()}
       onImportFilesClick={() => fileInputRef.current?.click()}
       onDropFiles={(files) => void handleImportFiles(files)}
       onSelectFile={(p) => {
+        setShowStart(false);
         void openFile(p);
         setMobileTab("code");
       }}
@@ -2933,10 +2945,41 @@ export function Workbench() {
       onCreateFile={async (newPath) => {
         await workspace.createFile(newPath, "");
         await refreshTreeAndOpenTabs(workspace, [newPath]);
+        setShowStart(false);
         await openFile(newPath);
       }}
       onRefresh={() => void refreshTreeAndOpenTabs(workspace)}
       onSearchWorkspace={handleSearchWorkspace}
+    />
+  );
+  const startScreen = (
+    <StartScreen
+      onPick={(option) => void handleStartOption(option)}
+      onBlank={() => openGeneratedProject("sketch", createBlankSketchFiles())}
+      onOpenFolder={() => void handleOpenLocalFolder()}
+      onOpenZip={() => zipInputRef.current?.click()}
+      recent={recentProjects}
+      notice={statusNotice}
+      toolsError={vmProblem}
+      onRetryTools={() => void rebootVm(machineSettings)}
+      status={
+        caps && !caps.support.ok ? (
+          <span>
+            This browser can&apos;t run the build tools ({caps.support.problems.join(", ")}). Use
+            Chrome/Edge 137+, Firefox 153+, or Safari 27+.
+          </span>
+        ) : vmProblem || vmDeferred ? null : runtimeState.status === "ready" ? (
+          <span className="flex items-center gap-1.5">
+            <StatusDot tone="ok" />
+            Build tools ready
+          </span>
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <StatusDot tone="warn" pulse />
+            Starting build tools…
+          </span>
+        )
+      }
     />
   );
   const editorPane = (
@@ -2958,7 +3001,10 @@ export function Workbench() {
         return null;
       }}
       onStatus={(message) => setStatusNotice(message)}
-      onSelectTab={setActivePath}
+      onSelectTab={(p) => {
+        setShowStart(false);
+        setActivePath(p);
+      }}
       onCloseTab={closeTab}
       onChangeContent={(filePath, value) => {
         if (isExamplesWorkspace && examplesNote === "off") setExamplesNote("on");
@@ -2979,6 +3025,19 @@ export function Workbench() {
       showRunActions={!isNarrow && !(showRightInspector && rightTab === "hardware")}
       uploadLabel={cargoManifest ? "Save UF2…" : "Upload"}
       uploadDisabledReason={flashReason}
+      welcome={
+        !isNarrow && welcomeOpen
+          ? {
+              active: showStart,
+              onSelect: () => setShowStart(true),
+              onClose: () => {
+                setWelcomeOpen(false);
+                setShowStart(false);
+              },
+              content: startScreen,
+            }
+          : null
+      }
       onDownloadFile={
         !workspace.isLocal ? (tab) => downloadTextFile(tab.name, tab.content) : undefined
       }
@@ -2986,7 +3045,7 @@ export function Workbench() {
   );
   const examplesNotice = (
     <>
-      {isExamplesWorkspace && examplesNote === "on" && activeTab && (
+      {isExamplesWorkspace && examplesNote === "on" && activeTab && !showStart && (
         <div className="m-2 flex shrink-0 items-center gap-2 rounded-ctl border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-xs">
           <span className="min-w-0 flex-1">
             Changes to examples are lost when you reload the page.
@@ -3062,35 +3121,8 @@ export function Workbench() {
   );
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-chrome text-ui text-fg">
-      {showStart ? (
-        <StartScreen
-          onPick={(option) => void handleStartOption(option)}
-          onBlank={() => openGeneratedProject("sketch", createBlankSketchFiles())}
-          onOpenFolder={() => void handleOpenLocalFolder()}
-          onOpenZip={() => zipInputRef.current?.click()}
-          recent={recentProjects}
-          notice={statusNotice}
-          toolsError={vmProblem}
-          onRetryTools={() => void rebootVm(machineSettings)}
-          status={
-            caps && !caps.support.ok ? (
-              <span>
-                This browser can&apos;t run the build tools ({caps.support.problems.join(", ")}).
-                Use Chrome/Edge 137+, Firefox 153+, or Safari 27+.
-              </span>
-            ) : vmProblem || vmDeferred ? null : runtimeState.status === "ready" ? (
-              <span className="flex items-center gap-1.5">
-                <StatusDot tone="ok" />
-                Build tools ready
-              </span>
-            ) : (
-              <span className="flex items-center gap-1.5">
-                <StatusDot tone="warn" pulse />
-                Starting build tools…
-              </span>
-            )
-          }
-        />
+      {showStart && isNarrow ? (
+        startScreen
       ) : isNarrow ? (
         <MobileWorkbench
           tab={mobileTab}
@@ -3728,6 +3760,7 @@ export function Workbench() {
                 onChange={(e) => setQuickQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && quickMatches[0]) {
+                    setShowStart(false);
                     void openFile(quickMatches[0]);
                     setQuickOpen(false);
                   } else if (e.key === "Escape") {
@@ -3754,6 +3787,7 @@ export function Workbench() {
                         key={p}
                         type="button"
                         onClick={() => {
+                          setShowStart(false);
                           void openFile(p);
                           setQuickOpen(false);
                         }}

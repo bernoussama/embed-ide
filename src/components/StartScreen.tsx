@@ -46,10 +46,16 @@ export function StartScreen({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <main className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-4 pt-[10vh] pb-10">
-        <div className="flex items-center gap-1.5 text-ui font-semibold text-fg-bright">
-          <ChipIcon size={16} className="text-accent-fg" />
-          embed-ide
-        </div>
+        <header className="grid gap-1.5">
+          <h1 className="flex items-center gap-2 text-2xl font-semibold text-fg-bright">
+            <ChipIcon size={22} className="text-accent-fg" />
+            embed-ide
+          </h1>
+          <p className="text-ui text-fg-muted">
+            Write, compile and flash Arduino firmware in the browser. Linux and the toolchains run
+            in this tab, so there is nothing to install.
+          </p>
+        </header>
 
         <form
           className="grid gap-2.5"
@@ -58,7 +64,7 @@ export function StartScreen({
             if (searching && shown[0]) onPick(shown[0]);
           }}
         >
-          <label htmlFor="start-query" className="text-xl font-semibold text-fg-bright">
+          <label htmlFor="start-query" className="text-sm font-semibold text-fg-bright">
             What are you building?
           </label>
           <TextInput
