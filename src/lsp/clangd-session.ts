@@ -1,6 +1,7 @@
 import { workspacePath, toGuestPath } from "../fs/guest-path.ts";
 import type { KernelHandle, Subprocess } from "unkernel/web";
 import type { CppProjectContext, CppSourceAccess } from "../editor/cpp-index.ts";
+import { formatDownloadProgress } from "../kernel/boot-progress.ts";
 import { resolveImageAssetUrl } from "../kernel/runtime.ts";
 import {
   encodeMessage,
@@ -514,6 +515,47 @@ function guardedStartup<T>(
   });
 }
 
+const PROGRESS_STEP_BYTES = 512 * 1024;
+
+async function readResponseBytes(
+  response: Response,
+  onProgress?: (loadedBytes: number, totalBytes: number) => void,
+): Promise<Uint8Array> {
+  const totalBytes = Number(response.headers?.get("content-length") ?? "0") || 0;
+  if (!response.body || typeof response.body.getReader !== "function") {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    onProgress?.(bytes.byteLength, totalBytes || bytes.byteLength);
+    return bytes;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loadedBytes = 0;
+  let lastReportedBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      chunks.push(value);
+      loadedBytes += value.byteLength;
+      if (loadedBytes - lastReportedBytes >= PROGRESS_STEP_BYTES) {
+        lastReportedBytes = loadedBytes;
+        onProgress?.(loadedBytes, totalBytes);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  onProgress?.(loadedBytes, totalBytes);
+  const out = new Uint8Array(loadedBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 async function ensureInstalled(
   vm: KernelHandle,
   fetchImpl: typeof fetch,
@@ -527,7 +569,9 @@ async function ensureInstalled(
   if (!response.ok) {
     throw new Error(`clangd download failed (${response.status})`);
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = await readResponseBytes(response, (loadedBytes, totalBytes) => {
+    onStatus?.(`Downloading clangd… ${formatDownloadProgress({ loadedBytes, totalBytes })}`);
+  });
   onStatus?.("Installing clangd…");
   const unpack = await vm.exec(
     "bash",

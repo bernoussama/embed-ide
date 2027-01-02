@@ -36,9 +36,12 @@ export function suggestCpuCount(
 }
 
 export function suggestMemoryMiB(deviceMemoryGb?: number): number {
-  if (deviceMemoryGb === undefined || !Number.isFinite(deviceMemoryGb) || deviceMemoryGb > 4) {
-    return 2048;
+  // Firefox and Safari omit navigator.deviceMemory; default conservatively to 1 GiB so
+  // laptops and mobile tabs do not hit a 2 GiB WebAssembly.Memory spike at cold boot.
+  if (deviceMemoryGb === undefined || !Number.isFinite(deviceMemoryGb)) {
+    return 1024;
   }
+  if (deviceMemoryGb > 4) return 2048;
   if (deviceMemoryGb <= 1) return 128;
   if (deviceMemoryGb <= 2) return 256;
   return 1024;

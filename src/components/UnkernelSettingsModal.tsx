@@ -11,6 +11,7 @@ import {
   type MachineSettings,
 } from "../kernel/machine-settings.ts";
 import type { BrowserCapabilities, KernelRuntimeState } from "../kernel/runtime.ts";
+import { isClangdEnabled, setClangdEnabled } from "../lsp/clangd-preference.ts";
 import { Button, StatusDot } from "../ui/primitives.tsx";
 import { CloseIcon } from "./icons.tsx";
 
@@ -58,6 +59,7 @@ export function UnkernelSettingsModal({
   });
 
   const [draft, setDraft] = useState<MachineSettings>(initialResolved);
+  const [clangdEnabled, setClangdEnabledState] = useState<boolean>(() => isClangdEnabled());
 
   useEffect(() => {
     if (!open) return;
@@ -68,6 +70,7 @@ export function UnkernelSettingsModal({
         smpBlocked,
       }),
     );
+    setClangdEnabledState(isClangdEnabled());
   }, [open, currentSettings, hwConcurrency, deviceMemory, smpBlocked]);
 
   useEffect(() => {
@@ -328,6 +331,28 @@ export function UnkernelSettingsModal({
                 {draft.cpus > 1
                   ? "Required when CPUs > 1 so the UI stays responsive."
                   : "Keeps UI responsive and enables OPFS / multi-core SMP."}
+              </div>
+            </div>
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-ctl border border-border bg-card p-3 hover:border-border-strong sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={clangdEnabled}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setClangdEnabledState(next);
+                setClangdEnabled(next);
+              }}
+              className="mt-0.5 accent-accent"
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-fg-bright">
+                C++ Language Server (clangd)
+              </div>
+              <div className="text-[11px] text-fg-muted">
+                Opt-in compiler-backed C++ IntelliSense. Downloads ~91 MB once into the VM on next
+                hover or completion. Basic Arduino and C++ completions work without it.
               </div>
             </div>
           </label>

@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   INSECURE_CONTEXT_NOTICE,
   NO_FLASH_NOTICE,
   type BrowserNoticeKind,
 } from "../browser/capabilities.ts";
 import { dismissBrowserNotice, isBrowserNoticeDismissed } from "../browser/notice-storage.ts";
+import { trackEventOnce } from "../telemetry/umami.ts";
 import { Button, Callout, IconButton, Panel } from "../ui/primitives.tsx";
 import { CloseIcon } from "./icons.tsx";
 
@@ -33,6 +34,10 @@ export function BrowserNotice({ kind }: { kind: BrowserNoticeKind }) {
 
 /** Full-page message for browsers without WebAssembly JSPI. */
 export function UnsupportedBrowserPage({ onTrySimulator }: { onTrySimulator: () => void }) {
+  useEffect(() => {
+    trackEventOnce("browser_unsupported", { reason: "no_jspi" });
+  }, []);
+
   return (
     <main className="grid h-dvh place-items-center bg-chrome p-4 text-ui text-fg">
       <Panel className="w-full max-w-md p-6">

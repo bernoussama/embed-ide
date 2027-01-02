@@ -350,31 +350,38 @@ export class EmbeddedKernelRuntime {
   }
 
   async #mountToolchains(vm: KernelHandle): Promise<void> {
+    // Run root mount setup under a single sudo invocation to avoid repeated sudo/PAM forks
+    // during cold Wasm boot, and stop scanning block devices once both labels are found.
     const res = await vm.exec("bash", [
       "-lc",
       `set -eu
-       sudo mkdir -p /opt/toolchains /var/cache/embed-ide /tmp/arduino-user /tmp/arduino-dl
-       sudo chown -R user:user /var/cache/embed-ide /tmp/arduino-user /tmp/arduino-dl
-       if ! mountpoint -q /opt/toolchains 2>/dev/null; then
-         FOUND=""
-         for b in /sys/class/block/wd*; do
-           [ -e "$b" ] || continue
-           dev=/dev/\${b##*/}
-           lbl=$(sudo dd if="$dev" bs=8 skip=136 count=2 2>/dev/null | tr -d '\\0' || true)
-           case "$lbl" in
-             embedtc) FOUND="$dev" ;;
-             ${BUILD_CACHE_LABEL})
-               sudo mkdir -p ${BUILD_CACHE_DIR}
-               sudo mount -t erofs -o ro "$dev" ${BUILD_CACHE_DIR} || true
-               ;;
-           esac
-         done
-         if [ -z "$FOUND" ]; then
-           echo "Could not locate embedtc toolchain block device" >&2
-           exit 1
+       sudo bash -ec '
+         mkdir -p /opt/toolchains /var/cache/embed-ide /tmp/arduino-user /tmp/arduino-dl
+         chown -R user:user /var/cache/embed-ide /tmp/arduino-user /tmp/arduino-dl
+         if ! mountpoint -q /opt/toolchains 2>/dev/null; then
+           FOUND=""
+           CACHE_DEV=""
+           for b in /sys/class/block/wd*; do
+             [ -e "$b" ] || continue
+             dev=/dev/\${b##*/}
+             lbl=$(dd if="$dev" bs=8 skip=136 count=2 2>/dev/null | tr -d "\\0" || true)
+             case "$lbl" in
+               embedtc) FOUND="$dev" ;;
+               ${BUILD_CACHE_LABEL}) CACHE_DEV="$dev" ;;
+             esac
+             [ -n "$FOUND" ] && [ -n "$CACHE_DEV" ] && break
+           done
+           if [ -z "$FOUND" ]; then
+             echo "Could not locate embedtc toolchain block device" >&2
+             exit 1
+           fi
+           mount -t erofs -o ro "$FOUND" /opt/toolchains
+           if [ -n "$CACHE_DEV" ]; then
+             mkdir -p ${BUILD_CACHE_DIR}
+             mount -t erofs -o ro "$CACHE_DEV" ${BUILD_CACHE_DIR} || true
+           fi
          fi
-         sudo mount -t erofs -o ro "$FOUND" /opt/toolchains
-       fi
+       '
        test -x /opt/toolchains/bin/arduino-cli
        mkdir -p /tmp/arduino-data
        for f in /opt/toolchains/arduino15/*; do
