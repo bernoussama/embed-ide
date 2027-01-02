@@ -117,6 +117,8 @@ import { buildRp2040Rust, findCargoManifest, RP2040_ZERO_BOARD } from "../toolch
 import { detectLanguageLabel } from "../editor/languages.ts";
 import { shellQuote } from "../lsp/paths.ts";
 import { readBuiltHex } from "../simulator/build-hex.ts";
+import { findPrebuiltExample } from "../simulator/prebuilt.ts";
+import { usePrebuiltExample } from "../simulator/use-prebuilt-example.ts";
 import { useSimulator } from "../simulator/use-simulator.ts";
 import { useWorkspaceDiagram } from "../simulator/use-workspace-diagram.ts";
 import { BottomDrawer, type BottomTab } from "./BottomDrawer.tsx";
@@ -688,6 +690,16 @@ export function Workbench() {
     hex: string;
   } | null>(null);
   const simulatableBuild = lastBuild?.identity === identity ? lastBuild : null;
+  const prebuiltProgram = usePrebuiltExample({
+    workspace,
+    paths: allFilePaths,
+    tabs,
+    sketchDir,
+    fqbn: boardResolution.fqbn,
+  });
+  // The simulator runs without the VM, so a program survives the VM starting and the examples
+  // workspace being replaced by its mountable version.
+  const simulatedWorkspace = workspace.id === STARTER_WORKSPACE_ID ? workspace.id : workspace;
   const simulator = useSimulator(
     (text) => setSerialLogs((prev) => `${prev}${text}`),
     (name) => {
@@ -701,8 +713,10 @@ export function Workbench() {
   );
   useEffect(() => {
     setLastBuildArtifact(null);
+  }, [identity]);
+  useEffect(() => {
     simulator.unload();
-  }, [identity, simulator.unload]);
+  }, [simulatedWorkspace, targetPath, activePioEnv?.name, boardResolution.fqbn, simulator.unload]);
   const rightTabs = (
     <HeaderTabs
       tabs={
@@ -2446,10 +2460,38 @@ export function Workbench() {
   ]);
 
   /**
-   * Runs the last AVR build in the simulator, building first when there is none.
-   * Resolves false when nothing could be loaded.
+   * Runs the unedited example's prebuilt program or else the last AVR build in the simulator,
+   * building first when there is neither. Resolves false when nothing could be loaded.
    */
   const handleRunInSimulator = useCallback(async (): Promise<boolean> => {
+    const run = (hex: { name: string; text: string }) => {
+      simulator.runHex(hex.text, hex.name);
+      const builtInExample =
+        !workspace.isLocal && !workspace.id.startsWith("imported:") && sketchDir !== "/"
+          ? (sketchDir.split("/").filter(Boolean).pop() ?? null)
+          : null;
+      trackEvent("simulator_started", {
+        board: normalizeBoardId(boardResolution.fqbn),
+        ...(builtInExample ? { example: builtInExample } : {}),
+      });
+    };
+    if (prebuiltProgram) {
+      // Checked again here: files can change without the editor having noticed yet.
+      const example = await findPrebuiltExample({
+        workspace,
+        paths: flattenFiles(await workspace.listTree()),
+        tabs: documents.tabs,
+        sketchDir,
+        fqbn: boardResolution.fqbn,
+      });
+      if (simulationIdentityRef.current !== identity) return false;
+      if (example === prebuiltProgram.example) {
+        setShowRightInspector(true);
+        setRightTab("simulator");
+        run(prebuiltProgram);
+        return true;
+      }
+    }
     const vm = runtimeRef.current?.vm;
     if (!vm) return false;
     if (identity !== simulationIdentityRef.current || identity.vm !== vm) return false;
@@ -2472,21 +2514,15 @@ export function Workbench() {
     try {
       const hex = await readBuiltHex(vm, hexPath);
       if (runtimeRef.current?.vm !== vm || simulationIdentityRef.current !== identity) return false;
-      simulator.runHex(hex.text, hex.name);
-      const builtInExample =
-        !workspace.isLocal && !workspace.id.startsWith("imported:") && sketchDir !== "/"
-          ? (sketchDir.split("/").filter(Boolean).pop() ?? null)
-          : null;
-      trackEvent("simulator_started", {
-        board: normalizeBoardId(boardResolution.fqbn),
-        ...(builtInExample ? { example: builtInExample } : {}),
-      });
+      run(hex);
       return true;
     } catch (error) {
       setStatusNotice(error instanceof Error ? error.message : String(error));
       return false;
     }
   }, [
+    prebuiltProgram,
+    documents,
     simulatableBuild,
     identity,
     simulator.runHex,
@@ -2726,6 +2762,7 @@ export function Workbench() {
     });
   const activeTab = tabs.find((t) => t.path === activePath) ?? null;
   const isBusy = busyAction !== null || projectDialog !== null;
+  const canRunPrebuilt = prebuiltProgram !== null && !isBusy;
   const bootWaitStatus: WaitStatusData | null =
     runtimeState.status === "booting"
       ? describeWaitStatus(runtimeState.stageLabel, bootElapsedMs, runtimeState.downloadProgress)
@@ -2752,7 +2789,7 @@ export function Workbench() {
   const mobileCanAct =
     !isBusy && !rebootingVm && !pendingMobileAction && !vmProblem && (isVmReady || vmDeferred);
   const runMobileAction = async (action: "build" | "run") => {
-    if (!isVmReady) {
+    if (!isVmReady && !(action === "run" && prebuiltProgram)) {
       setPendingMobileAction(action);
       deferredBootRef.current?.();
       return;
@@ -3028,7 +3065,9 @@ export function Workbench() {
       onToggleMonitor={() => void handleToggleMonitor()}
       serialSource={simulator.loaded ? "simulator" : "board"}
       onRunInSimulator={
-        simulatableBuild && isVmReady && !isBusy ? () => void handleRunInSimulator() : undefined
+        canRunPrebuilt || (simulatableBuild && isVmReady && !isBusy)
+          ? () => void handleRunInSimulator()
+          : undefined
       }
       onSendSerial={async (text) => {
         if (simulator.loaded) simulator.sendSerial(text);
@@ -3054,8 +3093,8 @@ export function Workbench() {
       diagramError={simulatorDiagram.error}
       diagramSaveError={simulatorDiagram.saveError}
       onDiagramChange={simulatorDiagram.update}
-      canRun={isNarrow ? mobileCanAct : isVmReady && !isBusy}
-      hasBuild={simulatableBuild !== null}
+      canRun={canRunPrebuilt || (isNarrow ? mobileCanAct : isVmReady && !isBusy)}
+      hasBuild={canRunPrebuilt || simulatableBuild !== null}
       onRunBuild={() => void (isNarrow ? runMobileAction("run") : handleRunInSimulator())}
       onClose={onClose}
     />
@@ -3163,7 +3202,7 @@ export function Workbench() {
                   <Button
                     variant="primary"
                     icon={<PlayIcon size={11} />}
-                    disabled={!mobileCanAct}
+                    disabled={!canRunPrebuilt && !mobileCanAct}
                     onClick={() => void runMobileAction("run")}
                   >
                     Run in Simulator

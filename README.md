@@ -24,7 +24,7 @@ Board presets: Arduino Uno, Arduino Nano (ATmega328P), ESP32 Dev Module, ESP32-S
 2. Pick an example such as **Traffic light**, click **Blank sketch**, or open your own project with **Open Folder** or **Open .zip**.
 3. In the Hardware panel on the right, check the board and click **Change** if it isn't yours.
 4. Click **Verify** to compile. Output appears in the bottom panel. The first build is the slowest: up to a minute or so for a simple Uno sketch, longer with libraries, and several minutes for ESP32.
-5. No board? For the Uno examples, click **Run in Simulator** after a successful build. The simulator is alpha and runs AVR boards only.
+5. No board? For the Uno examples, click **Run in Simulator**. An unedited example starts at once; after an edit, **Verify** it first. The simulator is alpha and runs AVR boards only.
 6. With a board, plug it in and click **Connect…** (Web Serial, uses your OS's serial driver). If your OS has no driver for it, click **Without driver…** (WebUSB, uses the Linux drivers above; for CH340, CP210x, FTDI and PL2303 boards).
 7. Click **Upload**.
 8. Open the **Serial Monitor** tab to read and send serial data. Click **Disconnect** when done.

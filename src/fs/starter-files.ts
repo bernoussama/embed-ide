@@ -891,7 +891,7 @@ Built-in sketches ready to compile and flash over Web Serial:
 - \`seven-segment-counter/seven-segment-counter.ino\` — 7-segment display counting 0-9 on D2-D9.
 - \`ultrasonic-distance/ultrasonic-distance.ino\` — HC-SR04 distance sensor on D9/D10, printed in the Serial Monitor.
 
-Each simulator example folder includes its own \`diagram.json\`: open the sketch, click **Verify**, then open the Simulator tab and click **Run**.
+Each simulator example folder includes its own \`diagram.json\`: open the sketch, then open the Simulator tab and click **Run**. After you edit a sketch, **Run** builds it first.
 
 Click **Open Folder** in the top bar anytime to mount a local project directory from your machine.
 `;
