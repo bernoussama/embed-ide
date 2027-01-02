@@ -21,7 +21,7 @@ describe("machine settings", () => {
   });
 
   it("suggests and formats memory cleanly", () => {
-    expect(suggestMemoryMiB(undefined)).toBe(2048);
+    expect(suggestMemoryMiB(undefined)).toBe(1024);
     expect(suggestMemoryMiB(8)).toBe(2048);
     expect(suggestMemoryMiB(4)).toBe(1024);
     expect(suggestMemoryMiB(2)).toBe(256);

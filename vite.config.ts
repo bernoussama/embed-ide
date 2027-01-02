@@ -7,6 +7,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, lazyPlugins } from "vite-plus";
+import { cacheControlForImageKey } from "./src/kernel/image-cache-policy.ts";
 import { DEFAULT_PROD_IMAGES_BASE_URL } from "./src/kernel/image-base-url.ts";
 
 const require = createRequire(import.meta.url);
@@ -69,6 +70,7 @@ function handleRangeAsset(
   req: IncomingMessage,
   res: ServerResponse,
   next: () => void,
+  useProdCacheHeaders = false,
 ): void {
   const urlPath = (req.url ?? "/").split("?")[0] ?? "/";
   if (!IMAGE_PATH.test(urlPath)) {
@@ -116,7 +118,7 @@ function handleRangeAsset(
     ...ISOLATION_HEADERS,
     "Cross-Origin-Resource-Policy": "same-origin",
     "Accept-Ranges": "bytes",
-    "Cache-Control": "no-cache",
+    "Cache-Control": useProdCacheHeaders ? cacheControlForImageKey(relative) : "no-cache",
     "Content-Type": "application/octet-stream",
     ETag: etag,
   };
@@ -202,21 +204,24 @@ function handleRangeAsset(
 
 function embedIdeAssetsPlugin(): Plugin {
   const publicDir = path.resolve(import.meta.dirname, "public");
-  const attach = (middlewares: {
-    use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void;
-  }) => {
+  const attach = (
+    middlewares: {
+      use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void;
+    },
+    useProdCacheHeaders: boolean,
+  ) => {
     middlewares.use((req, res, next) => {
       setIsolationHeaders(res);
-      handleRangeAsset(publicDir, req, res, next);
+      handleRangeAsset(publicDir, req, res, next, useProdCacheHeaders);
     });
   };
   return {
     name: "embed-ide-isolation-and-range",
     configureServer(server) {
-      attach(server.middlewares);
+      attach(server.middlewares, false);
     },
     configurePreviewServer(server) {
-      attach(server.middlewares);
+      attach(server.middlewares, true);
     },
     generateBundle() {
       if (!this.environment || this.environment.name === "client") {

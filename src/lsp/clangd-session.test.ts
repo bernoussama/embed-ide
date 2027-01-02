@@ -98,4 +98,64 @@ describe("clangd startup", () => {
     expect(peekClangd(vm)).toBe(session);
     expect(statuses).toEqual(["Starting clangd…", null]);
   });
+
+  it("reports streaming download byte progress before unpacking clangd", async () => {
+    let stdoutController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const stdout = new ReadableStream<Uint8Array>({
+      start(controller) {
+        stdoutController = controller;
+      },
+    });
+    const stdin = new WritableStream<Uint8Array | string>({
+      write(chunk) {
+        const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+        if (!text.includes('"method":"initialize"')) return;
+        stdoutController?.enqueue(
+          encodeMessage({ jsonrpc: "2.0", id: 1, result: { capabilities: {} } }),
+        );
+      },
+    });
+    let execCalls = 0;
+    const vm = {
+      exec: async () => {
+        execCalls += 1;
+        // First exec checks test -x clangd -> missing; subsequent execs succeed.
+        return execCalls === 1
+          ? { stdout: "", stderr: "", exitCode: 1, signal: null }
+          : { stdout: "", stderr: "", exitCode: 0, signal: null };
+      },
+      spawn: async () => baseProc({ stdin, stdout }),
+    } as unknown as KernelHandle;
+
+    const payload = new Uint8Array(600 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(payload.subarray(0, 300 * 1024));
+        controller.enqueue(payload.subarray(300 * 1024));
+        controller.close();
+      },
+    });
+    const fetchStub = async () =>
+      new Response(body, {
+        status: 200,
+        headers: { "Content-Length": String(payload.byteLength) },
+      });
+
+    const statuses: Array<string | null> = [];
+    const session = await acquireClangd(vm, {
+      ...baseOptions,
+      fetchImpl: fetchStub as unknown as typeof fetch,
+      initTimeoutMs: 1000,
+      onStatus: (message) => statuses.push(message),
+    });
+
+    expect(session).not.toBeNull();
+    expect(statuses[0]).toBe("Downloading clangd…");
+    expect(
+      statuses.some((s) => s !== null && s.startsWith("Downloading clangd… 600 KB / 600 KB")),
+    ).toBe(true);
+    expect(statuses).toContain("Installing clangd…");
+    expect(statuses).toContain("Starting clangd…");
+    expect(statuses.at(-1)).toBeNull();
+  });
 });

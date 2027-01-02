@@ -8,6 +8,7 @@ import type {
   CppSymbol,
   CppSymbolKind,
 } from "./cpp-index.ts";
+import { isClangdEnabled } from "../lsp/clangd-preference.ts";
 import { lspLanguageId } from "../lsp/paths.ts";
 import { detectLanguageId } from "./languages.ts";
 
@@ -28,6 +29,8 @@ export interface ArduinoLanguageDeps {
   getAccess: () => CppSourceAccess;
   getKernel: () => KernelHandle | null;
   getTargetFamily: () => "avr" | "esp32" | null;
+  /** Overrides the persisted clangd opt-in preference (defaults to isClangdEnabled()). */
+  isClangdEnabled?: () => boolean;
   onStatus?: (message: string | null) => void;
 }
 
@@ -518,6 +521,8 @@ async function readyClangd(
   monaco: typeof Monaco,
   deps: ArduinoLanguageDeps,
 ): Promise<import("../lsp/clangd-session.ts").ClangdSession | null> {
+  const enabled = deps.isClangdEnabled ? deps.isClangdEnabled() : isClangdEnabled();
+  if (!enabled) return null;
   const vm = deps.getKernel();
   if (!vm) return null;
   const mod = await import("../lsp/clangd-session.ts");

@@ -9,6 +9,7 @@ const KNOWN_BOARD_IDS = new Set([
 
 export type TelemetryEventName =
   | "app_opened"
+  | "browser_unsupported"
   | "vm_ready"
   | "vm_failed"
   | "verify_started"

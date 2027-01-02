@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { cacheControlForImageKey } from "../src/kernel/image-cache-policy.ts";
+import { CLANGD_ASSET_PATH } from "../src/lsp/paths.ts";
 import { BUILD_CACHE_ASSET } from "../src/toolchain/build-cache.ts";
 import { RP2040_RUST_ASSET } from "../src/toolchain/rp2040-rust.ts";
 
@@ -11,28 +13,28 @@ const CF_DIRECT_UPLOAD_LIMIT_BYTES = 300 * 1024 * 1024;
 interface ImageAssetSpec {
   localPath: string;
   key: string;
+  cacheControl: string;
 }
 
-const RUST_ASSET: ImageAssetSpec = {
-  localPath: path.resolve(`public${RP2040_RUST_ASSET}`),
-  key: RP2040_RUST_ASSET.slice(1),
-};
+function assetSpec(assetPath: string): ImageAssetSpec {
+  const key = assetPath.replace(/^\/+/, "");
+  return {
+    localPath: path.resolve(`public/${key}`),
+    key,
+    cacheControl: cacheControlForImageKey(key),
+  };
+}
 
-const BUILD_CACHE: ImageAssetSpec = {
-  localPath: path.resolve(`public${BUILD_CACHE_ASSET}`),
-  key: BUILD_CACHE_ASSET.slice(1),
-};
+const RUST_ASSET: ImageAssetSpec = assetSpec(RP2040_RUST_ASSET);
+const BUILD_CACHE: ImageAssetSpec = assetSpec(BUILD_CACHE_ASSET);
+const CLANGD_ASSET: ImageAssetSpec = assetSpec(CLANGD_ASSET_PATH);
 
 const ASSETS: readonly ImageAssetSpec[] = [
-  {
-    localPath: path.resolve("public/distros/debian.erofs"),
-    key: "distros/debian.erofs",
-  },
-  {
-    localPath: path.resolve("public/toolchains/arduino-avr-esp32.erofs"),
-    key: "toolchains/arduino-avr-esp32.erofs",
-  },
+  assetSpec("/distros/debian.erofs"),
+  assetSpec("/toolchains/arduino-avr-esp32.erofs"),
 ];
+
+const ALL_ASSETS: readonly ImageAssetSpec[] = [...ASSETS, RUST_ASSET, BUILD_CACHE, CLANGD_ASSET];
 
 function runCf(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -63,7 +65,9 @@ async function checkExistingRemoteSize(
 }
 
 async function uploadDirect(spec: ImageAssetSpec): Promise<void> {
-  console.log(`[deploy:images] Uploading ${spec.key} via cf r2 objects put...`);
+  console.log(
+    `[deploy:images] Uploading ${spec.key} via cf r2 objects put (expected Cache-Control: ${spec.cacheControl})...`,
+  );
   await runCf([
     "r2",
     "objects",
@@ -77,6 +81,30 @@ async function uploadDirect(spec: ImageAssetSpec): Promise<void> {
     "application/octet-stream",
   ]);
   console.log(`[deploy:images] Uploaded ${spec.key}`);
+}
+
+async function checkRemoteHeaders(
+  baseUrl: string,
+  specs: readonly ImageAssetSpec[],
+): Promise<boolean> {
+  let ok = true;
+  for (const spec of specs) {
+    const res = await fetch(`${baseUrl}/${spec.key}`, {
+      method: "GET",
+      headers: { Range: "bytes=0-4095" },
+    });
+    const cacheControl = res.headers.get("cache-control");
+    const cfCache = res.headers.get("cf-cache-status");
+    const hasCc = Boolean(cacheControl && cacheControl.includes("max-age="));
+    const isDynamic = (cfCache ?? "").toUpperCase() === "DYNAMIC";
+    const statusOk = res.status === 206 || res.status === 200;
+    const pass = statusOk && hasCc && !isDynamic;
+    if (!pass) ok = false;
+    console.log(
+      `[${pass ? "OK" : "FAIL"}] ${spec.key} -> HTTP ${res.status} | cache-control=${cacheControl ?? "(missing)"} | cf-cache-status=${cfCache ?? "(missing)"}`,
+    );
+  }
+  return ok;
 }
 
 async function main() {
@@ -96,12 +124,30 @@ async function main() {
     }
   }
 
-  const pending: Array<{ spec: ImageAssetSpec; size: number }> = [];
   const selected = args.includes("--rust-only")
     ? [RUST_ASSET]
     : args.includes("--cache-only")
       ? [BUILD_CACHE]
-      : ASSETS;
+      : args.includes("--clangd-only")
+        ? [CLANGD_ASSET]
+        : args.includes("--all")
+          ? ALL_ASSETS
+          : ASSETS;
+
+  if (args.includes("--check-headers")) {
+    const targets = args.some((a) => ["--rust-only", "--cache-only", "--clangd-only"].includes(a))
+      ? selected
+      : ALL_ASSETS;
+    const ok = await checkRemoteHeaders(baseUrl, targets);
+    if (!ok) {
+      throw new Error(
+        "[deploy:images] One or more R2 assets are missing Cache-Control or returning cf-cache-status: DYNAMIC. Run `vpx scripts/configure-r2-cache.ts`.",
+      );
+    }
+    return;
+  }
+
+  const pending: Array<{ spec: ImageAssetSpec; size: number }> = [];
   for (const spec of selected) {
     const st = await stat(spec.localPath);
     if (skipExisting && (await checkExistingRemoteSize(baseUrl, spec.key, st.size))) {
@@ -121,16 +167,15 @@ async function main() {
     const details = oversized
       .map(
         ({ spec, size }) =>
-          `  - ${spec.key} (${(size / (1024 * 1024)).toFixed(1)} MiB) from ${spec.localPath}`,
+          `  - ${spec.key} (${(size / (1024 * 1024)).toFixed(1)} MiB) from ${spec.localPath}\n` +
+          `    rclone copyto "${spec.localPath}" "r2:${BUCKET_NAME}/${spec.key}" --header-upload "Cache-Control: ${spec.cacheControl}"\n` +
+          `    aws s3 cp "${spec.localPath}" "s3://${BUCKET_NAME}/${spec.key}" --cache-control "${spec.cacheControl}" --content-type application/octet-stream --endpoint-url https://<ACCOUNT_ID>.r2.cloudflarestorage.com`,
       )
       .join("\n");
     throw new Error(
       [
         `[deploy:images] Cannot upload object(s) >= 300 MiB directly with \`cf r2 objects put\`:`,
         details,
-        `Use an S3-compatible multipart uploader against your R2 S3 endpoint instead, e.g.:`,
-        `  rclone copyto <local-file> r2:${BUCKET_NAME}/<key>`,
-        `  aws s3 cp <local-file> s3://${BUCKET_NAME}/<key> --endpoint-url https://<ACCOUNT_ID>.r2.cloudflarestorage.com`,
         `Or re-run with \`--skip-existing\` once the object is uploaded to ${BUCKET_NAME}.`,
       ].join("\n"),
     );
@@ -139,6 +184,9 @@ async function main() {
   for (const { spec } of pending) {
     await uploadDirect(spec);
   }
+  console.log(
+    `[deploy:images] Reminder: cf r2 objects put does not set Cache-Control metadata; ensure zone cache rules are applied via \`vpx scripts/configure-r2-cache.ts\`.`,
+  );
 }
 
 main().catch((err) => {
