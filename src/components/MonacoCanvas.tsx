@@ -257,5 +257,8 @@ export default function MonacoCanvas({
     }
   }, [tabs, activePath]);
 
-  return <div ref={containerRef} className={`h-full w-full ${hasActiveTab ? "" : "hidden"}`} />;
+  // "nokey" stops the simulator's React Flow from taking Space and Delete typed in the editor.
+  return (
+    <div ref={containerRef} className={`nokey h-full w-full ${hasActiveTab ? "" : "hidden"}`} />
+  );
 }
