@@ -15,6 +15,7 @@
     "build:toolchain": "vpx scripts/build-toolchain-image.ts",
     "build:toolchain:rust": "vpx scripts/build-rp2040-rust-toolchain.ts",
     "build:toolchain:cache": "node scripts/build-cache-image.ts",
+    "build:prebuilt-hex": "node scripts/prebuilt-hex.ts",
     "deploy": "vp build && cf deploy --prebuilt",
     "deploy:staging": "vp build --mode staging && cf deploy --mode staging --prebuilt",
     "deploy:images": "vpx scripts/upload-r2-images.ts"

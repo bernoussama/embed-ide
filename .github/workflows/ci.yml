@@ -23,6 +23,7 @@ jobs:
       pull-requests: read
     outputs:
       e2e: ${{ steps.filter.outputs.e2e }}
+      prebuilt: ${{ steps.filter.outputs.prebuilt }}
     steps:
       - id: filter
         env:
@@ -33,6 +34,12 @@ jobs:
             echo "e2e=true" >> "$GITHUB_OUTPUT"
           else
             echo "e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+          # What a prebuilt .hex is made from.
+          if echo "$changed" | grep -qE '^(src/simulator/(prebuilt|build-hex)|src/fs/(starter-files|example-libraries)\.ts|src/toolchain/|src/kernel/image-base-url\.ts|scripts/prebuilt-hex\.ts|pnpm-lock\.yaml|\.github/workflows/)'; then
+            echo "prebuilt=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prebuilt=false" >> "$GITHUB_OUTPUT"
           fi
 
   # Boots the real VM from the public images, so it needs the network. Separate from `ci` so that
@@ -70,6 +77,26 @@ jobs:
       - if: matrix.browser == 'webkit'
         run: vp exec playwright install-deps webkit
       - run: vp exec playwright test -c e2e ${{ matrix.args }}
+
+  # Builds the examples' sketches again and compares them with the committed .hex files.
+  prebuilt:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.prebuilt == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: prebuilt .hex (${{ matrix.shard }}/4)
+    steps:
+      - uses: actions/checkout@v6
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version: "26"
+          cache: true
+      - run: node scripts/prebuilt-hex.ts --check --shard=${{ matrix.shard }}/4
+
   ci:
     runs-on: ubuntu-latest
     env:
